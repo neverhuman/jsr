@@ -48,6 +48,7 @@ pub struct Segmenter {
     speech_armed: bool,
     trailing_blank: u64,
     next_id: u64,
+    last_push_steps: usize,
 }
 
 impl Segmenter {
@@ -72,6 +73,7 @@ impl Segmenter {
             speech_armed: false,
             trailing_blank: 0,
             next_id: 0,
+            last_push_steps: 0,
         })
     }
 
@@ -102,6 +104,7 @@ impl Segmenter {
     pub(crate) fn push_actions(&mut self, pcm: &[i16]) -> Result<Vec<SegAction>, String> {
         let mut out = Vec::new();
         let steps = self.sess.accept_i16_live(pcm).map_err(e2s)?;
+        self.last_push_steps = steps;
         if steps == 0 {
             return Ok(out);
         }
@@ -199,5 +202,9 @@ impl Segmenter {
     }
     pub(crate) fn open_range(&self) -> (u64, u64) {
         self.sess.segment_sample_range()
+    }
+
+    pub(crate) fn last_push_steps(&self) -> usize {
+        self.last_push_steps
     }
 }

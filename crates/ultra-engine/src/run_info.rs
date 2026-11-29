@@ -40,27 +40,28 @@ pub fn process_metrics_for_pid(pid: u32) -> Option<ProcessMetrics> {
     {
         use nix::libc;
         let pid = i32::try_from(pid).ok()?;
-        let mut u = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+        let mut u = libc::rusage_info_v2::default();
         // SAFETY: the flavor selects exactly rusage_info_v2; libc's historical buffer type
         // is an opaque pointer-to-pointer, but the OS writes into this aligned struct.
-        let rc = unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, u.as_mut_ptr().cast()) };
+        let rc = unsafe {
+            libc::proc_pid_rusage(
+                pid,
+                libc::RUSAGE_INFO_V2,
+                (&mut u as *mut libc::rusage_info_v2).cast(),
+            )
+        };
         if rc != 0 {
             return None;
         }
-        // SAFETY: a successful call initialized the complete flavor-v2 struct.
-        let u = unsafe { u.assume_init() };
         // XNU fill_task_rusage reports Mach absolute CPU ticks, including on ARM
         // where the timebase differs from nanoseconds. Cache the host conversion.
         static TIMEBASE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
         let (numer, denom) = (*TIMEBASE.get_or_init(|| {
-            let mut timebase =
-                std::mem::MaybeUninit::<mach2::mach_time::mach_timebase_info>::zeroed();
+            let mut timebase = mach2::mach_time::mach_timebase_info::default();
             // SAFETY: timebase points to the complete, aligned OS output structure.
-            if unsafe { mach2::mach_time::mach_timebase_info(timebase.as_mut_ptr()) } != 0 {
+            if unsafe { mach2::mach_time::mach_timebase_info(&mut timebase) } != 0 {
                 return None;
             }
-            // SAFETY: the successful call initialized both integer fields.
-            let timebase = unsafe { timebase.assume_init() };
             (timebase.numer != 0 && timebase.denom != 0).then_some((timebase.numer, timebase.denom))
         }))?;
         let ns = (u128::from(u.ri_user_time) + u128::from(u.ri_system_time)) * u128::from(numer)

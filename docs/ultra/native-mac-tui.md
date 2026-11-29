@@ -70,8 +70,9 @@ and coalesced visual notices avoid perpetual animation. Spectrum analyses are
 capped at 10/4/15 per second, disabled when hidden/frozen/paused, and reuse planned
 FFT storage. Process metrics are sampled at most once per second. Mac CPU is
 **process CPU**; RSS and package-idle/interrupt wakeups come from
-`proc_pid_rusage`. Unsupported or failed measurements remain null. Packet timing
-percentiles cover a bounded recent window, not a claimed whole-session latency.
+`proc_pid_rusage`. Unsupported or failed measurements remain null. Chunk timing percentiles cover a bounded recent window of ingestion calls
+that actually ran live decoding; idle packets are excluded. They are not a claimed
+whole-session latency.
 CPU time is converted from Mach ticks using the host timebase and tested against
 independent `getrusage` seconds ([Apple task counters](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/task.c),
 [rusage assignments](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/bsd_kern.c)).
@@ -117,7 +118,11 @@ Real-model parity, PTY restoration, actual microphone permission/disconnect beha
 power comparisons and ten-minute capture soak require host validation; skipped
 data-dependent checks never establish parity.
 
-The new production dependencies preserve a Rust 1.85 dependency floor. Existing
-workspace source already uses APIs newer than that declaration, and existing
-test dependencies require newer Rust; this task pins builds and proof to 1.95.0
-and does not claim a successful full-workspace Rust 1.85 build.
+Security validation required an explicit change from the approved dependency
+pins: Ratatui 0.29.0 requires advised `paste` and `lru` versions, and rtrb 0.3.2
+has an advisory. The implementation uses maintained Ratatui 0.30.2/Crossterm 0.29,
+patched rtrb 0.3.5 and patched LRU. Isosyll therefore declares Rust 1.88; builds
+and proof remain pinned to 1.95.0. Existing workspace source/test dependencies
+already exceed the workspace's 1.85 declaration. No advisory or audit threshold
+is suppressed. [Rtrb advisory](https://rustsec.org/advisories/RUSTSEC-2026-0274.html),
+[LRU advisory](https://rustsec.org/advisories/RUSTSEC-2026-0253.html).

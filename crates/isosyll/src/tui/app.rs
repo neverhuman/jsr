@@ -35,7 +35,7 @@ impl SourceState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
+pub enum TuiPhase {
     Provisional,
     Pending,
     Final,
@@ -50,7 +50,7 @@ pub struct Segment {
     pub text: String,
     pub stable_prefix_bytes: usize,
     pub revisions: u64,
-    pub phase: Phase,
+    pub phase: TuiPhase,
     pub note: String,
 }
 
@@ -63,7 +63,7 @@ impl Segment {
             text: String::new(),
             stable_prefix_bytes: 0,
             revisions: 0,
-            phase: Phase::Provisional,
+            phase: TuiPhase::Provisional,
             note: String::new(),
         }
     }
@@ -229,7 +229,7 @@ impl App {
                     return false;
                 }
                 let row = self.segment_mut(id);
-                if row.phase != Phase::Provisional || row.text == text {
+                if row.phase != TuiPhase::Provisional || row.text == text {
                     return false;
                 }
                 row.update_text(text);
@@ -242,16 +242,16 @@ impl App {
                 truncated,
             } => {
                 let row = self.segment_mut(id);
-                if matches!(row.phase, Phase::Final | Phase::Incomplete) {
+                if matches!(row.phase, TuiPhase::Final | TuiPhase::Incomplete) {
                     return false;
                 }
                 row.start_sample = start_sample;
                 row.end_sample = end_sample;
                 row.update_text(provisional);
                 row.phase = if truncated {
-                    Phase::Incomplete
+                    TuiPhase::Incomplete
                 } else {
-                    Phase::Pending
+                    TuiPhase::Pending
                 };
                 if truncated {
                     row.note = "PCM window truncated; provisional text only".into();
@@ -259,19 +259,19 @@ impl App {
             }
             UiEvent::Final { id, text, wall_ms } => {
                 let row = self.segment_mut(id);
-                if matches!(row.phase, Phase::Final | Phase::Incomplete) {
+                if matches!(row.phase, TuiPhase::Final | TuiPhase::Incomplete) {
                     return false;
                 }
                 row.update_text(text);
-                row.phase = Phase::Final;
+                row.phase = TuiPhase::Final;
                 self.metrics.refinement_ms = wall_ms;
             }
             UiEvent::Incomplete { id, reason } => {
                 let row = self.segment_mut(id);
-                if row.phase == Phase::Final {
+                if row.phase == TuiPhase::Final {
                     return false;
                 }
-                row.phase = Phase::Incomplete;
+                row.phase = TuiPhase::Incomplete;
                 row.note = bounded_text(reason, 4_096);
             }
             UiEvent::State(state) => {
@@ -323,8 +323,8 @@ impl App {
 
     pub fn mark_all_incomplete(&mut self, reason: &str) {
         for row in &mut self.history {
-            if matches!(row.phase, Phase::Provisional | Phase::Pending) {
-                row.phase = Phase::Incomplete;
+            if matches!(row.phase, TuiPhase::Provisional | TuiPhase::Pending) {
+                row.phase = TuiPhase::Incomplete;
                 row.note = bounded_text(reason.to_owned(), 4_096);
             }
         }
@@ -405,7 +405,7 @@ mod tests {
             provisional: "PROVISIONAL".into(),
             truncated: true,
         });
-        assert_eq!(app.history[0].phase, Phase::Incomplete);
+        assert_eq!(app.history[0].phase, TuiPhase::Incomplete);
         assert!(!app.apply(UiEvent::Final {
             id: 0,
             text: "CLAIMED FINAL".into(),
