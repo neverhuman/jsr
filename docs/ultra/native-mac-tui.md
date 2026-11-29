@@ -1,0 +1,123 @@
+# Native Mac ASR and replay TUI
+
+The interactive command uses the released v4.2.0 **stream** policy: root live acoustic
+model, c4 live decoding and c16/B16 endpoint refinement, with the existing 600 ms
+endpointer. `transcribe --mode final` continues to use the separate final acoustic
+model, c32, gated B48 search and Transformer/content reranking. Display power modes
+never change either decoder policy.
+
+## Build and launch
+
+Use rustup 1.95.0. `rtk just mac-tui-build` builds a local native thin-LTO executable.
+The recipes explicitly override `CARGO_TARGET_DIR` to this checkout's `target/`;
+the committed Linux data-drive configuration remains intact. No machine-wide
+compiler flags, power settings or QoS policies are changed.
+
+```sh
+rtk just mac-tui-build
+rtk proxy target/aarch64-apple-darwin/release/isosyll tui --list-devices
+rtk proxy target/aarch64-apple-darwin/release/isosyll tui --model /absolute/model
+rtk proxy target/aarch64-apple-darwin/release/isosyll tui recording.wav --model /absolute/model
+```
+
+`--device` takes the stable ID from the device listing and conflicts with file
+input. Microphone capture is macOS-only; replay builds on Linux without ALSA.
+Replay reads PCM16 WAV or raw 16 kHz s16le incrementally, downmixes exactly as the
+existing frontend, and preserves original timing. Native 44.1/48 kHz capture is
+resampled outside the callback. Other supported PCM rates/formats are reported
+in the header. Grant microphone access to the launching application in macOS
+Privacy & Security settings when requested.
+
+The terminal requires stdin/stdout to be TTYs. `?` shows controls: `s` spectrum,
+Space visual freeze, `p` input pause/resume, PageUp/PageDown scroll, `g` follow,
+`q` stop and drain, Ctrl-C cancel. A five-second shutdown deadline marks unfinished
+work incomplete and exits nonzero. Raw mode, cursor and alternate screen are
+restored on normal exit, failure and panic. A finished replay stays visible until
+`q`; unchanged finished, frozen or paused screens block on events.
+
+No recording or transcript is saved by default. `--output PATH` creates a new
+file containing every successful final segment, one line per segment, independent
+of display eviction. Existing files are refused. `--diagnostics PATH` explicitly
+creates a separate JSONL session log with build/model identity, process metrics,
+bounded packet timing samples and shutdown accounting; it does not contain audio
+or transcript text. `NO_COLOR` or `--no-color` selects monochrome. Color terminals
+use true color when `COLORTERM` advertises it and otherwise use a 256-color palette.
+
+## Bounded processing and honest telemetry
+
+The CoreAudio callback only converts/downmixes samples into a preallocated
+two-second SPSC queue and latches faults. Absolute input-frame positions identify
+queue discontinuities; backend Xrun/device-change errors identify capture faults.
+Overflow/disconnection stops capture explicitly and preserves prior finals.
+Hardware timestamp continuity beyond the backend's error reporting is unavailable.
+
+Live ingestion snapshots endpoints immediately. A separate engine clone shares
+model/LM Arcs but owns its workspace and helper pool. At most two endpoints remain
+accepted and unresolved (one running, one waiting). A third stops input and becomes
+incomplete. Required final text is never replaced by provisional text. The existing
+synchronous `stream` truncation fallback remains unchanged; the TUI explicitly
+marks a truncated segment incomplete instead of claiming a successful final.
+
+Display history is capped at 2,000 segments and 4 MiB with an eviction count.
+Lexical stability compares successive text revisions; it is not confidence.
+Waveform and optional spectrum use 16 kHz mono samples; peak/RMS/clipping use
+native input before resampling. Word timestamps, diarization, language, watts and
+joules are unavailable. Segment times are source sample intervals, not word times.
+
+Power caps are auto 20/2 FPS, eco 10/1 FPS, performance 30/2 FPS (active/quiet).
+Quiet begins after two seconds without meaningful activity. Dirty-only redraws
+and coalesced visual notices avoid perpetual animation. Spectrum analyses are
+capped at 10/4/15 per second, disabled when hidden/frozen/paused, and reuse planned
+FFT storage. Process metrics are sampled at most once per second. Mac CPU is
+**process CPU**; RSS and package-idle/interrupt wakeups come from
+`proc_pid_rusage`. Unsupported or failed measurements remain null. Packet timing
+percentiles cover a bounded recent window, not a claimed whole-session latency.
+CPU time is converted from Mach ticks using the host timebase and tested against
+independent `getrusage` seconds ([Apple task counters](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/task.c),
+[rusage assignments](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/bsd_kern.c)).
+
+## Reproduce tuning
+
+`rtk just host-tune --help` describes the Rust harness. With verified model,
+original portable baseline outputs and frozen hashed fixtures prepared:
+
+```sh
+rtk just host-tune tune --model /absolute/model --fixtures /absolute/fixtures \
+  --baseline /absolute/baseline --artifacts /absolute/checkout/target/host-tune/RUN
+```
+
+The harness validates the frozen DEV selection roster, fixture hashes, sample
+counts, exact combined replay bytes, and disjoint PGO/comparison speakers and IDs.
+It preserves portable/thin, native/thin, native/fat and native/PGO executables,
+compiler/flags/source/model identities, commands, stdout/stderr and measurements.
+PGO trains live, stream and full-final workloads only on the PGO selection fixtures,
+uses rustup's matching `llvm-profdata`, and uses absolute profile paths. No sealed
+or confirmation-half audio is used. Five counterbalanced repetitions compare
+mode-specific output bytes separately against the original release baseline.
+Any drift stops the run. Promotion needs at least 3% lower geometric-mean process
+CPU with no mode more than 5% slower; otherwise the simpler incumbent remains.
+
+Timing includes CLI startup/model load and is exploratory. These logs are not
+qualifying receipts: unmeasured observed thread counts, cap hits and whole-session
+chunk percentiles remain null. No speed/energy publication claim follows from them.
+The harness refuses to overwrite preserved artifacts and stops above 8 GiB of
+target artifacts or below 24 GiB free disk. It uses one target tree and never
+deletes unrelated files. `observe` records actual child-process CPU/RSS/wakeup
+samples for real-time headless replay; the interval after the last sample may be
+unobserved and is explicitly labeled.
+
+## Verification
+
+`rtk just mac-tui-check` runs the pinned Mac gates. Renderer tests can save snapshots
+with `ISOSYLL_RENDER_ARTIFACTS=/absolute/path`. Unit witnesses exercise parser/source
+conflicts, strict incremental WAV/raw replay, resampling/EOF, arbitrary callback
+boundaries, gap/overflow faults, delayed refinement bounds, ordered empty/incomplete
+results, Unicode/revisions/history, responsive layouts and fake-clock power caps.
+Real-model parity, PTY restoration, actual microphone permission/disconnect behavior,
+power comparisons and ten-minute capture soak require host validation; skipped
+data-dependent checks never establish parity.
+
+The new production dependencies preserve a Rust 1.85 dependency floor. Existing
+workspace source already uses APIs newer than that declaration, and existing
+test dependencies require newer Rust; this task pins builds and proof to 1.95.0
+and does not claim a successful full-workspace Rust 1.85 build.

@@ -1,0 +1,450 @@
+//! Bounded display state. Complete final-text persistence belongs to the session orchestrator.
+
+use std::collections::VecDeque;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::scheduler::PowerMode;
+use super::telemetry::SignalSnapshot;
+
+pub const MAX_SEGMENTS: usize = 2_000;
+pub const MAX_HISTORY_BYTES: usize = 4 * 1_024 * 1_024;
+pub const MAX_SPECTRUM_ROWS: usize = 24;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceState {
+    Listening,
+    Paused,
+    Draining,
+    Finished,
+    Cancelled,
+    Failed,
+}
+
+impl SourceState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Listening => "LISTENING",
+            Self::Paused => "PAUSED",
+            Self::Draining => "DRAINING",
+            Self::Finished => "FINISHED",
+            Self::Cancelled => "CANCELLED",
+            Self::Failed => "FAILED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Provisional,
+    Pending,
+    Final,
+    Incomplete,
+}
+
+#[derive(Debug, Clone)]
+pub struct Segment {
+    pub id: u64,
+    pub start_sample: u64,
+    pub end_sample: u64,
+    pub text: String,
+    pub stable_prefix_bytes: usize,
+    pub revisions: u64,
+    pub phase: Phase,
+    pub note: String,
+}
+
+impl Segment {
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            start_sample: 0,
+            end_sample: 0,
+            text: String::new(),
+            stable_prefix_bytes: 0,
+            revisions: 0,
+            phase: Phase::Provisional,
+            note: String::new(),
+        }
+    }
+
+    fn update_text(&mut self, text: String) {
+        if text != self.text {
+            if !self.text.is_empty() {
+                self.revisions += 1;
+            }
+            self.stable_prefix_bytes = common_prefix_bytes(&self.text, &text);
+            self.text = bounded_text(text, MAX_HISTORY_BYTES / 2);
+            self.stable_prefix_bytes = self.stable_prefix_bytes.min(self.text.len());
+        }
+    }
+}
+
+/// Lexical stability is a display comparison, not an acoustic probability.
+pub fn common_prefix_bytes(a: &str, b: &str) -> usize {
+    a.graphemes(true)
+        .zip(b.graphemes(true))
+        .take_while(|(a, b)| a == b)
+        .map(|(_, b)| b.len())
+        .sum()
+}
+
+fn bounded_text(value: String, maximum: usize) -> String {
+    if value.len() <= maximum {
+        return value;
+    }
+    let mut end = maximum.saturating_sub(" … [display clipped]".len());
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{} … [display clipped]", &value[..end])
+}
+
+pub enum UiEvent {
+    Partial {
+        id: u64,
+        text: String,
+    },
+    Endpoint {
+        id: u64,
+        start_sample: u64,
+        end_sample: u64,
+        provisional: String,
+        truncated: bool,
+    },
+    Final {
+        id: u64,
+        text: String,
+        wall_ms: f64,
+    },
+    Incomplete {
+        id: u64,
+        reason: String,
+    },
+    State(SourceState),
+    Warning(String),
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Metrics {
+    pub process_cpu_percent: Option<f64>,
+    pub rss_bytes: Option<u64>,
+    pub package_idle_wakeups: Option<u64>,
+    pub interrupt_wakeups: Option<u64>,
+    pub chunk_p50_ms: f64,
+    pub chunk_p95_ms: f64,
+    pub refinement_ms: f64,
+    /// Input frames awaiting ingestion; the input format supplies their sample rate.
+    pub backlog: usize,
+    pub endpoint_remaining_ms: Option<u64>,
+    pub queued_refinements: usize,
+    pub draws: u64,
+}
+
+pub struct App {
+    pub source: String,
+    pub input_format: String,
+    pub model: String,
+    pub build: String,
+    pub power: PowerMode,
+    pub no_color: bool,
+    pub true_color: bool,
+    pub state: SourceState,
+    pub history: VecDeque<Segment>,
+    pub evicted: u64,
+    pub frozen: bool,
+    pub spectrum: bool,
+    pub help: bool,
+    pub follow: bool,
+    /// Visual lines above the live bottom of the transcript.
+    pub scroll: usize,
+    pub warning: String,
+    pub signal: SignalSnapshot,
+    pub spectrum_rows: VecDeque<Vec<f32>>,
+    pub metrics: Metrics,
+    pub refresh_fps: u64,
+    evicted_through: Option<u64>,
+}
+
+impl App {
+    pub fn new(
+        source: String,
+        input_format: String,
+        model: String,
+        build: String,
+        power: PowerMode,
+        no_color: bool,
+    ) -> Self {
+        let true_color = std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit");
+        Self {
+            source,
+            input_format,
+            model,
+            build,
+            power,
+            no_color,
+            true_color,
+            state: SourceState::Listening,
+            history: VecDeque::new(),
+            evicted: 0,
+            frozen: false,
+            spectrum: false,
+            help: false,
+            follow: true,
+            scroll: 0,
+            warning: String::new(),
+            signal: SignalSnapshot::default(),
+            spectrum_rows: VecDeque::new(),
+            metrics: Metrics::default(),
+            refresh_fps: power.active_fps(),
+            evicted_through: None,
+        }
+    }
+
+    fn segment_mut(&mut self, id: u64) -> &mut Segment {
+        let index = self.history.iter().position(|row| row.id == id);
+        match index {
+            Some(index) => &mut self.history[index],
+            None => {
+                self.history.push_back(Segment::new(id));
+                self.history.back_mut().expect("segment just inserted")
+            }
+        }
+    }
+
+    pub fn apply(&mut self, event: UiEvent) -> bool {
+        let id = match &event {
+            UiEvent::Partial { id, .. }
+            | UiEvent::Endpoint { id, .. }
+            | UiEvent::Final { id, .. }
+            | UiEvent::Incomplete { id, .. } => Some(*id),
+            UiEvent::State(_) | UiEvent::Warning(_) => None,
+        };
+        if id.is_some_and(|id| self.evicted_through.is_some_and(|through| id <= through)) {
+            return false;
+        }
+        match event {
+            UiEvent::Partial { id, text } => {
+                if text.is_empty() && !self.history.iter().any(|row| row.id == id) {
+                    return false;
+                }
+                let row = self.segment_mut(id);
+                if row.phase != Phase::Provisional || row.text == text {
+                    return false;
+                }
+                row.update_text(text);
+            }
+            UiEvent::Endpoint {
+                id,
+                start_sample,
+                end_sample,
+                provisional,
+                truncated,
+            } => {
+                let row = self.segment_mut(id);
+                if matches!(row.phase, Phase::Final | Phase::Incomplete) {
+                    return false;
+                }
+                row.start_sample = start_sample;
+                row.end_sample = end_sample;
+                row.update_text(provisional);
+                row.phase = if truncated {
+                    Phase::Incomplete
+                } else {
+                    Phase::Pending
+                };
+                if truncated {
+                    row.note = "PCM window truncated; provisional text only".into();
+                }
+            }
+            UiEvent::Final { id, text, wall_ms } => {
+                let row = self.segment_mut(id);
+                if matches!(row.phase, Phase::Final | Phase::Incomplete) {
+                    return false;
+                }
+                row.update_text(text);
+                row.phase = Phase::Final;
+                self.metrics.refinement_ms = wall_ms;
+            }
+            UiEvent::Incomplete { id, reason } => {
+                let row = self.segment_mut(id);
+                if row.phase == Phase::Final {
+                    return false;
+                }
+                row.phase = Phase::Incomplete;
+                row.note = bounded_text(reason, 4_096);
+            }
+            UiEvent::State(state) => {
+                if self.state == state {
+                    return false;
+                }
+                self.state = state;
+            }
+            UiEvent::Warning(warning) => {
+                let warning = bounded_text(warning, 4_096);
+                if self.warning == warning {
+                    return false;
+                }
+                self.warning = warning;
+            }
+        }
+        self.enforce_history_limit();
+        true
+    }
+
+    pub fn history_bytes(&self) -> usize {
+        self.history
+            .iter()
+            .map(|r| r.text.len() + r.note.len())
+            .sum()
+    }
+
+    fn enforce_history_limit(&mut self) {
+        let mut bytes = self.history_bytes();
+        while self.history.len() > MAX_SEGMENTS || bytes > MAX_HISTORY_BYTES {
+            if let Some(row) = self.history.pop_front() {
+                bytes -= row.text.len() + row.note.len();
+                self.evicted_through =
+                    Some(self.evicted_through.map_or(row.id, |id| id.max(row.id)));
+                self.evicted += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub fn push_spectrum(&mut self, bins: &[f32]) {
+        if self.spectrum_rows.len() == MAX_SPECTRUM_ROWS {
+            self.spectrum_rows.pop_front();
+        }
+        self.spectrum_rows
+            .push_back(bins.iter().copied().take(128).collect());
+    }
+
+    pub fn mark_all_incomplete(&mut self, reason: &str) {
+        for row in &mut self.history {
+            if matches!(row.phase, Phase::Provisional | Phase::Pending) {
+                row.phase = Phase::Incomplete;
+                row.note = bounded_text(reason.to_owned(), 4_096);
+            }
+        }
+        self.enforce_history_limit();
+    }
+
+    pub fn scroll_page(&mut self, delta: i32, height: usize) {
+        let amount = height.max(1).saturating_mul(delta.unsigned_abs() as usize);
+        if delta > 0 {
+            self.scroll = self.scroll.saturating_add(amount);
+            self.follow = false;
+        } else {
+            self.scroll = self.scroll.saturating_sub(amount);
+            self.follow = self.scroll == 0;
+        }
+    }
+
+    pub fn follow(&mut self) {
+        self.follow = true;
+        self.scroll = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub fn example() -> App {
+        let mut app = App::new(
+            "Built-in microphone".into(),
+            "48,000 Hz · stereo · f32".into(),
+            "v4.2.0 · live c4 / commit c16 B16".into(),
+            "aarch64 · NEON · test-build".into(),
+            PowerMode::Auto,
+            false,
+        );
+        app.true_color = true;
+        app
+    }
+
+    #[test]
+    fn revisions_are_grapheme_safe_and_finals_are_immutable() {
+        assert_eq!(
+            common_prefix_bytes("cafe\u{301} 猫", "cafe\u{301} 犬"),
+            "cafe\u{301} ".len()
+        );
+        let mut app = example();
+        app.apply(UiEvent::Partial {
+            id: 0,
+            text: "HELLO CAT".into(),
+        });
+        app.apply(UiEvent::Partial {
+            id: 0,
+            text: "HELLO WORLD".into(),
+        });
+        assert_eq!(app.history[0].stable_prefix_bytes, 6);
+        assert_eq!(app.history[0].revisions, 1);
+        app.apply(UiEvent::Final {
+            id: 0,
+            text: "HELLO WORLD".into(),
+            wall_ms: 12.0,
+        });
+        assert!(!app.apply(UiEvent::Final {
+            id: 0,
+            text: "WRONG".into(),
+            wall_ms: 99.0
+        }));
+        assert_eq!(app.history[0].text, "HELLO WORLD");
+    }
+
+    #[test]
+    fn truncation_remains_explicitly_incomplete() {
+        let mut app = example();
+        app.apply(UiEvent::Endpoint {
+            id: 0,
+            start_sample: 0,
+            end_sample: 640_001,
+            provisional: "PROVISIONAL".into(),
+            truncated: true,
+        });
+        assert_eq!(app.history[0].phase, Phase::Incomplete);
+        assert!(!app.apply(UiEvent::Final {
+            id: 0,
+            text: "CLAIMED FINAL".into(),
+            wall_ms: 0.0
+        }));
+    }
+
+    #[test]
+    fn display_limits_and_scrolling_do_not_need_complete_output_in_memory() {
+        let mut app = example();
+        for id in 0..2_010 {
+            app.apply(UiEvent::Final {
+                id,
+                text: format!("segment {id}"),
+                wall_ms: 0.0,
+            });
+        }
+        assert_eq!(app.history.len(), MAX_SEGMENTS);
+        assert_eq!(app.evicted, 10);
+        assert!(!app.apply(UiEvent::Partial {
+            id: 0,
+            text: "RESURRECTED".into()
+        }));
+        assert_eq!(app.history.len(), MAX_SEGMENTS);
+        for id in 2_010..2_014 {
+            app.apply(UiEvent::Final {
+                id,
+                text: "猫".repeat(MAX_HISTORY_BYTES / 3),
+                wall_ms: 0.0,
+            });
+        }
+        assert!(app.history_bytes() <= MAX_HISTORY_BYTES);
+        app.scroll_page(1, 20);
+        assert!(!app.follow);
+        app.follow();
+        assert_eq!(app.scroll, 0);
+        for _ in 0..100 {
+            app.push_spectrum(&[0.5; 64]);
+        }
+        assert_eq!(app.spectrum_rows.len(), MAX_SPECTRUM_ROWS);
+    }
+}

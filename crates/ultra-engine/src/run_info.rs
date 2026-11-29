@@ -9,6 +9,104 @@ use crate::{Model, Precision};
 pub const GIT_COMMIT: &str = env!("ULTRA_ENGINE_GIT_COMMIT");
 pub const GIT_DIRTY: &str = env!("ULTRA_ENGINE_GIT_DIRTY");
 
+/// Compiler and optimization identity baked into the engine, without runtime probing.
+pub fn build_identity() -> Value {
+    json!({
+        "compiler": env!("ULTRA_ENGINE_BUILD_COMPILER"),
+        "llvm": env!("ULTRA_ENGINE_BUILD_LLVM"),
+        "target": env!("ULTRA_ENGINE_BUILD_TARGET"),
+        "flags": env!("ULTRA_ENGINE_BUILD_FLAGS"),
+        "profile": env!("ULTRA_ENGINE_BUILD_PROFILE"),
+        "lto": env!("ULTRA_ENGINE_BUILD_LTO"),
+        "pgo": env!("ULTRA_ENGINE_BUILD_PGO"),
+        "git_commit": GIT_COMMIT,
+        "git_dirty": GIT_DIRTY,
+    })
+}
+
+/// Cumulative process counters. CPU is user + system seconds; RSS is current resident bytes.
+/// Wakeups are the OS's actual process counters, never context-switch approximations.
+#[derive(Debug, Clone, Copy)]
+pub struct ProcessMetrics {
+    pub cpu_s: f64,
+    pub rss_bytes: Option<u64>,
+    pub package_idle_wakeups: Option<u64>,
+    pub interrupt_wakeups: Option<u64>,
+}
+
+/// Current counters for a PID. Unsupported hosts or failed OS queries return `None`.
+pub fn process_metrics_for_pid(pid: u32) -> Option<ProcessMetrics> {
+    #[cfg(target_os = "macos")]
+    {
+        use nix::libc;
+        let pid = i32::try_from(pid).ok()?;
+        let mut u = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+        // SAFETY: the flavor selects exactly rusage_info_v2; libc's historical buffer type
+        // is an opaque pointer-to-pointer, but the OS writes into this aligned struct.
+        let rc = unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, u.as_mut_ptr().cast()) };
+        if rc != 0 {
+            return None;
+        }
+        // SAFETY: a successful call initialized the complete flavor-v2 struct.
+        let u = unsafe { u.assume_init() };
+        // XNU fill_task_rusage reports Mach absolute CPU ticks, including on ARM
+        // where the timebase differs from nanoseconds. Cache the host conversion.
+        static TIMEBASE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+        let (numer, denom) = (*TIMEBASE.get_or_init(|| {
+            let mut timebase =
+                std::mem::MaybeUninit::<mach2::mach_time::mach_timebase_info>::zeroed();
+            // SAFETY: timebase points to the complete, aligned OS output structure.
+            if unsafe { mach2::mach_time::mach_timebase_info(timebase.as_mut_ptr()) } != 0 {
+                return None;
+            }
+            // SAFETY: the successful call initialized both integer fields.
+            let timebase = unsafe { timebase.assume_init() };
+            (timebase.numer != 0 && timebase.denom != 0).then_some((timebase.numer, timebase.denom))
+        }))?;
+        let ns = (u128::from(u.ri_user_time) + u128::from(u.ri_system_time)) * u128::from(numer)
+            / u128::from(denom);
+        Some(ProcessMetrics {
+            cpu_s: ns as f64 * 1e-9,
+            rss_bytes: Some(u.ri_resident_size),
+            package_idle_wakeups: Some(u.ri_pkg_idle_wkups),
+            interrupt_wakeups: Some(u.ri_interrupt_wkups),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Current process counters; cheap enough to sample once per second.
+pub fn process_metrics() -> Option<ProcessMetrics> {
+    if let Some(m) = process_metrics_for_pid(std::process::id()) {
+        return Some(m);
+    }
+    let u = nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF).ok()?;
+    let sec = |t: nix::sys::time::TimeVal| t.tv_sec() as f64 + t.tv_usec() as f64 * 1e-6;
+    #[cfg(target_os = "linux")]
+    let rss_bytes = std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .and_then(|pages| {
+            // SAFETY: sysconf takes a constant and writes no caller-owned memory.
+            let size = unsafe { nix::libc::sysconf(nix::libc::_SC_PAGESIZE) };
+            u64::try_from(size)
+                .ok()
+                .and_then(|size| pages.checked_mul(size))
+        });
+    #[cfg(not(target_os = "linux"))]
+    let rss_bytes = None;
+    Some(ProcessMetrics {
+        cpu_s: sec(u.user_time()) + sec(u.system_time()),
+        rss_bytes,
+        package_idle_wakeups: None,
+        interrupt_wakeups: None,
+    })
+}
+
 /// SHA-256 of the running executable.
 pub fn exe_sha256() -> String {
     std::env::current_exe()
@@ -159,6 +257,7 @@ pub fn identity(model: &Model, weights: &std::path::Path, k: &Knobs<'_>) -> Valu
         "executable_sha256": exe_sha256(),
         "git_commit": GIT_COMMIT,
         "git_dirty": GIT_DIRTY,
+        "build": build_identity(),
         "isa": k.isa,
         "effective_affinity": effective_affinity(),
         "weights": weights,
@@ -175,4 +274,51 @@ pub fn identity(model: &Model, weights: &std::path::Path, k: &Knobs<'_>) -> Valu
         "beam": k.beam,
         "qat_int8_stem_kinds": qat_stem,
     })
+}
+
+#[cfg(test)]
+mod process_tests {
+    use super::*;
+
+    #[test]
+    fn process_cpu_is_finite_and_cumulative() {
+        let first = process_metrics().expect("self process usage");
+        let second = process_metrics().expect("self process usage");
+        assert!(first.cpu_s.is_finite() && first.cpu_s >= 0.0);
+        assert!(second.cpu_s >= first.cpu_s);
+        #[cfg(target_os = "macos")]
+        {
+            let actual = process_metrics_for_pid(std::process::id()).expect("Mac rusage v2");
+            assert!(actual.rss_bytes.is_some_and(|bytes| bytes > 0));
+            assert!(actual.package_idle_wakeups.is_some());
+            assert!(actual.interrupt_wakeups.is_some());
+            assert!(process_metrics_for_pid(u32::MAX).is_none());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn libproc_mach_cpu_units_agree_with_getrusage_seconds() {
+        let bsd_cpu = || {
+            let u = nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF)
+                .expect("getrusage");
+            let sec = |t: nix::sys::time::TimeVal| t.tv_sec() as f64 + t.tv_usec() as f64 * 1e-6;
+            sec(u.user_time()) + sec(u.system_time())
+        };
+        let initial = bsd_cpu();
+        let mut value = 1_u64;
+        while bsd_cpu() - initial < 0.05 {
+            for n in 0..20_000_u64 {
+                value = value.wrapping_mul(6364136223846793005).wrapping_add(n);
+            }
+            std::hint::black_box(value);
+        }
+        let before = bsd_cpu();
+        let measured = process_metrics().expect("libproc").cpu_s;
+        let after = bsd_cpu();
+        assert!(
+            measured >= before - 0.002 && measured <= after + 0.002,
+            "libproc={measured}, getrusage interval={before}..{after}"
+        );
+    }
 }

@@ -433,7 +433,7 @@ pub fn fwht16_inplace(x: &mut [f32]) -> Result<(), KernelError> {
     #[cfg(target_arch = "aarch64")]
     {
         crate::pqscan_neon::fwht16(x);
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(target_arch = "aarch64"))]
     fwht16_scalar(x);

@@ -2,6 +2,7 @@
 name = "isosyll"
 description = "isosyll: pure-Rust streaming speech recognition CLI (v4.2.0 release decoders, release flags baked in)"
 version = "4.2.0"
+default-run = "isosyll"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -12,6 +13,19 @@ ultra-engine = { path = "../ultra-engine", default-features = false }
 ultra-frontend = { path = "../ultra-frontend" }
 serde_json.workspace = true
 sha2.workspace = true
+ratatui = { version = "=0.29.0", default-features = false, features = ["crossterm"] }
+crossterm = "=0.28.1"
+rtrb = "=0.3.2"
+rustfft = "=6.4.1"
+crossbeam-channel = "0.5"
+unicode-segmentation = "=1.12.0"
+unicode-width = "=0.2.0"
+# Ratatui's broad constraint otherwise selects a proc macro above our dependency MSRV.
+instability = "=0.3.1"
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal = "=0.18.2"
 
 [dev-dependencies]
 tempfile = "3"

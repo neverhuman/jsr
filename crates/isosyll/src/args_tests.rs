@@ -97,3 +97,44 @@ fn model_verify_and_meta() {
     assert_eq!(p("stream -h"), Ok(Command::Help(HelpTopic::Stream)));
     assert!(p("frobnicate").is_err());
 }
+
+#[test]
+fn tui_defaults_and_all_options() {
+    let Ok(Command::Tui(a)) = p("tui") else {
+        panic!("tui parse")
+    };
+    assert!(a.file.is_none() && a.device.is_none());
+    assert_eq!(a.power, PowerMode::Auto);
+    assert_eq!(a.threads, 1);
+    let Ok(Command::Tui(a)) = p("tui --model=/m --power=eco --threads 2 --no-color --output out.txt --diagnostics metrics.json voice.wav") else { panic!("tui flags") };
+    assert_eq!(a.file, Some(PathBuf::from("voice.wav")));
+    assert_eq!(a.power, PowerMode::Eco);
+    assert!(a.no_color);
+    assert_eq!(a.threads, 2);
+    assert_eq!(p("tui --help"), Ok(Command::Help(HelpTopic::Tui)));
+    assert!(p("tui --list-devices").is_ok());
+    assert!(p("tui --device coreaudio:mic").is_ok());
+}
+
+#[test]
+fn tui_source_conflicts_and_invalid_flags() {
+    for s in [
+        "tui a.wav b.wav",
+        "tui a.wav --device 1",
+        "tui --list-devices a.wav",
+        "tui --list-devices --device 1",
+        "tui --power turbo",
+        "tui --threads 0",
+        "tui --threads -1",
+        "tui --model",
+        "tui --bogus",
+        "tui --no-color=true",
+        "tui --output x --diagnostics x",
+    ] {
+        assert!(p(s).is_err(), "{s}");
+    }
+    let Ok(Command::Tui(a)) = p("tui -- -odd.wav") else {
+        panic!("dashed input")
+    };
+    assert_eq!(a.file, Some(PathBuf::from("-odd.wav")));
+}

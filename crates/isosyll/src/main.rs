@@ -1,10 +1,12 @@
 //! `isosyll`: pure-Rust streaming speech recognition with the v4.2.0 release decoders.
 
 mod args;
+mod audio;
 mod decode;
 mod model;
 mod segment;
 mod stream;
+mod tui;
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -24,6 +26,7 @@ isosyll - streaming speech recognition on one CPU core (pure Rust, INT8 safetens
 USAGE:
     isosyll transcribe <AUDIO>... [--mode final|live] [--json] [--model DIR] [--threads N] [--rms-norm]
     isosyll stream <AUDIO> [--model DIR] [--speed X]
+    isosyll tui [AUDIO] [--model DIR] [--power auto|eco|performance]
     isosyll model verify [--model DIR]
     isosyll --version | -V
     isosyll --help | -h
@@ -82,8 +85,34 @@ USAGE:
 (lines: \"<sha256>  <relpath>\"). Exit code 1 on any mismatch.
 ";
 
+const TUI_HELP: &str = "\
+isosyll tui - interactive microphone ASR (macOS) or timed audio replay
+
+USAGE:
+    isosyll tui [AUDIO] [OPTIONS]
+
+OPTIONS:
+    --model DIR         verified v4.2.0 model directory
+    --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
+    --list-devices      list macOS input devices without opening the TUI
+    --power MODE        auto (default), eco, or performance; display workload only
+    --threads N         inference matrix threads (default 1)
+    --no-color          monochrome display (also honors NO_COLOR)
+    --output PATH       save all successful final segments; create a new text file
+    --diagnostics PATH  save process metrics and session accounting; create a new file
+    -h, --help          show this help
+
+AUDIO: PCM16 WAV (mono/stereo, resampled) or raw 16kHz .pcm/.s16le.
+No AUDIO selects the default macOS microphone. Requires a terminal on stdin/stdout.
+Keys: ? help, s spectrum, Space freeze visuals, p pause input, PgUp/PgDn scroll,
+g follow, q stop and drain (5s deadline), Ctrl-C cancel. No default persistence.
+TUI final refinement follows `stream` (root live model, c16/B16), distinct from
+`transcribe --mode final` (separate final acoustic model, c32/B48 + reranking).
+";
+
 enum Failure {
     Runtime(String),
+    Usage(String),
 }
 
 impl From<String> for Failure {
@@ -209,6 +238,7 @@ fn run(cmd: Command) -> Result<bool, Failure> {
                     HelpTopic::Main => MAIN_HELP,
                     HelpTopic::Transcribe => TRANSCRIBE_HELP,
                     HelpTopic::Stream => STREAM_HELP,
+                    HelpTopic::Tui => TUI_HELP,
                     HelpTopic::Model => MODEL_HELP,
                 }
             );
@@ -221,6 +251,14 @@ fn run(cmd: Command) -> Result<bool, Failure> {
         }
         Command::Transcribe(a) => transcribe(&a).map(|()| true),
         Command::Stream(a) => stream(&a).map(|()| true),
+        Command::Tui(a) => {
+            if !a.list_devices
+                && (!std::io::stdin().is_terminal() || !std::io::stdout().is_terminal())
+            {
+                return Err(Failure::Usage("tui requires terminal stdin and stdout; launch it in a terminal, or use `isosyll stream AUDIO` / `isosyll transcribe AUDIO` for redirected output".into()));
+            }
+            tui::run(&a).map_err(Failure::from)
+        }
         Command::ModelVerify { model } => verify(model.as_deref()),
     }
 }
@@ -239,6 +277,10 @@ fn main() -> ExitCode {
         Err(Failure::Runtime(e)) => {
             eprintln!("error: {e}");
             ExitCode::from(1)
+        }
+        Err(Failure::Usage(e)) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
         }
     }
 }

@@ -2,8 +2,10 @@
 //! `LiveCommitAsrStream::push_pcm` (`ultra-stream/src/native_commit.rs`) with no worker thread
 //! and no deadline fallback.
 
-use ultra_engine::commit::{run_commit_pcm, CommitConfig, CommitPassSession, DEFAULT_SAMPLE_RATE};
-use ultra_engine::Workspace;
+use ultra_engine::commit::{
+    run_commit_pcm, CommitConfig, CommitPassSession, CommitSnapshot, DEFAULT_SAMPLE_RATE,
+};
+use ultra_engine::{Engine, Workspace};
 
 use crate::decode::{commit_lm, e2s, live_engine, load_model, stream_commit_config};
 use crate::model::ModelDir;
@@ -26,6 +28,13 @@ pub enum SegEvent {
     Segment(String),
 }
 
+/// Internal actions; these are not transcript wire events.
+#[derive(Debug)]
+pub(crate) enum SegAction {
+    Partial { id: u64, text: String },
+    Endpoint { id: u64, snapshot: CommitSnapshot },
+}
+
 /// Synchronous live-endpointer + commit-pass segmenter (port of `LiveCommitAsrStream::push_pcm`).
 pub struct Segmenter {
     sess: CommitPassSession,
@@ -38,6 +47,7 @@ pub struct Segmenter {
     last_hyp: String,
     speech_armed: bool,
     trailing_blank: u64,
+    next_id: u64,
 }
 
 impl Segmenter {
@@ -61,6 +71,7 @@ impl Segmenter {
             last_hyp: String::new(),
             speech_armed: false,
             trailing_blank: 0,
+            next_id: 0,
         })
     }
 
@@ -72,24 +83,23 @@ impl Segmenter {
         self.last_hyp.clear();
     }
 
-    fn commit(&mut self, out: &mut Vec<SegEvent>) -> Result<(), String> {
+    fn endpoint(&mut self, out: &mut Vec<SegAction>) -> Result<(), String> {
         let snap = self.sess.take_commit_snapshot().map_err(e2s)?;
         self.reset_tracking();
-        let text = if snap.pcm_truncated {
-            snap.provisional
-        } else {
-            run_commit_pcm(self.sess.commit_engine(), self.cfg, &snap.pcm, &mut self.ws)
-                .map_err(e2s)?
-                .0
-        };
-        let text = text.trim();
-        if !text.is_empty() {
-            out.push(SegEvent::Segment(text.to_owned()));
-        }
+        out.push(SegAction::Endpoint {
+            id: self.next_id,
+            snapshot: snap,
+        });
+        self.next_id += 1;
         Ok(())
     }
 
     pub fn push(&mut self, pcm: &[i16]) -> Result<Vec<SegEvent>, String> {
+        let actions = self.push_actions(pcm)?;
+        self.resolve_actions(actions)
+    }
+
+    pub(crate) fn push_actions(&mut self, pcm: &[i16]) -> Result<Vec<SegAction>, String> {
         let mut out = Vec::new();
         let steps = self.sess.accept_i16_live(pcm).map_err(e2s)?;
         if steps == 0 {
@@ -106,12 +116,15 @@ impl Segmenter {
             let hyp = self.sess.provisional_text();
             if hyp != self.last_hyp {
                 self.last_hyp.clone_from(&hyp);
-                out.push(SegEvent::Partial(hyp));
+                out.push(SegAction::Partial {
+                    id: self.next_id,
+                    text: hyp,
+                });
             }
         } else if self.speech_armed && delta_frames > 0 {
             self.trailing_blank += delta_frames as u64 * SAMPLES_PER_ENC_FRAME;
             if self.trailing_blank >= self.hangover_samples {
-                self.commit(&mut out)?;
+                self.endpoint(&mut out)?;
             }
         } else if !self.speech_armed {
             let reset_live = cur_frames >= 100; // >= 4 s of pure silence
@@ -126,11 +139,65 @@ impl Segmenter {
 
     /// Flush the open segment at end of input.
     pub fn finish(&mut self) -> Result<Vec<SegEvent>, String> {
+        let actions = self.finish_actions()?;
+        self.resolve_actions(actions)
+    }
+
+    pub(crate) fn finish_actions(&mut self) -> Result<Vec<SegAction>, String> {
         let mut out = Vec::new();
         let (s0, s1) = self.sess.segment_sample_range();
         if s1 > s0 {
-            self.commit(&mut out)?;
+            self.endpoint(&mut out)?;
         }
         Ok(out)
+    }
+
+    fn resolve_actions(&mut self, actions: Vec<SegAction>) -> Result<Vec<SegEvent>, String> {
+        let mut out = Vec::new();
+        for action in actions {
+            match action {
+                SegAction::Partial { text, .. } => out.push(SegEvent::Partial(text)),
+                SegAction::Endpoint { snapshot, .. } => {
+                    let text = if snapshot.pcm_truncated {
+                        snapshot.provisional
+                    } else {
+                        run_commit_pcm(
+                            self.sess.commit_engine(),
+                            self.cfg,
+                            &snapshot.pcm,
+                            &mut self.ws,
+                        )
+                        .map_err(e2s)?
+                        .0
+                    };
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        out.push(SegEvent::Segment(text.to_owned()));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// A separate helper pool is required when live and final inference overlap.
+    pub(crate) fn refiner(&self, threads: usize) -> (Engine, CommitConfig) {
+        (
+            self.sess.commit_engine().clone().with_gemm_threads(threads),
+            self.cfg,
+        )
+    }
+
+    pub(crate) fn endpoint_remaining_ms(&self) -> Option<u64> {
+        self.speech_armed.then(|| {
+            self.hangover_samples.saturating_sub(self.trailing_blank) * 1000
+                / DEFAULT_SAMPLE_RATE as u64
+        })
+    }
+    pub(crate) fn current_id(&self) -> u64 {
+        self.next_id
+    }
+    pub(crate) fn open_range(&self) -> (u64, u64) {
+        self.sess.segment_sample_range()
     }
 }

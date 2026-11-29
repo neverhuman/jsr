@@ -628,10 +628,11 @@ pub fn quantize_row_with_abs(
     assert_eq!(x.len(), out.len());
     assert_eq!(x.len(), out_abs.len());
     assert!((1..=127).contains(&qmax), "quantize_row qmax");
-    let qm = f32::from(qmax);
     match isa {
         #[cfg(target_arch = "x86_64")]
-        Isa::Avx2Fma if isa.is_available() => x86_avx2::quantize_row_with_abs(x, out, out_abs, qm),
+        Isa::Avx2Fma if isa.is_available() => {
+            x86_avx2::quantize_row_with_abs(x, out, out_abs, f32::from(qmax))
+        }
         _ => {
             let res = quantize_row_q(isa, x, out, qmax);
             for (oa, &q) in out_abs.iter_mut().zip(out.iter()) {

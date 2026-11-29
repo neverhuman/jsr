@@ -79,6 +79,21 @@ check:
 
 required: check
 
+# Local Mac target override preserves the Linux data-drive configuration.
+mac-tui-build:
+    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_LTO=thin RUSTFLAGS="-C target-cpu=native" rustup run 1.95.0 cargo build --locked --release --target aarch64-apple-darwin -p isosyll --bin isosyll
+
+# `just host-tune tune` uses frozen, hashed DEV selection fixtures; see native-mac-tui.md.
+host-tune *ARGS:
+    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" CARGO_INCREMENTAL=0 RUSTFLAGS="" rustup run 1.95.0 cargo run --locked --release -p isosyll --bin host_tune -- {{ARGS}}
+
+mac-tui-check:
+    rtk proxy env CARGO_TARGET_DIR="{{justfile_directory()}}/target" rustup run 1.95.0 cargo fmt --all -- --check
+    rtk proxy env CARGO_TARGET_DIR="{{justfile_directory()}}/target" rustup run 1.95.0 cargo clippy --locked -p isosyll --all-targets -- -D warnings
+    rtk proxy env CARGO_TARGET_DIR="{{justfile_directory()}}/target" rustup run 1.95.0 cargo test --locked -p isosyll
+    rtk proxy env CARGO_TARGET_DIR="{{justfile_directory()}}/target" rustup run 1.95.0 cargo test --locked -p ultra-engine --no-default-features --lib
+    rtk proxy env CARGO_TARGET_DIR="{{justfile_directory()}}/target" rustup run 1.95.0 cargo test --locked -p ultra-frontend -p ultra-kernels -p ultra-core
+
 # Build the IEEE paper: regenerate metrics/figures (paper_data), then pdflatex + bibtex + pdflatex x2.
 # Output docs/paper/paper.pdf (committed). Fails on undefined references or citations, any overfull
 # hbox, non-Type-1 fonts, or a missing "Figure 1" caption on page 1. SOURCE_DATE_EPOCH pins PDF dates.

@@ -1,5 +1,6 @@
 //! Hand-written argument parsing for the `isosyll` CLI.
 
+use crate::tui::scheduler::PowerMode;
 use std::path::PathBuf;
 
 /// Decoding mode for `transcribe`.
@@ -37,11 +38,25 @@ pub struct StreamArgs {
     pub speed: f64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct TuiArgs {
+    pub file: Option<PathBuf>,
+    pub model: Option<PathBuf>,
+    pub device: Option<String>,
+    pub list_devices: bool,
+    pub power: PowerMode,
+    pub threads: usize,
+    pub no_color: bool,
+    pub output: Option<PathBuf>,
+    pub diagnostics: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelpTopic {
     Main,
     Transcribe,
     Stream,
+    Tui,
     Model,
 }
 
@@ -51,6 +66,7 @@ pub enum Command {
     Version,
     Transcribe(TranscribeArgs),
     Stream(StreamArgs),
+    Tui(TuiArgs),
     ModelVerify { model: Option<PathBuf> },
 }
 
@@ -98,9 +114,80 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Command, String>
         "--version" | "-V" => Ok(Command::Version),
         "transcribe" => parse_transcribe(&mut c),
         "stream" => parse_stream(&mut c),
+        "tui" => parse_tui(&mut c),
         "model" => parse_model(&mut c),
         other => Err(format!("unknown command '{other}'")),
     }
+}
+
+fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
+    let mut a = TuiArgs {
+        file: None,
+        model: None,
+        device: None,
+        list_devices: false,
+        power: PowerMode::Auto,
+        threads: 1,
+        no_color: false,
+        output: None,
+        diagnostics: None,
+    };
+    let mut files_only = false;
+    while let Some(raw) = c.next() {
+        if !files_only && is_help(&raw) {
+            return Ok(Command::Help(HelpTopic::Tui));
+        }
+        let (flag, inline) = split_eq(&raw);
+        let val = |c: &mut Cursor| inline.clone().map(Ok).unwrap_or_else(|| c.value(&flag));
+        if files_only {
+            if a.file.replace(PathBuf::from(raw)).is_some() {
+                return Err("tui takes at most one audio file".into());
+            }
+            continue;
+        }
+        match flag.as_str() {
+            "--" => files_only = true,
+            "--model" => a.model = Some(PathBuf::from(val(c)?)),
+            "--device" => a.device = Some(val(c)?),
+            "--power" => a.power = val(c)?.parse()?,
+            "--threads" => {
+                a.threads = val(c)?
+                    .parse()
+                    .map_err(|_| "--threads must be a positive integer")?;
+                if a.threads == 0 {
+                    return Err("--threads must be positive".into());
+                }
+            }
+            "--output" => a.output = Some(PathBuf::from(val(c)?)),
+            "--diagnostics" => a.diagnostics = Some(PathBuf::from(val(c)?)),
+            "--no-color" | "--list-devices" => {
+                if inline.is_some() {
+                    return Err(format!("{flag} takes no value"));
+                }
+                if flag == "--no-color" {
+                    a.no_color = true;
+                } else {
+                    a.list_devices = true;
+                }
+            }
+            f if f.starts_with('-') => return Err(format!("unknown option '{f}'")),
+            _ => {
+                if a.file.replace(PathBuf::from(raw)).is_some() {
+                    return Err("tui takes at most one audio file".into());
+                }
+            }
+        }
+    }
+    if a.file.is_some() && a.device.is_some() {
+        return Err("file input conflicts with --device".into());
+    }
+    if a.list_devices && (a.file.is_some() || a.device.is_some()) {
+        return Err("--list-devices cannot be combined with an input source".into());
+    }
+    if a.output.is_some() && a.output == a.diagnostics {
+        return Err("--output and --diagnostics need different paths".into());
+    }
+    Ok(Command::Tui(a))
 }
 
 fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
