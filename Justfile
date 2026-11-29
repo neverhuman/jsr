@@ -1,5 +1,7 @@
 # JSR / ULTRA task runner. `just required` is the push gate (HOST_RULES).
 set shell := ["bash", "-euo", "pipefail", "-c"]
+# Global form supports the existing Just 1.21 Linux runner and preserves argument boundaries.
+set positional-arguments := true
 export CARGO_INCREMENTAL := "0"
 export CARGO_PROFILE_DEV_DEBUG := "line-tables-only"
 jk := env_var_or_default("JANKURAI", env_var("HOME") + "/.jeryu/bin176/jankurai")
@@ -11,18 +13,18 @@ default: fast
 fast: fmt-check clippy test pytest
 
 fmt-check:
-    rtk proxy just pinned-cargo 1.95.0 fmt --all -- --check
+    just pinned-cargo 1.95.0 fmt --all -- --check
 
 clippy:
-    rtk proxy just pinned-cargo 1.95.0 clippy --locked --workspace --all-targets -- -D warnings
+    just pinned-cargo 1.95.0 clippy --locked --workspace --all-targets -- -D warnings
 
 test:
-    rtk proxy just pinned-cargo 1.95.0 test --locked --workspace -q
+    just pinned-cargo 1.95.0 test --locked --workspace -q
 
 # Narrow loop for one crate: `just test-crate ultra-core`.
 test-crate crate:
-    rtk proxy just pinned-cargo 1.95.0 clippy -p {{crate}} --all-targets -- -D warnings
-    rtk proxy just pinned-cargo 1.95.0 test -p {{crate}} -q
+    just pinned-cargo 1.95.0 clippy -p {{crate}} --all-targets -- -D warnings
+    just pinned-cargo 1.95.0 test -p {{crate}} -q
 
 # Without a full .venv (torch etc.), run at least the torch-free CI lane instead of skipping silently:
 # Opt-in CUDA restart witness (C2); run only on reserved CUDA devices. Not part of `required`.
@@ -75,52 +77,49 @@ doctor:
 
 # Full merge gate: fast, pytest, contract-drift, security, score (ops/ci/quality-gates.sh).
 check:
-    rtk proxy just pinned-run 1.95.0 bash ops/ci/quality-gates.sh
+    just pinned-run 1.95.0 bash ops/ci/quality-gates.sh
 
 required: check
 
 # Pin the actual executables used by Cargo and its subcommands, including clippy/rustfmt.
 # `rustup run cargo` alone can still let Cargo find a Homebrew rustc through PATH.
-[positional-arguments]
 pinned-run TOOLCHAIN +ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
     task_toolchain="$1"
     shift
-    task_cargo="$(rtk proxy rustup which --toolchain "$task_toolchain" cargo)"
-    task_rustc="$(rtk proxy rustup which --toolchain "$task_toolchain" rustc)"
-    task_rustdoc="$(rtk proxy rustup which --toolchain "$task_toolchain" rustdoc)"
+    task_cargo="$(rustup which --toolchain "$task_toolchain" cargo)"
+    task_rustc="$(rustup which --toolchain "$task_toolchain" rustc)"
+    task_rustdoc="$(rustup which --toolchain "$task_toolchain" rustdoc)"
     task_bin="${task_rustc%/*}"
     test "${task_cargo%/*}" = "$task_bin"
     test "${task_rustdoc%/*}" = "$task_bin"
-    if [[ "$(rtk proxy uname -s)" == Darwin && -z "${CARGO_TARGET_DIR:-}" ]]; then
+    if [[ "$(uname -s)" == Darwin && -z "${CARGO_TARGET_DIR:-}" ]]; then
         export CARGO_TARGET_DIR="{{justfile_directory()}}/target"
     fi
-    rtk proxy env RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" PATH="$task_bin:$PATH" CARGO="$task_cargo" RUSTC="$task_rustc" RUSTDOC="$task_rustdoc" RUSTUP_TOOLCHAIN="$task_toolchain" "$@"
+    env RUSTC_WRAPPER="" RUSTC_WORKSPACE_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" PATH="$task_bin:$PATH" CARGO="$task_cargo" RUSTC="$task_rustc" RUSTDOC="$task_rustdoc" RUSTUP_TOOLCHAIN="$task_toolchain" "$@"
 
-[positional-arguments]
 pinned-cargo TOOLCHAIN +ARGS:
-    rtk proxy just pinned-run "$1" cargo "${@:2}"
+    just pinned-run "$1" cargo "${@:2}"
 
 # Local Mac target override preserves the Linux data-drive configuration.
 mac-tui-build:
-    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_LTO=thin RUSTFLAGS="-C target-cpu=native" ISOSYLL_PGO_ID=none just pinned-cargo 1.95.0 build --locked --release --target aarch64-apple-darwin -p isosyll --bin isosyll
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_LTO=thin RUSTFLAGS="-C target-cpu=native" ISOSYLL_PGO_ID=none just pinned-cargo 1.95.0 build --locked --release --target aarch64-apple-darwin -p isosyll --bin isosyll
 
 # `just host-tune tune` uses frozen, hashed DEV selection fixtures; see native-mac-tui.md.
-[positional-arguments]
 host-tune *ARGS:
-    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" CARGO_INCREMENTAL=0 RUSTFLAGS="" just pinned-cargo 1.95.0 run --locked --release -p isosyll --bin host_tune -- "$@"
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" CARGO_INCREMENTAL=0 RUSTFLAGS="" just pinned-cargo 1.95.0 run --locked --release -p isosyll --bin host_tune -- "$@"
 
 mac-tui-check:
-    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 fmt --all -- --check
-    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 clippy --locked -p isosyll --all-targets -- -D warnings
-    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 test --locked -p isosyll
-    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 test --locked -p ultra-engine --no-default-features --lib
-    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 test --locked -p ultra-frontend -p ultra-kernels -p ultra-core
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 fmt --all -- --check
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 clippy --locked -p isosyll --all-targets -- -D warnings
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 test --locked -p isosyll
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 test --locked -p ultra-engine --no-default-features --lib
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.95.0 test --locked -p ultra-frontend -p ultra-kernels -p ultra-core
 
 # This selects the actual minimum rustc, not merely cargo launching another compiler.
 mac-tui-msrv:
-    rtk proxy env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.89.0 check --locked -p isosyll --all-targets
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.89.0 check --locked -p isosyll --all-targets
 
 # Build the IEEE paper: regenerate metrics/figures (paper_data), then pdflatex + bibtex + pdflatex x2.
 # Output docs/paper/paper.pdf (committed). Fails on undefined references or citations, any overfull
