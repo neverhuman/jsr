@@ -37,12 +37,15 @@ pub struct DeviceInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioError {
+    #[cfg(any(target_os = "macos", test))]
     Gap {
         expected_frame: u64,
         actual_frame: u64,
         reason: &'static str,
     },
+    #[cfg(any(target_os = "macos", test))]
     Disconnected,
+    #[cfg(any(target_os = "macos", test))]
     PermissionDenied,
     Format(String),
     Io(String),
@@ -52,11 +55,14 @@ pub enum AudioError {
 impl fmt::Display for AudioError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(any(target_os = "macos", test))]
             Self::Gap { expected_frame, actual_frame, reason } => write!(
                 f,
                 "audio gap at input frame {expected_frame} (next {actual_frame}): {reason}; capture stopped, open segment incomplete"
             ),
+            #[cfg(any(target_os = "macos", test))]
             Self::Disconnected => f.write_str("microphone disconnected or its audio route changed; capture stopped, open segment incomplete"),
+            #[cfg(any(target_os = "macos", test))]
             Self::PermissionDenied => f.write_str("microphone permission denied; allow the terminal app in System Settings > Privacy & Security > Microphone, then retry"),
             Self::Format(s) => write!(f, "unsupported or malformed audio: {s}"),
             Self::Io(s) => write!(f, "audio I/O: {s}"),
