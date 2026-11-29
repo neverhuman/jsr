@@ -1,10 +1,12 @@
 //! Interactive orchestration. Reliable results never share the replaceable visual mailbox.
 mod app;
+mod cadence;
 mod render;
 pub mod scheduler;
 mod session;
 mod telemetry;
 mod terminal;
+mod visual;
 
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
@@ -24,6 +26,7 @@ use ultra_engine::Workspace;
 use crate::args::TuiArgs;
 use crate::stream::Segmenter;
 use app::{App, SourceState, UiEvent};
+use cadence::{UiTimings, VisualClock};
 use scheduler::Scheduler;
 use session::{final_worker, source_worker, Control, OrderedFinals, Visual, Wire};
 use telemetry::{SignalMeter, Spectrum};
@@ -105,12 +108,11 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         args.no_color || std::env::var_os("NO_COLOR").is_some(),
     );
     let mut terminal = terminal::TerminalGuard::enter().map_err(|e| e.to_string())?;
+    let mut renderer = render::Renderer::default();
     let (tx, mut events) = bounded(64);
     let (control_tx, controls) = bounded(8);
-    let (notice_tx, mut notices) = bounded(1);
     let (keys_tx, keys) = bounded(8);
     let cancel = Arc::new(AtomicBool::new(false));
-    let frozen = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let visual = Arc::new(Mutex::new(Visual::default()));
     let mut ws = Workspace::default();
@@ -122,11 +124,10 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         Ok((text, t0.elapsed().as_secs_f64() * 1000.0))
     });
     let outstanding = Arc::clone(&finals.outstanding);
-    let (args_copy, visual_copy, cancel_copy, frozen_copy, tx_copy) = (
+    let (args_copy, visual_copy, cancel_copy, tx_copy) = (
         args.clone(),
         Arc::clone(&visual),
         Arc::clone(&cancel),
-        Arc::clone(&frozen),
         tx.clone(),
     );
     let stop_copy = Arc::clone(&stop);
@@ -140,9 +141,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 controls,
                 tx_copy,
                 visual_copy,
-                notice_tx,
                 cancel_copy,
-                frozen_copy,
                 stop_copy,
             )
         }));
@@ -170,6 +169,10 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     let mut deadline = None::<Instant>;
     let mut last_metrics = (Instant::now(), run_info::process_metrics());
     let mut fft_analyses = 0_u64;
+    let mut source_ready = false;
+    let mut last_visual_packet = 0_u64;
+    let mut visual_clock = VisualClock::default();
+    let mut ui_timings = UiTimings::new();
     let result = (|| -> Result<bool, String> {
         loop {
             let now = start.elapsed().as_millis() as u64;
@@ -196,16 +199,49 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     schedule.mark_input_dirty();
                 }
             }
+            let clock_now = start.elapsed();
+            let sampling = source_ready
+                && !input_done
+                && !app.frozen
+                && !matches!(
+                    app.state,
+                    SourceState::Paused | SourceState::Cancelled | SourceState::Failed
+                );
+            if visual_clock.configure(sampling, schedule.fps(now), clock_now) {
+                ui_timings.reset_phase();
+            }
+            let periodic_frame = if let Some(tick) = visual_clock.take_due(clock_now) {
+                visual::sample_latest(
+                    &mut app,
+                    &visual,
+                    &mut meter,
+                    &mut spectrum,
+                    &mut schedule,
+                    now,
+                    &mut last_visual_packet,
+                    &mut fft_analyses,
+                );
+                ui_timings.sampled(tick);
+                schedule.mark_sample_dirty();
+                true
+            } else {
+                false
+            };
             if schedule.draw_due(now) {
                 app.refresh_fps = schedule.fps(now);
                 app.metrics.draws += 1;
+                let render_start = start.elapsed();
                 terminal
                     .terminal_mut()
-                    .draw(|frame| render::draw(frame, &app))
+                    .draw(|frame| renderer.draw(frame, &app))
                     .map_err(|e| e.to_string())?;
-                schedule.drawn(now);
+                ui_timings.drawn(render_start, start.elapsed(), periodic_frame);
+                schedule.drawn(start.elapsed().as_millis() as u64);
             }
             let mut wait = schedule.next_wait_ms(now).map(Duration::from_millis);
+            if let Some(sample_wait) = visual_clock.wait(start.elapsed()) {
+                wait = Some(wait.map_or(sample_wait, |render_wait| render_wait.min(sample_wait)));
+            }
             if let Some(d) = deadline {
                 let left = d.saturating_duration_since(Instant::now());
                 wait = Some(wait.map_or(left, |v| v.min(left)));
@@ -227,7 +263,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                             }
                             KeyCode::Char('?') => app.help = !app.help,
                             KeyCode::Char('s') => app.spectrum = !app.spectrum,
-                            KeyCode::Char(' ') => { app.frozen = !app.frozen; frozen.store(app.frozen, Ordering::Relaxed); schedule.set_frozen(app.frozen); }
+                            KeyCode::Char(' ') => { app.frozen = !app.frozen; schedule.set_frozen(app.frozen); }
                             KeyCode::Char('p') if !input_done && !quitting => {
                                 let paused = app.state != SourceState::Paused;
                                 let _ = control_tx.try_send(Control::Pause(paused));
@@ -256,11 +292,19 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         if app.apply(event) { schedule.mark_dirty(); }
                     }
                     Ok(Wire::Ready(format)) => {
+                        source_ready = true;
                         app.source = format.label.clone(); app.input_format = format!("{} Hz · {}ch · {}",format.sample_rate,format.channels,format.sample_format);
                         diagnostic(&mut diagnostics,json!({"kind":"input","sample_rate":format.sample_rate,"channels":format.channels,"format":format.sample_format,"microphone":format.is_microphone}))?;
                         schedule.mark_input_dirty();
                     }
-                    Ok(Wire::InputDone) => { input_done = true; deadline.get_or_insert(Instant::now() + DRAIN_TIMEOUT); }
+                    Ok(Wire::InputDone) => {
+                        input_done = true;
+                        if !app.frozen {
+                            visual::sample_latest(&mut app, &visual, &mut meter, &mut spectrum, &mut schedule,
+                                now, &mut last_visual_packet, &mut fft_analyses);
+                        }
+                        deadline.get_or_insert(Instant::now() + DRAIN_TIMEOUT);
+                    }
                     Ok(Wire::RefinerDone) => final_done = true,
                     Ok(Wire::Failure(reason)) => {
                         if reason.contains("panicked") { failure=Some(reason); app.mark_all_incomplete("worker panicked"); break; }
@@ -274,30 +318,13 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         input_done = true; final_done = true; events=never();
                     }
                 },
-                recv(notices) -> notice => if notice.is_err() { notices=never(); } else if !app.frozen {
-                    let previous=app.signal.clone();
-                    let old=(app.metrics.backlog,app.metrics.endpoint_remaining_ms,(app.metrics.chunk_p50_ms*10.0).round() as u64,(app.metrics.chunk_p95_ms*10.0).round() as u64);
-                    let mut analyzed=false;
-                    if let Ok(v) = visual.lock() {
-                        meter.update(&v.samples); app.signal = meter.snapshot();
-                        app.signal.peak=v.native.peak; app.signal.rms=v.native.rms; app.signal.clipped=v.native.clipped;
-                        if v.meaningful { schedule.activity(now); }
-                        if app.spectrum { spectrum.push(&v.samples); }
-                        if schedule.spectrum_due(now, app.spectrum) { app.push_spectrum(spectrum.analyze()); fft_analyses += 1; analyzed=true; }
-                        app.metrics.backlog=v.backlog; app.metrics.endpoint_remaining_ms=v.endpoint_ms;
-                        app.metrics.chunk_p50_ms=percentile(&v.chunk_ms,0.5).unwrap_or(0.0);
-                        app.metrics.chunk_p95_ms=percentile(&v.chunk_ms,0.95).unwrap_or(0.0);
-                        if let Some(row)=app.history.iter_mut().find(|r| r.id==v.current_id && r.phase==app::TuiPhase::Provisional) { row.start_sample=v.range.0; row.end_sample=v.range.1; }
-                    }
-                    let current=(app.metrics.backlog,app.metrics.endpoint_remaining_ms,(app.metrics.chunk_p50_ms*10.0).round() as u64,(app.metrics.chunk_p95_ms*10.0).round() as u64);
-                    if previous!=app.signal || old!=current || analyzed { schedule.mark_dirty(); }
-                },
                 recv(timer) -> _ => {}
             }
             app.metrics.queued_refinements = outstanding.load(Ordering::Acquire);
             if last_metrics.0.elapsed() >= Duration::from_secs(1)
                 && !(app.frozen || app.state == SourceState::Paused)
             {
+                app.metrics.ui_timing = ui_timings.snapshot();
                 let sample = run_info::process_metrics();
                 if let Some(metrics) = sample {
                     app.metrics.process_cpu_percent = last_metrics.1.map(|old| {
@@ -311,7 +338,9 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     schedule.mark_dirty();
                     diagnostic(
                         &mut diagnostics,
-                        json!({"kind":"sample","elapsed_s":start.elapsed().as_secs_f64(),"process_cpu_s":metrics.cpu_s,"rss_bytes":metrics.rss_bytes,"package_idle_wakeups":metrics.package_idle_wakeups,"interrupt_wakeups":metrics.interrupt_wakeups,"redraws":app.metrics.draws,"fft_analyses":fft_analyses,"backlog":app.metrics.backlog,"refinements":app.metrics.queued_refinements}),
+                        json!({"kind":"sample","elapsed_s":start.elapsed().as_secs_f64(),"process_cpu_s":metrics.cpu_s,"rss_bytes":metrics.rss_bytes,"package_idle_wakeups":metrics.package_idle_wakeups,"interrupt_wakeups":metrics.interrupt_wakeups,"redraws":app.metrics.draws,"fft_analyses":fft_analyses,"backlog":app.metrics.backlog,"refinements":app.metrics.queued_refinements,
+                            "source_position_samples":app.metrics.audio_samples,"source_position_s":app.metrics.audio_samples as f64/16_000.0,
+                            "source_snapshot_age_ms":app.metrics.source_age_ms,"ui_timing":app.metrics.ui_timing.json()}),
                     )?;
                 }
                 last_metrics = (Instant::now(), sample);
@@ -326,9 +355,10 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     }
     let _ = control_tx.try_send(Control::Cancel);
     let stats = visual.lock().map(|v| v.clone()).unwrap_or_default();
+    app.metrics.ui_timing = ui_timings.snapshot();
     diagnostic(
         &mut diagnostics,
-        json!({"kind":"complete","complete":result.as_ref().is_ok_and(|v| *v),"reason":failure,"audio_samples":stats.samples_16k,"native_input_frames":stats.input_frames,"packets":stats.packets,"live_decode_calls":stats.live_decode_calls,"max_backlog_frames":stats.max_backlog,"remaining_refinements":outstanding.load(Ordering::Acquire),"final_segments":ordered.segments,"final_text_bytes":ordered.bytes,"redraws":app.metrics.draws,"fft_analyses":fft_analyses,"chunk_p50_ms":percentile(&stats.chunk_ms,0.5),"chunk_p95_ms":percentile(&stats.chunk_ms,0.95),"chunk_p99_ms":percentile(&stats.chunk_ms,0.99)}),
+        json!({"kind":"complete","complete":result.as_ref().is_ok_and(|v| *v),"reason":failure,"audio_samples":stats.samples_16k,"native_input_frames":stats.input_frames,"packets":stats.packets,"live_decode_calls":stats.live_decode_calls,"max_backlog_frames":stats.max_backlog,"remaining_refinements":outstanding.load(Ordering::Acquire),"final_segments":ordered.segments,"final_text_bytes":ordered.bytes,"redraws":app.metrics.draws,"fft_analyses":fft_analyses,"ui_timing":app.metrics.ui_timing.json(),"chunk_p50_ms":percentile(&stats.chunk_ms,0.5),"chunk_p95_ms":percentile(&stats.chunk_ms,0.95),"chunk_p99_ms":percentile(&stats.chunk_ms,0.99)}),
     )?;
     if source_thread.is_finished() {
         let _ = source_thread.join();

@@ -60,19 +60,37 @@ marks a truncated segment incomplete instead of claiming a successful final.
 
 Display history is capped at 2,000 segments and 4 MiB with an eviction count.
 Lexical stability compares successive text revisions; it is not confidence.
-Waveform and optional spectrum use 16 kHz mono samples; peak/RMS/clipping use
-native input before resampling. Word timestamps, diarization, language, watts and
+Waveform and optional spectrum use the latest contiguous 1,024-sample window
+(64 ms at 16 kHz); peak/RMS/clipping use native input before resampling.
+Word timestamps, diarization, language, watts and
 joules are unavailable. Segment times are source sample intervals, not word times.
 
-Power caps are auto 20/2 FPS, eco 10/1 FPS, performance 30/2 FPS (active/quiet).
-Quiet begins after two seconds without meaningful activity. Dirty-only redraws
-and coalesced visual notices avoid perpetual animation. Spectrum analyses are
-capped at 10/4/15 per second, disabled when hidden/frozen/paused, and reuse planned
-FFT storage. Process metrics are sampled at most once per second. Mac CPU is
+Following the user's continuous-refresh requirement, Auto samples and renders
+on an independent 50 ms UI clock (20 FPS), including quiet capture. Performance
+uses 30 FPS. Explicit `--power eco` uses 10 FPS while active and 1 FPS after two
+quiet seconds. Freeze, pause, and EOF disarm periodic deadlines and block on
+events. Late deadlines coalesce without catch-up bursts. A visible source clock
+advances from actual audio samples; it is not an idle animation. Transcript
+wrapping caches only the visible rows. Spectrum analyses are capped at 10/4/15
+per second, disabled when hidden/frozen/paused, and reuse planned FFT storage.
+Process metrics and timing percentiles refresh at most once per second. Mac CPU is
 **process CPU**; RSS and package-idle/interrupt wakeups come from
 `proc_pid_rusage`. Unsupported or failed measurements remain null. Chunk timing percentiles cover a bounded recent window of ingestion calls
 that actually ran live decoding; idle packets are excluded. They are not a claimed
 whole-session latency.
+UI frame intervals, render duration, and sample lateness use bounded recent
+256-value windows; diagnostics also report cumulative periodic frames and missed
+sample ticks. Source freshness measures time since the live worker published its
+latest audio snapshot, not acoustic-to-text latency. The released c4 decoder
+consumes 160 ms chunks; text appears when it produces a revision, independently
+of the 50 ms waveform clock.
+
+CoreAudio capture, live ingestion/decoding, final refinement, and the UI run on
+separate execution paths. Live and final workers can use multiple cores
+concurrently; each engine defaults to one compute thread. `--threads N` adds
+matrix helpers separately to each engine. The OS assigns cores; no affinity or
+QoS override is applied. Higher thread counts require CPU and latency measurement
+because the existing helper pool spins before parking.
 CPU time is converted from Mach ticks using the host timebase and tested against
 independent `getrusage` seconds ([Apple task counters](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/task.c),
 [rusage assignments](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/bsd_kern.c)).

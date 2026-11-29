@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::tui::create;
+use std::time::Duration;
 
 fn snapshot() -> CommitSnapshot {
     CommitSnapshot {

@@ -78,7 +78,6 @@ pub struct Spectrum {
     input: Vec<Complex<f32>>,
     ring: [f32; FFT_SIZE],
     window: [f32; FFT_SIZE],
-    cursor: usize,
     bins: [f32; SPECTRUM_BINS],
 }
 
@@ -94,26 +93,26 @@ impl Spectrum {
             window: std::array::from_fn(|i| {
                 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (FFT_SIZE - 1) as f32).cos()
             }),
-            cursor: 0,
             bins: [0.0; SPECTRUM_BINS],
         }
     }
 
-    /// Keep the latest native-rate samples. No FFT work occurs here.
-    pub fn push(&mut self, samples: &[f32]) {
-        for &sample in samples {
-            self.ring[self.cursor] = if sample.is_finite() { sample } else { 0.0 };
-            self.cursor = (self.cursor + 1) % FFT_SIZE;
+    /// Replace the contiguous source window; overlapping UI snapshots must never be appended.
+    pub fn replace_window(&mut self, samples: &[f32]) {
+        let samples = &samples[samples.len().saturating_sub(FFT_SIZE)..];
+        self.ring.fill(0.0);
+        for (dest, &sample) in self.ring[FFT_SIZE - samples.len()..]
+            .iter_mut()
+            .zip(samples)
+        {
+            *dest = if sample.is_finite() { sample } else { 0.0 };
         }
     }
 
     /// Return log-frequency relative magnitudes in [0, 1], mapped from -80 to 0 dBFS.
     pub fn analyze(&mut self) -> &[f32] {
         for (i, value) in self.input.iter_mut().enumerate() {
-            *value = Complex::new(
-                self.ring[(self.cursor + i) % FFT_SIZE] * self.window[i],
-                0.0,
-            );
+            *value = Complex::new(self.ring[i] * self.window[i], 0.0);
         }
         self.fft
             .process_with_scratch(&mut self.input, &mut self.scratch);
@@ -165,7 +164,7 @@ mod tests {
         let tone: Vec<_> = (0..FFT_SIZE)
             .map(|i| (std::f32::consts::TAU * 32.0 * i as f32 / FFT_SIZE as f32).sin() * 0.5)
             .collect();
-        fft.push(&tone);
+        fft.replace_window(&tone);
         let bins = fft.analyze();
         assert!(bins.iter().copied().fold(0.0_f32, f32::max) > 0.8);
         assert!(bins.iter().all(|x| (0.0..=1.0).contains(x)));
@@ -176,5 +175,18 @@ mod tests {
         }
         assert_eq!(fft.input.capacity(), input_capacity);
         assert_eq!(fft.scratch.capacity(), scratch_capacity);
+    }
+
+    #[test]
+    fn replacing_overlapping_windows_does_not_duplicate_audio() {
+        let mut fft = Spectrum::new();
+        let first: Vec<_> = (0..FFT_SIZE).map(|sample| sample as f32).collect();
+        let second: Vec<_> = (320..FFT_SIZE + 320).map(|sample| sample as f32).collect();
+        fft.replace_window(&first);
+        fft.replace_window(&second);
+        assert_eq!(fft.ring.as_slice(), second);
+        fft.replace_window(&[1.0, 2.0]);
+        assert!(fft.ring[..FFT_SIZE - 2].iter().all(|&value| value == 0.0));
+        assert_eq!(&fft.ring[FFT_SIZE - 2..], &[1.0, 2.0]);
     }
 }

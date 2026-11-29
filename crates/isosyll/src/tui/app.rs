@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::cadence::UiTimingSnapshot;
 use super::scheduler::PowerMode;
 use super::telemetry::SignalSnapshot;
 
@@ -69,13 +70,13 @@ impl Segment {
     }
 
     fn update_text(&mut self, text: String) {
+        let text = bounded_text(text, MAX_HISTORY_BYTES / 2);
         if text != self.text {
             if !self.text.is_empty() {
                 self.revisions += 1;
             }
             self.stable_prefix_bytes = common_prefix_bytes(&self.text, &text);
-            self.text = bounded_text(text, MAX_HISTORY_BYTES / 2);
-            self.stable_prefix_bytes = self.stable_prefix_bytes.min(self.text.len());
+            self.text = text;
         }
     }
 }
@@ -133,12 +134,18 @@ pub struct Metrics {
     pub interrupt_wakeups: Option<u64>,
     pub chunk_p50_ms: f64,
     pub chunk_p95_ms: f64,
+    pub live_decode_calls: u64,
     pub refinement_ms: f64,
     /// Input frames awaiting ingestion; the input format supplies their sample rate.
     pub backlog: usize,
     pub endpoint_remaining_ms: Option<u64>,
     pub queued_refinements: usize,
     pub draws: u64,
+    /// Normalized source sample clock, independent of pause time and wall time.
+    pub audio_samples: u64,
+    /// Age since publication by the live worker; not capture-to-text latency.
+    pub source_age_ms: Option<f64>,
+    pub ui_timing: UiTimingSnapshot,
 }
 
 pub struct App {
@@ -163,6 +170,7 @@ pub struct App {
     pub spectrum_rows: VecDeque<Vec<f32>>,
     pub metrics: Metrics,
     pub refresh_fps: u64,
+    pub transcript_epoch: u64,
     evicted_through: Option<u64>,
 }
 
@@ -197,6 +205,7 @@ impl App {
             spectrum_rows: VecDeque::new(),
             metrics: Metrics::default(),
             refresh_fps: power.active_fps(),
+            transcript_epoch: 0,
             evicted_through: None,
         }
     }
@@ -288,6 +297,9 @@ impl App {
                 self.warning = warning;
             }
         }
+        if id.is_some() {
+            self.transcript_epoch = self.transcript_epoch.wrapping_add(1);
+        }
         self.enforce_history_limit();
         true
     }
@@ -322,6 +334,7 @@ impl App {
     }
 
     pub fn mark_all_incomplete(&mut self, reason: &str) {
+        self.transcript_epoch = self.transcript_epoch.wrapping_add(1);
         for row in &mut self.history {
             if matches!(row.phase, TuiPhase::Provisional | TuiPhase::Pending) {
                 row.phase = TuiPhase::Incomplete;
@@ -411,6 +424,16 @@ mod tests {
             text: "CLAIMED FINAL".into(),
             wall_ms: 0.0
         }));
+    }
+
+    #[test]
+    fn display_clipping_keeps_the_stability_split_on_a_character_boundary() {
+        let mut row = Segment::new(0);
+        let prefix = "a".repeat(MAX_HISTORY_BYTES / 2);
+        row.update_text(format!("{prefix}猫"));
+        row.update_text(format!("{prefix}犬"));
+        assert!(row.text.is_char_boundary(row.stable_prefix_bytes));
+        assert_eq!(row.revisions, 0); // Both inputs have the same clipped display text.
     }
 
     #[test]

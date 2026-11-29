@@ -12,7 +12,7 @@ mod transcript;
 use panels::{
     draw_footer, draw_header, draw_help, draw_rail, draw_signal, draw_tiny, draw_waterfall,
 };
-use transcript::draw_transcript;
+use transcript::{draw_transcript, TranscriptViewportCache};
 
 #[derive(Clone, Copy)]
 struct Palette {
@@ -82,7 +82,23 @@ impl Palette {
     }
 }
 
-pub fn draw(frame: &mut Frame<'_>, app: &App) {
+#[derive(Default)]
+pub struct Renderer {
+    transcript: TranscriptViewportCache,
+}
+
+impl Renderer {
+    pub fn draw(&mut self, frame: &mut Frame<'_>, app: &App) {
+        draw_frame(frame, app, &mut self.transcript);
+    }
+}
+
+#[cfg(test)]
+fn draw(frame: &mut Frame<'_>, app: &App) {
+    Renderer::default().draw(frame, app);
+}
+
+fn draw_frame(frame: &mut Frame<'_>, app: &App, cache: &mut TranscriptViewportCache) {
     let p = Palette::for_app(app);
     let area = frame.area();
     frame.render_widget(Block::default().style(p.text()), area);
@@ -90,7 +106,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         return;
     }
     if area.width < 50 || area.height < 14 {
-        draw_tiny(frame, area, app, p);
+        draw_tiny(frame, area, app, p, cache);
     } else {
         let waveform_height = if area.height >= 34 { 9 } else { 6 };
         let parts = Layout::default()
@@ -112,7 +128,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
                     Constraint::Length(if area.width >= 150 { 35 } else { 30 }),
                 ])
                 .split(parts[2]);
-            draw_transcript(frame, body[0], app, p);
+            draw_transcript(frame, body[0], app, p, cache);
             draw_rail(frame, body[1], app, p);
         } else {
             if app.spectrum {
@@ -120,10 +136,10 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
                     .direction(Direction::Vertical)
                     .constraints([Constraint::Min(5), Constraint::Length(5)])
                     .split(parts[2]);
-                draw_transcript(frame, body[0], app, p);
+                draw_transcript(frame, body[0], app, p, cache);
                 draw_waterfall(frame, body[1], app, p);
             } else {
-                draw_transcript(frame, parts[2], app, p);
+                draw_transcript(frame, parts[2], app, p, cache);
             }
         }
         draw_footer(frame, parts[3], app, p);

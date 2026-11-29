@@ -6,12 +6,13 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crossbeam_channel::{bounded, Receiver, Sender};
 use ultra_engine::commit::CommitSnapshot;
 
 use super::app::{SourceState, UiEvent};
+use super::visual::append_audio_window;
 use crate::args::TuiArgs;
 use crate::audio::{AudioFormat, AudioPoll, AudioSource, NativeLevels};
 use crate::stream::{SegAction, Segmenter};
@@ -34,6 +35,7 @@ pub(super) enum Control {
 #[derive(Clone, Default)]
 pub(super) struct Visual {
     pub(super) samples: Vec<f32>,
+    pub(super) published_at: Option<Instant>,
     pub(super) native: NativeLevels,
     pub(super) backlog: usize,
     pub(super) max_backlog: usize,
@@ -173,9 +175,7 @@ pub(super) fn source_worker(
     controls: Receiver<Control>,
     events: Sender<Wire>,
     visual: Arc<Mutex<Visual>>,
-    notice: Sender<()>,
     cancel: Arc<AtomicBool>,
-    frozen: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
     let result = (|| -> Result<(), String> {
@@ -185,8 +185,6 @@ pub(super) fn source_worker(
             .map_err(|_| "UI closed")?;
         let mut control = None;
         let mut stopping = false;
-        let mut last_meaningful = Instant::now();
-        let mut last_notice = None::<Instant>;
         loop {
             if cancel.load(Ordering::Acquire) {
                 return Err("session cancelled".into());
@@ -233,16 +231,12 @@ pub(super) fn source_worker(
             })? {
                 AudioPoll::Packet(packet) => {
                     let meaningful = packet.native.rms > 0.005 || packet.native.peak > 0.02;
-                    if meaningful {
-                        last_meaningful = Instant::now();
-                    }
                     let t0 = Instant::now();
                     actions(segmenter.push_actions(&packet.pcm)?, &finals, &events)?;
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Ok(mut v) = visual.lock() {
-                        v.samples.clear();
-                        v.samples
-                            .extend(packet.pcm.iter().map(|&s| f32::from(s) / 32768.0));
+                        append_audio_window(&mut v.samples, &packet.pcm);
+                        v.published_at = Some(Instant::now());
                         v.native = packet.native;
                         v.backlog = source.backlog_frames();
                         v.max_backlog = v.max_backlog.max(v.backlog);
@@ -260,19 +254,6 @@ pub(super) fn source_worker(
                         v.meaningful = meaningful;
                         v.current_id = segmenter.current_id();
                         v.range = segmenter.open_range();
-                    }
-                    let fps = if last_meaningful.elapsed() >= Duration::from_secs(2) {
-                        args.power.quiet_fps()
-                    } else {
-                        args.power.active_fps()
-                    };
-                    if !frozen.load(Ordering::Relaxed)
-                        && last_notice.is_none_or(|last| {
-                            last.elapsed() >= Duration::from_millis(1000_u64.div_ceil(fps))
-                        })
-                    {
-                        let _ = notice.try_send(());
-                        last_notice = Some(Instant::now());
                     }
                 }
                 AudioPoll::Wait(wait) => match controls.recv_timeout(wait) {

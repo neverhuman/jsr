@@ -48,7 +48,8 @@ impl PowerMode {
     pub fn quiet_fps(self) -> u64 {
         match self {
             Self::Eco => 1,
-            Self::Auto | Self::Performance => 2,
+            Self::Auto => 20,
+            Self::Performance => 30,
         }
     }
 
@@ -97,6 +98,12 @@ impl Scheduler {
 
     /// Human input and resize responses bypass an idle redraw delay.
     pub fn mark_input_dirty(&mut self) {
+        self.dirty = true;
+        self.input_dirty = true;
+    }
+
+    /// The UI clock owns periodic sample deadlines, independent of input-only draws.
+    pub fn mark_sample_dirty(&mut self) {
         self.dirty = true;
         self.input_dirty = true;
     }
@@ -218,5 +225,16 @@ mod tests {
         assert!(!s.spectrum_due(4_000, true));
         s.drawn(4_000);
         assert_eq!(s.next_wait_ms(99_000), None);
+    }
+
+    #[test]
+    fn default_cadence_stays_fifty_ms_in_quiet_and_eco_is_explicit() {
+        assert_eq!(Scheduler::new(PowerMode::Auto, 0).fps(20_000), 20);
+        assert_eq!(Scheduler::new(PowerMode::Performance, 0).fps(20_000), 30);
+        assert_eq!(Scheduler::new(PowerMode::Eco, 0).fps(20_000), 1);
+        let mut s = Scheduler::new(PowerMode::Eco, 0);
+        s.drawn(10_000);
+        s.mark_input_dirty();
+        assert!(s.draw_due(10_001));
     }
 }

@@ -8,6 +8,7 @@ use ratatui::backend::TestBackend;
 use ratatui::text::Span;
 use ratatui::Terminal;
 use sha2::{Digest, Sha256};
+use unicode_segmentation::UnicodeSegmentation;
 
 fn fixture(no_color: bool) -> App {
     let mut app = App::new(
@@ -115,10 +116,10 @@ fn unicode_wrap_stays_on_graphemes_and_display_columns() {
         .map(|span| span.content.as_ref())
         .collect();
     assert_eq!(joined, "a 猫 cafe\u{301} 👩‍💻");
-    assert!(lines
-        .iter()
-        .flat_map(|line| &line.spans)
-        .any(|span| span.content == "e\u{301}"));
+    assert!(lines.iter().flat_map(|line| &line.spans).any(|span| span
+        .content
+        .graphemes(true)
+        .any(|grapheme| grapheme == "e\u{301}")));
 }
 
 #[test]

@@ -8,10 +8,11 @@ use ratatui::widgets::canvas::{Canvas, Line as CanvasLine};
 use ratatui::widgets::{Clear, Gauge, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::transcript::draw_transcript;
+use super::transcript::{draw_transcript, TranscriptViewportCache};
 use super::{state_color, Palette};
 use crate::tui::app::App;
 use crate::tui::telemetry::dbfs;
+use crate::tui::visual::source_time;
 
 pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
     let line = Line::from(vec![
@@ -52,8 +53,15 @@ pub(super) fn draw_signal(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
         .constraints([Constraint::Min(20), Constraint::Length(22)])
         .split(area);
     let waveform = &app.signal.waveform;
+    let title = format!(
+        " WAVE / 16 kHz · {} · view age {} ",
+        source_time(app.metrics.audio_samples),
+        app.metrics
+            .source_age_ms
+            .map_or_else(|| "—".into(), |age| format!("{age:.0} ms"))
+    );
     let canvas = Canvas::default()
-        .block(p.block(" WAVEFORM / 16 kHz MONO "))
+        .block(p.block(&title))
         .marker(Marker::Braille)
         .x_bounds([0.0, waveform.len().max(2) as f64 - 1.0])
         .y_bounds([-1.05, 1.05])
@@ -126,6 +134,10 @@ fn optional_ms(value: f64) -> String {
     }
 }
 
+fn short_ms(value: Option<f64>) -> String {
+    value.map_or_else(|| "—".into(), |value| format!("{value:.1}"))
+}
+
 pub(super) fn draw_rail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
     let block = p.block(" SESSION / TELEMETRY ");
     let inner = block.inner(area);
@@ -139,6 +151,16 @@ pub(super) fn draw_rail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
         ),
         Line::from(app.model.clone()),
         Line::from(app.build.clone()),
+        Line::from(format!(
+            " UI p50/p95   {} / {} ms",
+            short_ms(m.ui_timing.frame_p50_ms),
+            short_ms(m.ui_timing.frame_p95_ms)
+        )),
+        Line::from(format!(
+            " render p95   {} ms",
+            short_ms(m.ui_timing.render_p95_ms)
+        )),
+        Line::from(format!(" missed ticks {}", m.ui_timing.missed_ticks)),
         Line::from(""),
         Line::styled(
             " PROCESS",
@@ -254,10 +276,25 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
                 Style::default().fg(state_color(app, p)),
             ),
             Span::styled(
-                format!(
-                    "· {} · ≤{} FPS · {} redraws",
-                    app.power, app.refresh_fps, app.metrics.draws
-                ),
+                if area.width >= 110 {
+                    format!(
+                        "· {} · {} · target {} Hz · UI {} ms · render {} ms · {} draws",
+                        source_time(app.metrics.audio_samples),
+                        app.power,
+                        app.refresh_fps,
+                        short_ms(app.metrics.ui_timing.frame_p50_ms),
+                        short_ms(app.metrics.ui_timing.render_p95_ms),
+                        app.metrics.draws
+                    )
+                } else {
+                    format!(
+                        "· {} · {} {} Hz · UI {} ms",
+                        source_time(app.metrics.audio_samples),
+                        app.power,
+                        app.refresh_fps,
+                        short_ms(app.metrics.ui_timing.frame_p50_ms)
+                    )
+                },
                 Style::default().fg(p.muted),
             ),
             Span::styled(
@@ -287,7 +324,13 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
     );
 }
 
-pub(super) fn draw_tiny(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
+pub(super) fn draw_tiny(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    p: Palette,
+    cache: &mut TranscriptViewportCache,
+) {
     let parts = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -301,9 +344,14 @@ pub(super) fn draw_tiny(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
             .style(Style::default().fg(p.cyan).add_modifier(Modifier::BOLD)),
         parts[0],
     );
-    draw_transcript(frame, parts[1], app, p);
+    draw_transcript(frame, parts[1], app, p, cache);
     let warning = if app.warning.is_empty() {
-        format!(" {} · {} FPS", app.power, app.refresh_fps)
+        format!(
+            " {} · {} · {} Hz",
+            app.power,
+            source_time(app.metrics.audio_samples),
+            app.refresh_fps
+        )
     } else {
         format!(" ! {}", app.warning)
     };

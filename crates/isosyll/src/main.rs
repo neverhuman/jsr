@@ -95,7 +95,7 @@ OPTIONS:
     --model DIR         verified v4.2.0 model directory
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
     --list-devices      list macOS input devices without opening the TUI
-    --power MODE        auto (default), eco, or performance; display workload only
+    --power MODE        auto (50ms, default), eco, or performance; display only
     --threads N         inference matrix threads (default 1)
     --no-color          monochrome display (also honors NO_COLOR)
     --output PATH       save all successful final segments; create a new text file
@@ -104,6 +104,8 @@ OPTIONS:
 
 AUDIO: PCM16 WAV (mono/stereo, resampled) or raw 16kHz .pcm/.s16le.
 No AUDIO selects the default macOS microphone. Requires a terminal on stdin/stdout.
+Auto refreshes every 50ms while capturing, including quiet audio. Eco saves power;
+freeze, pause, and EOF stop periodic updates. Text follows the model's 160ms c4 cadence.
 Keys: ? help, s spectrum, Space freeze visuals, p pause input, PgUp/PgDn scroll,
 g follow, q stop and drain (5s deadline), Ctrl-C cancel. No default persistence.
 TUI final refinement follows `stream` (root live model, c16/B16), distinct from
