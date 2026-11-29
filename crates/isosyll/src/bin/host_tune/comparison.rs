@@ -8,7 +8,9 @@ use std::io::Write;
 use super::candidates::Candidate;
 use super::config::Config;
 use super::fixtures::Fixtures;
+use super::provenance::common_clean_source;
 use super::stats::{geometric_mean, improves, median};
+use super::toolchain::PinnedToolchain;
 use super::workload::workload;
 use super::{err, hash_bytes, hash_file, write_json, Result, MODES};
 
@@ -32,6 +34,10 @@ pub(super) fn compare(
     candidates: &[Candidate],
     expected: &BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
+    let source_commit = common_clean_source(
+        candidates.iter().map(|candidate| &candidate.binary),
+        &PinnedToolchain::resolve(&c.repo)?,
+    )?;
     let mut samples = vec![vec![Vec::new(); 3]; candidates.len()];
     let mut log = OpenOptions::new()
         .create_new(true)
@@ -113,6 +119,7 @@ pub(super) fn compare(
     let summary = json!({"exploratory":true,"publishable_receipt":null,"winner":chosen.name,"winner_binary":directory.join("isosyll"),
         "winner_sha256":hash_file(&directory.join("isosyll"))?,"modes":MODES,"repetitions":5,"all_transcripts_identical":true,
         "candidate_order_protocol":"latin-rotations-then-reversed-blocks/v1",
+        "source_commit":source_commit,"source_dirty":false,
         "candidate_orders":(0..5).map(|repetition|candidate_order(repetition,candidates.len()).into_iter().map(|index|candidates[index].name.as_str()).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "criterion":"at least 3% lower geometric mean process CPU; no mode more than 5% slower; retain simpler incumbent otherwise",
         "timing_scope":"complete CLI process including model load","median_process_cpu_s":candidates.iter().zip(&medians).map(|(c,m)|json!({"candidate":c.name,"cpu_s_by_mode":m})).collect::<Vec<_>>(),

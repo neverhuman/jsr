@@ -7,7 +7,9 @@ use std::process::Command;
 
 use super::config::Config;
 use super::process::execute;
-use super::{err, hash_file, read_json, string, write_json, Result, TARGET, TOOLCHAIN};
+use super::provenance::{embedded_info, validate_preset};
+use super::toolchain::PinnedToolchain;
+use super::{err, hash_file, read_json, string, write_json, Result, TARGET};
 
 #[derive(Clone)]
 pub(super) struct Candidate {
@@ -15,6 +17,7 @@ pub(super) struct Candidate {
     pub(super) lto: String,
     pub(super) flags: String,
     pub(super) binary: PathBuf,
+    pub(super) opt_level: u8,
 }
 
 pub(super) fn query(program: &str, args: &[&str], dir: &Path) -> Result<String> {
@@ -38,6 +41,7 @@ pub(super) fn build(
     lto: &str,
     flags: &str,
     pgo_id: &str,
+    opt_level: u8,
 ) -> Result<Candidate> {
     let directory = c.artifacts.join("candidates").join(name);
     fs::create_dir_all(&directory).map_err(err)?;
@@ -48,11 +52,9 @@ pub(super) fn build(
             binary.display()
         ));
     }
-    let mut command = Command::new("rustup");
+    let pinned = PinnedToolchain::resolve(&c.repo)?;
+    let mut command = Command::new(&pinned.cargo);
     command.current_dir(&c.repo).args([
-        "run",
-        TOOLCHAIN,
-        "cargo",
         "build",
         "--locked",
         "--release",
@@ -77,19 +79,40 @@ pub(super) fn build(
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTFLAGS")
         .env_remove("LLVM_PROFILE_FILE")
-        .env_remove("RUSTC")
         .env("CARGO_TARGET_DIR", c.target())
         .env("CARGO_INCREMENTAL", "0")
         .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
+        .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", opt_level.to_string())
         .env("CARGO_PROFILE_RELEASE_LTO", lto)
         .env("RUSTFLAGS", flags)
         .env("ISOSYLL_PGO_ID", pgo_id);
+    pinned.configure(&mut command)?;
     println!("building {name} (LTO {lto})");
     execute(c, &mut command, &directory.join("build"), false)?;
     fs::copy(c.target().join(TARGET).join("release/isosyll"), &binary).map_err(err)?;
+    let embedded = embedded_info(&binary, &pinned)?;
+    let source = query("git", &["rev-parse", "HEAD"], &c.repo)?;
+    let tracked_status = query(
+        "git",
+        &["status", "--porcelain", "--untracked-files=no"],
+        &c.repo,
+    )?;
+    validate_preset(
+        &embedded,
+        flags,
+        lto,
+        pgo_id,
+        &source,
+        if tracked_status.is_empty() {
+            "false"
+        } else {
+            "true"
+        },
+    )?;
     let metadata = json!({"name":name,"binary":binary,"sha256":hash_file(&binary)?,
-        "compiler":query("rustup",&["run",TOOLCHAIN,"rustc","-vV"],&c.repo)?,
-        "target":TARGET,"flags":flags,"lto":lto,"codegen_units":1,"incremental":false,"pgo":pgo_id,
+        "compiler":embedded["build"]["compiler"],"llvm":embedded["build"]["llvm"],
+        "compiler_verbose":pinned.verbose,"pinned_toolchain":pinned.identity(),"embedded_build_info":embedded,
+        "target":TARGET,"flags":flags,"opt_level":opt_level,"lto":lto,"codegen_units":1,"incremental":false,"pgo":pgo_id,
         "git_commit":query("git",&["rev-parse","HEAD"],&c.repo)?,
         "git_status":query("git",&["status","--short"],&c.repo)?,
         "model_manifest_sha256":hash_file(&c.model.join("MANIFEST"))?,"exploratory":true});
@@ -100,12 +123,20 @@ pub(super) fn build(
         lto: lto.into(),
         flags: flags.into(),
         binary,
+        opt_level,
     })
 }
 
 pub(super) fn existing_candidates(c: &Config) -> Result<Vec<Candidate>> {
+    let pinned = PinnedToolchain::resolve(&c.repo)?;
     let mut result = Vec::new();
-    for name in ["portable-thin", "native-thin", "native-fat", "native-pgo"] {
+    for name in [
+        "portable-thin",
+        "native-thin",
+        "native-fat",
+        "portable-o2-thin",
+        "native-pgo",
+    ] {
         let dir = c.artifacts.join("candidates").join(name);
         if !dir.exists() {
             continue;
@@ -117,11 +148,36 @@ pub(super) fn existing_candidates(c: &Config) -> Result<Vec<Candidate>> {
         {
             return Err(format!("candidate identity mismatch {name}"));
         }
+        let embedded = embedded_info(&binary, &pinned)?;
+        let opt_level = value["opt_level"]
+            .as_u64()
+            .and_then(|v| u8::try_from(v).ok())
+            .ok_or("preserved candidate lacks optimization level")?;
+        if ![2, 3].contains(&opt_level)
+            || (opt_level == 2 && !string(&value, "flags")?.contains("-Copt-level=2"))
+        {
+            return Err("preserved candidate optimization level/flags differ".into());
+        }
+        let dirty = value["embedded_build_info"]["build"]["git_dirty"]
+            .as_str()
+            .ok_or("preserved candidate lacks embedded build identity; rebuild it")?;
+        validate_preset(
+            &embedded,
+            string(&value, "flags")?,
+            string(&value, "lto")?,
+            string(&value, "pgo")?,
+            string(&value, "git_commit")?,
+            dirty,
+        )?;
+        if value["embedded_build_info"] != embedded {
+            return Err(format!("preserved embedded identity changed for {name}"));
+        }
         result.push(Candidate {
             name: name.into(),
             lto: string(&value, "lto")?.into(),
             flags: string(&value, "flags")?.into(),
             binary,
+            opt_level,
         });
     }
     if result.is_empty() {

@@ -6,7 +6,7 @@ default-run = "isosyll"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version = "1.88"
+rust-version = "1.89"
 
 [dependencies]
 ultra-engine = { path = "../ultra-engine", default-features = false }

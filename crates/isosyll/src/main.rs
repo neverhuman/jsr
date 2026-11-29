@@ -28,6 +28,7 @@ USAGE:
     isosyll stream <AUDIO> [--model DIR] [--speed X]
     isosyll tui [AUDIO] [--model DIR] [--power auto|eco|performance]
     isosyll model verify [--model DIR]
+    isosyll build-info
     isosyll --version | -V
     isosyll --help | -h
 
@@ -83,6 +84,15 @@ USAGE:
 
 `verify` checks the sha256 of every file listed in <model>/MANIFEST
 (lines: \"<sha256>  <relpath>\"). Exit code 1 on any mismatch.
+";
+
+const BUILD_INFO_HELP: &str = "\
+isosyll build-info - print embedded compiler, target, flags, LTO, PGO and source identity as JSON
+
+USAGE:
+    isosyll build-info
+
+Includes the running executable's SHA-256. No model or terminal is required.
 ";
 
 const TUI_HELP: &str = "\
@@ -242,6 +252,7 @@ fn run(cmd: Command) -> Result<bool, Failure> {
                     HelpTopic::Stream => STREAM_HELP,
                     HelpTopic::Tui => TUI_HELP,
                     HelpTopic::Model => MODEL_HELP,
+                    HelpTopic::BuildInfo => BUILD_INFO_HELP,
                 }
             );
             Ok(true)
@@ -249,6 +260,16 @@ fn run(cmd: Command) -> Result<bool, Failure> {
         Command::Version => {
             let dir = model::resolve(None, &ResolveEnv::from_process()).ok();
             println!("{}", model::version_line(dir.as_ref()));
+            Ok(true)
+        }
+        Command::BuildInfo => {
+            println!(
+                "{}",
+                json!({"schema":"isosyll.build-info/v1",
+                "build":ultra_engine::run_info::build_identity(),
+                "executable_sha256":ultra_engine::run_info::exe_sha256(),
+                "package_version":env!("CARGO_PKG_VERSION")})
+            );
             Ok(true)
         }
         Command::Transcribe(a) => transcribe(&a).map(|()| true),

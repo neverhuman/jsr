@@ -21,8 +21,12 @@ mod fixtures;
 mod pgo;
 #[path = "host_tune/process.rs"]
 mod process;
+#[path = "host_tune/provenance.rs"]
+mod provenance;
 #[path = "host_tune/stats.rs"]
 mod stats;
+#[path = "host_tune/toolchain.rs"]
+mod toolchain;
 #[path = "host_tune/workload.rs"]
 mod workload;
 
@@ -31,6 +35,7 @@ use comparison::compare;
 use config::Config;
 use fixtures::validate_fixtures;
 use pgo::train_pgo;
+use toolchain::PinnedToolchain;
 use workload::{baseline, workload};
 
 type Result<T> = std::result::Result<T, String>;
@@ -45,8 +50,9 @@ const HELP: &str = "host_tune tune|build-candidates|compare|observe [OPTIONS]\n\
   --artifacts DIR   new tuning directory (compare resumes existing candidates)\n\
   --binary PATH     observe only: executable to run\n\
   --audio PATH      observe only: 16 kHz PCM to replay in real time\n\n\
-Defaults use target/host-tune/mac-20261129/{download/isosyll-model,fixtures,baseline,tuning}.\n\
-tune builds portable/thin, native/thin, native/fat, trains PGO on the frozen permitted\n\
+Defaults use target/host-tune/mac-20261129/{download/isosyll-model,fixtures,baseline-pinned,tuning-pinned}.\n\
+tune builds O3 portable/thin, O3 native/thin, O3 native/fat, O2 portable/thin, and PGO\n\
+on the best native O3 LTO using the frozen permitted\n\
 selection fixtures, then compares five counterbalanced repetitions with transcript parity.\n\
 observe samples the actual child process counters once per second. All results are exploratory.\n";
 
@@ -92,6 +98,8 @@ fn run(c: Config) -> Result<()> {
         return Err("native Mac tuning requires macOS; replay TUI remains portable".into());
     }
     c.guard()?;
+    let pinned = PinnedToolchain::resolve(&c.repo)?;
+    let model_hash = provenance::verify_model(&c.model)?;
     if c.action != "compare"
         && c.artifacts.exists()
         && fs::read_dir(&c.artifacts).map_err(err)?.next().is_some()
@@ -123,6 +131,7 @@ fn run(c: Config) -> Result<()> {
             .ok_or("observe needs --audio PATH")?
             .canonicalize()
             .map_err(err)?;
+        let embedded = provenance::embedded_info(&binary, &pinned)?;
         let (measurement, text) = workload(
             &c,
             &binary,
@@ -135,31 +144,29 @@ fn run(c: Config) -> Result<()> {
         )?;
         write_json(
             &c.artifacts.join("observation.json"),
-            &json!({"exploratory":true,"publishable_receipt":null,"binary":binary,"binary_sha256":hash_file(&binary)?,"model_manifest_sha256":hash_file(&c.model.join("MANIFEST"))?,"audio":audio,"audio_sha256":hash_file(&audio)?,"transcript_sha256":hash_bytes(&text),"measurement":measurement.json(),"wakeups_scope":"actual cumulative process counters at sample times; final interval may be unobserved"}),
+            &json!({"exploratory":true,"publishable_receipt":null,"binary":binary,"binary_sha256":hash_file(&binary)?,"embedded_build_info":embedded,"pinned_toolchain":pinned.identity(),"model_manifest_sha256":model_hash,"audio":audio,"audio_sha256":hash_file(&audio)?,"transcript_sha256":hash_bytes(&text),"measurement":measurement.json(),"wakeups_scope":"actual cumulative process counters at sample times; final interval may be unobserved"}),
         )?;
         return Ok(());
     }
     let fixtures = validate_fixtures(&c)?;
     let expected = baseline(&c)?;
-    let compiler = query("rustup", &["run", TOOLCHAIN, "rustc", "-vV"], &c.repo)?;
-    if !compiler.starts_with("rustc 1.95.0 ") || !compiler.contains("host: aarch64-apple-darwin") {
-        return Err("pinned compiler/host differs".into());
-    }
+    let compiler = &pinned.verbose;
     if c.action != "compare" {
         let source = query("git", &["diff", "--binary", "HEAD"], &c.repo)?;
         fs::write(c.artifacts.join("source.diff"), &source).map_err(err)?;
         write_json(
             &c.artifacts.join("run.json"),
-            &json!({"exploratory":true,"publishable_receipt":null,"compiler":compiler,"target":TARGET,"harness_build":run_info::build_identity(),"fixtures":fixtures.identities,"model":c.model,"model_manifest_sha256":hash_file(&c.model.join("MANIFEST"))?,"baseline":c.baseline,"baseline_binary_sha256":hash_file(&c.baseline.join("isosyll"))?,"baseline_transcript_sha256":expected.iter().map(|(mode,text)|(mode.clone(),hash_bytes(text))).collect::<BTreeMap<_,_>>(),"source_diff_sha256":hash_bytes(source.as_bytes()),"resource_limits":{"target_bytes":8u64*1024*1024*1024,"minimum_free_bytes":24u64*1024*1024*1024}}),
+            &json!({"exploratory":true,"publishable_receipt":null,"compiler":compiler,"pinned_toolchain":pinned.identity(),"target":TARGET,"harness_build":run_info::build_identity(),"fixtures":fixtures.identities,"model":c.model,"model_manifest_sha256":model_hash,"baseline":c.baseline,"baseline_binary_sha256":hash_file(&c.baseline.join("isosyll"))?,"baseline_transcript_sha256":expected.iter().map(|(mode,text)|(mode.clone(),hash_bytes(text))).collect::<BTreeMap<_,_>>(),"source_diff_sha256":hash_bytes(source.as_bytes()),"resource_limits":{"target_bytes":8u64*1024*1024*1024,"minimum_free_bytes":24u64*1024*1024*1024}}),
         )?;
     }
     let mut candidates = if c.action == "compare" {
         existing_candidates(&c)?
     } else {
         vec![
-            build(&c, "portable-thin", "thin", "", "none")?,
-            build(&c, "native-thin", "thin", "-Ctarget-cpu=native", "none")?,
-            build(&c, "native-fat", "fat", "-Ctarget-cpu=native", "none")?,
+            build(&c, "portable-thin", "thin", "", "none", 3)?,
+            build(&c, "native-thin", "thin", "-Ctarget-cpu=native", "none", 3)?,
+            build(&c, "native-fat", "fat", "-Ctarget-cpu=native", "none", 3)?,
+            build(&c, "portable-o2-thin", "thin", "-Copt-level=2", "none", 2)?,
         ]
     };
     if c.action == "build-candidates" {

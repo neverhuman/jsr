@@ -58,12 +58,14 @@ pub enum HelpTopic {
     Stream,
     Tui,
     Model,
+    BuildInfo,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Help(HelpTopic),
     Version,
+    BuildInfo,
     Transcribe(TranscribeArgs),
     Stream(StreamArgs),
     Tui(TuiArgs),
@@ -112,6 +114,13 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Command, String>
     match first.as_str() {
         "--help" | "-h" | "help" => Ok(Command::Help(HelpTopic::Main)),
         "--version" | "-V" => Ok(Command::Version),
+        "build-info" => match c.next() {
+            None => Ok(Command::BuildInfo),
+            Some(arg) if is_help(&arg) && c.next().is_none() => {
+                Ok(Command::Help(HelpTopic::BuildInfo))
+            }
+            Some(arg) => Err(format!("build-info takes no arguments (got '{arg}')")),
+        },
         "transcribe" => parse_transcribe(&mut c),
         "stream" => parse_stream(&mut c),
         "tui" => parse_tui(&mut c),

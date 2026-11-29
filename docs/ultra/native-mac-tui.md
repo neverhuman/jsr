@@ -13,12 +13,28 @@ The recipes explicitly override `CARGO_TARGET_DIR` to this checkout's `target/`;
 the committed Linux data-drive configuration remains intact. No machine-wide
 compiler flags, power settings or QoS policies are changed.
 
+`just pinned-cargo VERSION ...` resolves absolute `cargo`, `rustc`, and `rustdoc`
+paths with `rustup which --toolchain VERSION`. It places that toolchain's `bin/`
+first on the child PATH and sets `RUSTC`, `RUSTDOC`, `CARGO`, and
+`RUSTUP_TOOLCHAIN` explicitly. This also selects matching Clippy and Rustfmt.
+On macOS the helper defaults an unset `CARGO_TARGET_DIR` to this checkout's
+`target/`; Linux retains its configured data-drive target.
+`rustup run VERSION cargo` alone is insufficient on this host: Cargo can find
+Homebrew's `rustc` through PATH even though a direct rustup `rustc -vV` query
+reports a different LLVM patch version. The recipes pin actual executables.
+
 ```sh
 rtk just mac-tui-build
+rtk proxy target/aarch64-apple-darwin/release/isosyll build-info
 rtk proxy target/aarch64-apple-darwin/release/isosyll tui --list-devices
 rtk proxy target/aarch64-apple-darwin/release/isosyll tui --model /absolute/model
 rtk proxy target/aarch64-apple-darwin/release/isosyll tui recording.wav --model /absolute/model
 ```
+
+`build-info` reads embedded compiler/LLVM/target/flags/source identity and hashes
+the running executable. It requires no model, terminal, microphone, or inference.
+Use its output as binary provenance; an independently queried compiler version
+does not establish which compiler built an executable.
 
 `--device` takes the stable ID from the device listing and conflicts with file
 input. Microphone capture is macOS-only; replay builds on Linux without ALSA.
@@ -107,12 +123,21 @@ rtk just host-tune tune --model /absolute/model --fixtures /absolute/fixtures \
 
 The harness validates the frozen DEV selection roster, fixture hashes, sample
 counts, exact combined replay bytes, and disjoint PGO/comparison speakers and IDs.
-It preserves portable/thin, native/thin, native/fat and native/PGO executables,
+It preserves O3 portable/thin, O3 native/thin, O3 native/fat, O2 portable/thin,
+and the best native O3 LTO plus PGO executables,
 compiler/flags/source/model identities, commands, stdout/stderr and measurements.
+O2 sets both Cargo's optimization level and `-Copt-level=2`; normal candidates
+explicitly use O3. Every candidate's `build-info` compiler, LLVM patch, target,
+flags, source, and executable hash must match the requested build and preserved
+metadata. All model MANIFEST contents are verified before measurements. Older
+executables without `build-info` are refused as comparison candidates. An
+instrumented metadata query writes its profile to `/dev/null`, keeping it out of
+the permitted audio training profiles.
 PGO trains live, stream and full-final workloads only on the PGO selection fixtures,
 uses rustup's matching `llvm-profdata`, and uses absolute profile paths. No sealed
 or confirmation-half audio is used. Five counterbalanced repetitions compare
 mode-specific output bytes separately against the original release baseline.
+Five candidates make the five Latin rotations one complete balanced block.
 Any drift stops the run. Promotion needs at least 3% lower geometric-mean process
 CPU with no mode more than 5% slower; otherwise the simpler incumbent remains.
 
@@ -125,6 +150,15 @@ deletes unrelated files. `observe` records actual child-process CPU/RSS/wakeup
 samples for real-time headless replay; the interval after the last sample may be
 unobserved and is explicitly labeled.
 
+The task defaults use `baseline-pinned/` and `tuning-pinned/` beneath
+`target/host-tune/mac-20261129/`; verified models and fixture directories remain
+shared immutable inputs. Earlier task artifacts are retained as observations
+from Homebrew Rust 1.95.0/LLVM 22.1.3. Their copied compiler query metadata did
+not prove rustup LLVM 22.1.2 compilation, and their old MSRV command did not prove
+the actual Rust 1.88 compiler was selected. They do not qualify the corrected
+pinned build. Rebuild and revalidate with absolute compiler paths; preserve the
+old evidence rather than relabeling it.
+
 ## Verification
 
 `rtk just mac-tui-check` runs the pinned Mac gates. Renderer tests can save snapshots
@@ -136,11 +170,22 @@ Real-model parity, PTY restoration, actual microphone permission/disconnect beha
 power comparisons and ten-minute capture soak require host validation; skipped
 data-dependent checks never establish parity.
 
+`rtk just mac-tui-msrv` checks all Isosyll targets with actual rustup Rust 1.89.0,
+including absolute `RUSTC`/`RUSTDOC` and a matching toolchain PATH. For an explicit
+compiler-path check before any build:
+
+```sh
+rtk just pinned-run 1.95.0 rustc -vV
+rtk just pinned-run 1.89.0 rustc -vV
+```
+
 Security validation required an explicit change from the approved dependency
 pins: Ratatui 0.29.0 requires advised `paste` and `lru` versions, and rtrb 0.3.2
 has an advisory. The implementation uses maintained Ratatui 0.30.2/Crossterm 0.29,
-patched rtrb 0.3.5 and patched LRU. Isosyll therefore declares Rust 1.88; builds
-and proof remain pinned to 1.95.0. Existing workspace source/test dependencies
+patched rtrb 0.3.5 and patched LRU. The dependency floor is Rust 1.88, while the
+inherited sealed-run `File::lock` API requires Rust 1.89. Isosyll declares Rust
+1.89; builds and proof remain pinned to 1.95.0. An actual pinned 1.88 check
+failed on that existing API; its failure log is preserved. Existing workspace source/test dependencies
 already exceed the workspace's 1.85 declaration. No advisory or audit threshold
 is suppressed. [Rtrb advisory](https://rustsec.org/advisories/RUSTSEC-2026-0274.html),
 [LRU advisory](https://rustsec.org/advisories/RUSTSEC-2026-0253.html).

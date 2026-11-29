@@ -74,6 +74,8 @@ fn main() {
         );
     }
     for key in [
+        "RUSTC",
+        "RUSTDOC",
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",
         "CARGO_PROFILE_RELEASE_LTO",

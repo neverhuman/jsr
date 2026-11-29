@@ -63,10 +63,10 @@ impl Config {
         let fixtures = take("--fixtures", run.join("fixtures"))
             .canonicalize()
             .map_err(err)?;
-        let baseline = take("--baseline", run.join("baseline"))
+        let baseline = take("--baseline", run.join("baseline-pinned"))
             .canonicalize()
             .map_err(err)?;
-        let artifacts = take("--artifacts", run.join("tuning"));
+        let artifacts = take("--artifacts", run.join("tuning-pinned"));
         let artifacts = if artifacts.is_absolute() {
             artifacts
         } else {

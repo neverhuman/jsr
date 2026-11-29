@@ -3,7 +3,6 @@
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 
 use super::candidates::{build, query, Candidate};
@@ -11,8 +10,9 @@ use super::config::Config;
 use super::fixtures::Fixtures;
 use super::process::execute;
 use super::stats::geometric_mean;
+use super::toolchain::PinnedToolchain;
 use super::workload::workload;
-use super::{err, hash_file, write_json, Result, MODES, TARGET, TOOLCHAIN};
+use super::{err, hash_file, write_json, Result, MODES, TOOLCHAIN};
 
 pub(super) fn train_pgo(
     c: &Config,
@@ -21,7 +21,10 @@ pub(super) fn train_pgo(
     expected: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Candidate> {
     let mut scores = Vec::new();
-    for candidate in candidates.iter().filter(|x| x.name.starts_with("native-")) {
+    for candidate in candidates
+        .iter()
+        .filter(|x| x.name.starts_with("native-") && x.opt_level == 3)
+    {
         let mut times = Vec::new();
         for mode in MODES {
             let stem = c.artifacts.join("screen").join(&candidate.name).join(mode);
@@ -44,7 +47,7 @@ pub(super) fn train_pgo(
     let profiles = c.artifacts.join("profiles");
     fs::create_dir_all(&profiles).map_err(err)?;
     let flags = format!("{} -Cprofile-generate={}", best.flags, profiles.display());
-    let instrumented = build(c, "instrumented", &best.lto, &flags, "instrumented")?;
+    let instrumented = build(c, "instrumented", &best.lto, &flags, "instrumented", 3)?;
     let original = c.baseline.join("isosyll");
     for mode in MODES {
         let stem = c.artifacts.join("training-reference").join(mode);
@@ -61,12 +64,7 @@ pub(super) fn train_pgo(
             false,
         )?;
     }
-    let sysroot = query(
-        "rustup",
-        &["run", TOOLCHAIN, "rustc", "--print", "sysroot"],
-        &c.repo,
-    )?;
-    let profdata = Path::new(&sysroot).join(format!("lib/rustlib/{TARGET}/bin/llvm-profdata"));
+    let profdata = PinnedToolchain::resolve(&c.repo)?.profdata()?;
     if !profdata.is_file() {
         return Err(format!(
             "missing {}; install rustup component add llvm-tools-preview --toolchain {TOOLCHAIN}",
@@ -99,5 +97,5 @@ pub(super) fn train_pgo(
         best.flags,
         merged.display()
     );
-    build(c, "native-pgo", &best.lto, &flags, &pgo_hash)
+    build(c, "native-pgo", &best.lto, &flags, &pgo_hash, 3)
 }

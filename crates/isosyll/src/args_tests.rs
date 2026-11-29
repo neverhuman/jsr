@@ -99,6 +99,18 @@ fn model_verify_and_meta() {
 }
 
 #[test]
+fn build_info_needs_no_model_and_rejects_extra_arguments() {
+    assert_eq!(p("build-info"), Ok(Command::BuildInfo));
+    assert_eq!(
+        p("build-info --help"),
+        Ok(Command::Help(HelpTopic::BuildInfo))
+    );
+    assert!(p("build-info --model /missing").is_err());
+    assert!(p("build-info --help extra").is_err());
+    assert!(p("build-info extra").is_err());
+}
+
+#[test]
 fn tui_defaults_and_all_options() {
     let Ok(Command::Tui(a)) = p("tui") else {
         panic!("tui parse")
