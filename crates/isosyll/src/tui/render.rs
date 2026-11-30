@@ -7,11 +7,13 @@ use ratatui::Frame;
 
 use super::app::{App, SourceState};
 mod panels;
+mod resources;
 mod transcript;
 
 use panels::{
     draw_footer, draw_header, draw_help, draw_rail, draw_signal, draw_tiny, draw_waterfall,
 };
+use resources::{draw_resource_band, draw_resource_history, ResourceChartCache};
 use transcript::{draw_transcript, TranscriptViewportCache};
 
 #[derive(Clone, Copy)]
@@ -85,11 +87,12 @@ impl Palette {
 #[derive(Default)]
 pub struct Renderer {
     transcript: TranscriptViewportCache,
+    resources: ResourceChartCache,
 }
 
 impl Renderer {
     pub fn draw(&mut self, frame: &mut Frame<'_>, app: &App) {
-        draw_frame(frame, app, &mut self.transcript);
+        draw_frame(frame, app, &mut self.transcript, &mut self.resources);
     }
 }
 
@@ -98,7 +101,12 @@ fn draw(frame: &mut Frame<'_>, app: &App) {
     Renderer::default().draw(frame, app);
 }
 
-fn draw_frame(frame: &mut Frame<'_>, app: &App, cache: &mut TranscriptViewportCache) {
+fn draw_frame(
+    frame: &mut Frame<'_>,
+    app: &App,
+    cache: &mut TranscriptViewportCache,
+    resource_cache: &mut ResourceChartCache,
+) {
     let p = Palette::for_app(app);
     let area = frame.area();
     frame.render_widget(Block::default().style(p.text()), area);
@@ -107,11 +115,26 @@ fn draw_frame(frame: &mut Frame<'_>, app: &App, cache: &mut TranscriptViewportCa
     }
     if area.width < 50 || area.height < 14 {
         draw_tiny(frame, area, app, p, cache);
+    } else if app.resource_history {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Length(3),
+                Constraint::Min(5),
+                Constraint::Length(3),
+            ])
+            .split(area);
+        draw_header(frame, parts[0], app, p);
+        draw_resource_band(frame, parts[1], app, p);
+        draw_resource_history(frame, parts[2], app, p, resource_cache);
+        draw_footer(frame, parts[3], app, p);
     } else {
         let waveform_height = if area.height >= 34 { 9 } else { 6 };
         let parts = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
+                Constraint::Length(3),
                 Constraint::Length(3),
                 Constraint::Length(waveform_height),
                 Constraint::Min(5),
@@ -119,7 +142,8 @@ fn draw_frame(frame: &mut Frame<'_>, app: &App, cache: &mut TranscriptViewportCa
             ])
             .split(area);
         draw_header(frame, parts[0], app, p);
-        draw_signal(frame, parts[1], app, p);
+        draw_resource_band(frame, parts[1], app, p);
+        draw_signal(frame, parts[2], app, p);
         if area.width >= 105 {
             let body = Layout::default()
                 .direction(Direction::Horizontal)
@@ -127,7 +151,7 @@ fn draw_frame(frame: &mut Frame<'_>, app: &App, cache: &mut TranscriptViewportCa
                     Constraint::Min(40),
                     Constraint::Length(if area.width >= 150 { 35 } else { 30 }),
                 ])
-                .split(parts[2]);
+                .split(parts[3]);
             draw_transcript(frame, body[0], app, p, cache);
             draw_rail(frame, body[1], app, p);
         } else {
@@ -135,14 +159,14 @@ fn draw_frame(frame: &mut Frame<'_>, app: &App, cache: &mut TranscriptViewportCa
                 let body = Layout::default()
                     .direction(Direction::Vertical)
                     .constraints([Constraint::Min(5), Constraint::Length(5)])
-                    .split(parts[2]);
+                    .split(parts[3]);
                 draw_transcript(frame, body[0], app, p, cache);
                 draw_waterfall(frame, body[1], app, p);
             } else {
-                draw_transcript(frame, parts[2], app, p, cache);
+                draw_transcript(frame, parts[3], app, p, cache);
             }
         }
-        draw_footer(frame, parts[3], app, p);
+        draw_footer(frame, parts[4], app, p);
     }
     if app.help {
         draw_help(frame, area, app, p);

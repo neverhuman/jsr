@@ -1,12 +1,15 @@
 //! Bounded display state. Complete final-text persistence belongs to the session orchestrator.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::cadence::UiTimingSnapshot;
 use super::scheduler::PowerMode;
 use super::telemetry::SignalSnapshot;
+use crate::monitor::{ResourceView, SavedSession};
+use crate::sleep::SleepStats;
 
 pub const MAX_SEGMENTS: usize = 2_000;
 pub const MAX_HISTORY_BYTES: usize = 4 * 1_024 * 1_024;
@@ -171,7 +174,17 @@ pub struct App {
     pub metrics: Metrics,
     pub refresh_fps: u64,
     pub transcript_epoch: u64,
+    pub resources: ResourceView,
+    pub resource_history: bool,
+    pub saved_sessions: Vec<SavedSession>,
+    /// Zero is the current session; saved sessions use one-based indices.
+    pub saved_selected: usize,
+    pub saved_resources: Option<ResourceView>,
+    pub history_loading: bool,
+    pub configured_workers: usize,
+    pub sleep: SleepStats,
     evicted_through: Option<u64>,
+    empty_resources: ResourceView,
 }
 
 impl App {
@@ -206,7 +219,75 @@ impl App {
             metrics: Metrics::default(),
             refresh_fps: power.active_fps(),
             transcript_epoch: 0,
+            resources: ResourceView::default(),
+            resource_history: false,
+            saved_sessions: Vec::new(),
+            saved_selected: 0,
+            saved_resources: None,
+            history_loading: false,
+            configured_workers: 1,
+            sleep: SleepStats::default(),
             evicted_through: None,
+            empty_resources: ResourceView::default(),
+        }
+    }
+
+    pub fn toggle_resources(&mut self) {
+        self.resource_history = !self.resource_history;
+    }
+
+    /// Selection never reads the filesystem; the orchestrator submits this path to its loader.
+    pub fn select_resource_session(&mut self, delta: i32) -> Option<PathBuf> {
+        let next = if delta < 0 {
+            self.saved_selected
+                .saturating_sub(delta.unsigned_abs() as usize)
+        } else {
+            self.saved_selected.saturating_add(delta as usize)
+        }
+        .min(self.saved_sessions.len());
+        if next != self.saved_selected {
+            self.saved_selected = next;
+            self.saved_resources = None;
+            self.history_loading = next > 0;
+        }
+        self.selected_resource_path()
+    }
+
+    pub fn selected_resource_path(&self) -> Option<PathBuf> {
+        self.saved_selected
+            .checked_sub(1)
+            .and_then(|index| self.saved_sessions.get(index))
+            .map(|session| session.path.clone())
+    }
+
+    pub fn set_saved_sessions(&mut self, sessions: Vec<SavedSession>) {
+        let selected = self
+            .saved_selected
+            .checked_sub(1)
+            .and_then(|index| self.saved_sessions.get(index))
+            .map(|session| session.id.clone());
+        self.saved_sessions = sessions;
+        self.saved_selected = selected
+            .and_then(|id| {
+                self.saved_sessions
+                    .iter()
+                    .position(|session| session.id == id)
+                    .map(|index| index + 1)
+            })
+            .unwrap_or(0);
+        if self.saved_selected == 0 {
+            self.saved_resources = None;
+            self.history_loading = false;
+        }
+    }
+
+    pub fn show_resources(&self) -> &ResourceView {
+        if self.saved_selected > 0 {
+            self.saved_resources
+                .as_ref()
+                .unwrap_or(&self.empty_resources)
+        } else {
+            &self.resources
         }
     }
 
@@ -376,6 +457,33 @@ mod tests {
         );
         app.true_color = true;
         app
+    }
+
+    #[test]
+    fn resource_selection_is_bounded_and_survives_saved_list_refresh() {
+        let mut app = example();
+        let saved = |name: &str| SavedSession {
+            id: name.into(),
+            path: format!("{name}.jsonl").into(),
+            ..Default::default()
+        };
+        app.set_saved_sessions(vec![saved("one"), saved("two")]);
+        assert_eq!(
+            app.select_resource_session(i32::MAX),
+            Some("two.jsonl".into())
+        );
+        assert!(app.history_loading);
+        app.set_saved_sessions(vec![saved("two"), saved("one")]);
+        assert_eq!(app.saved_selected, 1);
+        assert_eq!(app.selected_resource_path(), Some("two.jsonl".into()));
+        app.set_saved_sessions(vec![saved("one")]);
+        assert_eq!(app.saved_selected, 0);
+        assert!(!app.history_loading);
+        assert_eq!(app.select_resource_session(i32::MIN), None);
+        app.toggle_resources();
+        assert!(app.resource_history);
+        app.toggle_resources();
+        assert!(!app.resource_history);
     }
 
     #[test]

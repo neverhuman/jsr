@@ -49,13 +49,15 @@ resampled outside the callback. Other supported PCM rates/formats are reported
 in the header. Grant microphone access to the launching application in macOS
 Privacy & Security settings when requested.
 
-The terminal requires stdin/stdout to be TTYs. `?` shows controls: `s` spectrum,
+The terminal requires stdin/stdout to be TTYs. `?` shows controls: `m` resources/history, `s` spectrum,
 Space visual freeze, `p` input pause/resume, PageUp/PageDown scroll, `g` follow,
 `q` stop and drain, Ctrl-C cancel. A five-second shutdown deadline marks unfinished
 work incomplete and exits nonzero. Raw mode, cursor and alternate screen are
 restored on normal exit, failure and panic. A finished replay stays visible until
-`q`; unchanged finished, frozen or paused screens block on events.
+`q`. Frozen presentation blocks on events; paused and finished sessions keep a
+one-second resource refresh without waveform or FFT work.
 
+Resource metrics save automatically; `--history off` disables automatic disk history.
 No recording or transcript is saved by default. `--output PATH` creates a new
 file containing every successful final segment, one line per segment, independent
 of display eviction. Existing files are refused. `--diagnostics PATH` explicitly
@@ -194,3 +196,64 @@ failed on that existing API; its failure log is preserved. Existing workspace so
 already exceed the workspace's 1.85 declaration. No advisory or audit threshold
 is suppressed. [Rtrb advisory](https://rustsec.org/advisories/RUSTSEC-2026-0274.html),
 [LRU advisory](https://rustsec.org/advisories/RUSTSEC-2026-0253.html).
+
+
+## App CPU energy, resource history, and speech sleep
+
+`--sleep auto` (default) parks live ASR computation during detector-classified
+silence while keeping model weights resident. `--sleep off` uses continuous live
+ASR. Both retain root live c4 decoding, c16/B16 refinement, the 600 ms model
+endpointer, and at most two unresolved refinements. The microphone state and model
+state are independent. Model states are Sleeping, Waking, Active, Draining and Failed.
+
+Earshot 1.2.2 classifies 256-sample frames and Sentinel0 protects acoustic onsets
+on 160-sample hops at 16 kHz. Either detector can wake ASR. On wake, at most one
+second of retained real PCM is replayed in bounded 320-sample increments; source
+timestamps remain absolute and replay never duplicates already-forwarded samples.
+ASR can sleep only after two seconds without detector or model activity and after
+the model endpointer is no longer speech-armed. Startup and short EOF tails receive
+conservative audible-tail protection; detector padding is never counted as captured
+or ASR audio. A detector error warns and falls back to continuous ASR over retained
+pending audio. A capture discontinuity or impending overwrite stops explicitly and
+marks affected work incomplete. Detection can still misclassify speech.
+
+Acquisition owns a preallocated 30-second PCM16 journal (960,000 bytes), in addition
+to the existing two-second native callback queue. Captured, forwarded, intentionally
+skipped silence, and pending samples are reported separately in diagnostics. The
+50 ms Auto display clock remains independent of the one-second resource collector.
+Freeze affects presentation only; monitoring and saving continue through sleep,
+pause, replay EOF and drain. Monitoring starts before model loading and takes a final
+sample after terminal restoration.
+
+The always-visible resource band shows watts, joules, CPU, core equivalents and
+RSS, including at 80×24. Logical CPU availability and configured inference worker
+threads are separate values. `m` opens power/CPU/memory history; Left/Right select
+current or saved sessions, loaded outside the rendering thread. In-memory history
+is bounded to 3,600 samples; session totals and peaks survive eviction. Failed reads
+show missing/stale values. Recovery can bridge cumulative counters over a longer
+interval, shown explicitly; counter regression records an accounting gap/epoch.
+
+Energy is labeled **App CPU energy · OS estimate**. macOS resource-usage V6 reports
+cumulative CPU energy in nanojoules. Differencing those integers gives joules and
+watts over the actual monotonic interval. Unconfirmed all-zero or unsupported energy
+counters are unavailable. This excludes display, other processes, GPU/ANE and
+whole-machine power. Linux keeps CPU/RSS/thread monitoring with energy unavailable;
+package energy and CPU% multiplied by TDP are never substituted.
+
+Automatic private metrics logs contain resource counters and fixed sleep accounting,
+without audio or transcript. Locations:
+
+- macOS: `~/Library/Logs/isosyll/metrics/`
+- Linux: `$XDG_STATE_HOME/isosyll/metrics/`, falling back to `~/.local/state/isosyll/metrics/`
+
+Files are unique, buffered and flushed every ten seconds and at shutdown, with
+session summaries and 8 MiB rotation. Retention is bounded to 30 days / 256 MiB and
+prunes only unlocked application-managed logs. Disk errors visibly disable saving
+while ASR continues. Explicit `--diagnostics PATH` remains available independently.
+
+The sleep/energy acceptance evidence belongs under
+`target/host-tune/energy-sleep-20261130/`; inspect its handoff before treating this
+implementation as accepted. The inherited repository audit score is **83/85** unless
+an exact-source rerun independently proves otherwise; an exit-zero command alone
+does not satisfy that threshold. No release or performance claim follows from the
+implementation alone.

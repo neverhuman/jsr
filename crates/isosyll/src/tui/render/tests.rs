@@ -64,14 +64,77 @@ fn snapshot(width: u16, height: u16, app: &App) -> (String, ratatui::buffer::Buf
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("test backend");
     terminal.draw(|frame| draw(frame, app)).expect("render");
     let buffer = terminal.backend().buffer().clone();
+    (plain_buffer(&buffer), buffer)
+}
+
+fn plain_buffer(buffer: &ratatui::buffer::Buffer) -> String {
+    use unicode_width::UnicodeWidthStr;
     let mut text = String::new();
-    for y in 0..height {
-        for x in 0..width {
-            text.push_str(buffer[(x, y)].symbol());
+    for y in buffer.area.y..buffer.area.bottom() {
+        let mut line = String::new();
+        let mut x = buffer.area.x;
+        while x < buffer.area.right() {
+            let symbol = buffer[(x, y)].symbol();
+            line.push_str(symbol);
+            // Buffer continuation cells occupy screen columns already covered by this symbol.
+            x = x.saturating_add(UnicodeWidthStr::width(symbol).max(1) as u16);
         }
+        assert_eq!(
+            UnicodeWidthStr::width(line.as_str()),
+            usize::from(buffer.area.width),
+            "plain preview row changed terminal display width"
+        );
+        text.push_str(&line);
         text.push('\n');
     }
-    (text, buffer)
+    text
+}
+
+fn ansi_buffer(buffer: &ratatui::buffer::Buffer) -> Vec<u8> {
+    use ratatui::backend::{Backend, CrosstermBackend};
+    // Opt-in test artifacts preserve the buffer's colors even when CI stdout is redirected.
+    // Monochrome fixtures already contain only Reset colors, so they remain monochrome.
+    crossterm::style::force_color_output(true);
+    let mut ansi = b"\x1b[?1049h\x1b[H".to_vec();
+    {
+        let empty = ratatui::buffer::Buffer::empty(buffer.area);
+        let mut backend = CrosstermBackend::new(&mut ansi);
+        backend
+            .draw(empty.diff(buffer).into_iter())
+            .expect("ANSI preview from terminal buffer diff");
+        Backend::flush(&mut backend).expect("ANSI preview flush");
+    }
+    ansi.extend_from_slice(b"\x1b[?25l");
+    ansi
+}
+
+fn export_preview(
+    name: &str,
+    width: u16,
+    height: u16,
+    text: &str,
+    buffer: &ratatui::buffer::Buffer,
+) {
+    let Some(directory) = std::env::var_os("ISOSYLL_RENDER_ARTIFACTS") else {
+        return;
+    };
+    let directory = std::path::Path::new(&directory);
+    std::fs::create_dir_all(directory).expect("preview directory");
+    let stem = format!("{name}-{width}x{height}");
+    std::fs::write(directory.join(format!("{stem}.txt")), text).expect("plain preview");
+    let ansi = ansi_buffer(buffer);
+    std::fs::write(directory.join(format!("{stem}.ansi")), ansi).expect("ANSI preview");
+    std::fs::write(
+        directory.join(format!("{stem}.json")),
+        serde_json::json!({
+            "kind":"deterministic-ratatui-preview", "columns":width, "rows":height,
+            "text_sha256":format!("{:x}",Sha256::digest(text.as_bytes())),
+            "source":"actual TestBackend terminal Buffer::diff serialized with color-preserving CrosstermBackend",
+            "gui_terminal_screenshot":false, "live_session_capture":false,
+        })
+        .to_string(),
+    )
+    .expect("preview provenance");
 }
 
 #[test]
@@ -153,4 +216,166 @@ fn spectrum_toggle_is_visible_at_eighty_columns() {
     let (text, _) = snapshot(80, 24, &app);
     assert!(text.contains("SPECTRUM"));
     assert!(text.contains("TRANSCRIPT"));
+}
+
+fn resource_fixture(no_color: bool) -> App {
+    use crate::monitor::{RawCounters, ResourceSnapshot};
+    let mut app = fixture(no_color);
+    app.warning.clear();
+    app.configured_workers = 4;
+    app.resources.totals.joules = Some(26.125);
+    app.resources.totals.gaps = 2;
+    app.resources.totals.peak_rss_bytes = Some(128 * 1_024 * 1_024);
+    app.resources.samples.push_back(ResourceSnapshot {
+        elapsed_ns: 3_000_000_000,
+        raw: Some(RawCounters {
+            cpu_ns: 300_000_000,
+            energy_nj: Some(26_125_000_000),
+            rss_bytes: Some(128 * 1_024 * 1_024),
+            logical_cpus: Some(16),
+            source: "test process counter".into(),
+            ..Default::default()
+        }),
+        cpu_percent: Some(175.0),
+        core_equivalents: Some(1.75),
+        watts: Some(1.25),
+        interval_s: Some(3.0),
+        age_s: 5.7,
+        energy_age_s: 5.7,
+        energy_available: true,
+        ..Default::default()
+    });
+    app
+}
+
+#[test]
+fn app_cpu_energy_and_resources_stay_visible_at_all_supported_sizes() {
+    for (width, height) in [(160, 48), (120, 34), (80, 24)] {
+        let (text, buffer) = snapshot(width, height, &resource_fixture(false));
+        export_preview("resources-stale-color", width, height, &text, &buffer);
+        let (mono, mono_buffer) = snapshot(width, height, &resource_fixture(true));
+        export_preview("resources-stale-mono", width, height, &mono, &mono_buffer);
+        for expected in [
+            "App CPU energy · OS estimate",
+            "W 1.250",
+            "J 26.125",
+            "CPU 175.0%",
+            "cores 1.75",
+            "RSS 128 MiB",
+            "CPUs 16",
+            "workers 4",
+            "STALE 5.7s",
+            "gaps 2",
+            "ASR",
+        ] {
+            assert!(
+                text.contains(expected),
+                "missing {expected} at {width}x{height}:\n{text}"
+            );
+        }
+        let mut missing = resource_fixture(false);
+        missing.resources = Default::default();
+        let (text, buffer) = snapshot(width, height, &missing);
+        export_preview("resources-missing", width, height, &text, &buffer);
+        assert!(text.contains("W —"));
+        assert!(text.contains("J —"));
+        assert!(text.contains("measurement age unavailable"));
+    }
+}
+
+#[test]
+fn history_navigation_and_charts_fit_and_preserve_monochrome() {
+    use crate::monitor::SavedSession;
+    let mut app = resource_fixture(false);
+    app.toggle_resources();
+    app.set_saved_sessions(vec![SavedSession {
+        id: "saved-fixture".into(),
+        path: "fixture.jsonl".into(),
+        ..Default::default()
+    }]);
+    for (width, height) in [(160, 48), (120, 34), (80, 24)] {
+        let (text, buffer) = snapshot(width, height, &app);
+        export_preview("history-color", width, height, &text, &buffer);
+        for expected in [
+            "RESOURCE HISTORY",
+            "POWER / W",
+            "CPU / %",
+            "MEMORY / RSS",
+            "interval 3.00s",
+            "wakes",
+            "pending",
+        ] {
+            assert!(
+                text.contains(expected),
+                "missing {expected} at {width}x{height}:\n{text}"
+            );
+        }
+        app.no_color = true;
+        let (mono_text, buffer) = snapshot(width, height, &app);
+        export_preview("history-mono", width, height, &mono_text, &buffer);
+        assert_eq!(text, mono_text);
+        assert!(buffer
+            .content
+            .iter()
+            .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset));
+        app.no_color = false;
+    }
+    assert_eq!(app.select_resource_session(1), Some("fixture.jsonl".into()));
+    assert!(app.history_loading);
+    let (loading, _) = snapshot(80, 24, &app);
+    assert!(loading.contains("saved-fixture"));
+    assert!(loading.contains("Loading saved metrics"));
+    assert!(!loading.contains("POWER / W"));
+    app.saved_resources = Some(Default::default());
+    app.history_loading = false;
+    let (saved, _) = snapshot(80, 24, &app);
+    assert!(saved.contains("POWER / W · unavailable"));
+    assert!(saved.contains("W 1.250")); // Live monitor remains visible above saved charts.
+    assert_eq!(app.select_resource_session(-1), None);
+    assert!(!app.history_loading);
+    assert_eq!(app.saved_selected, 0);
+}
+
+#[test]
+fn energy_age_and_unconfirmed_zero_are_independent_of_fresh_cpu_counters() {
+    let mut app = resource_fixture(false);
+    let sample = app.resources.samples.back_mut().expect("sample");
+    sample.age_s = 0.0;
+    sample.energy_age_s = 9.2;
+    let (text, _) = snapshot(80, 24, &app);
+    assert!(text.contains("measurement age 0.0s / energy STALE 9.2s"));
+    let sample = app.resources.samples.back_mut().expect("sample");
+    sample.energy_available = false;
+    sample.raw.as_mut().expect("raw").energy_nj = Some(0);
+    sample.watts = Some(0.0);
+    app.resources.totals.joules = None;
+    let (text, _) = snapshot(80, 24, &app);
+    assert!(text.contains("W — · J — · unavailable"));
+    assert!(!text.contains("W 0.000"));
+}
+
+#[test]
+fn preview_export_preserves_wide_symbols_display_columns_and_true_color() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Style;
+    use unicode_width::UnicodeWidthStr;
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 1));
+    buffer.set_string(0, 0, "猫a 👩‍💻", Style::default().fg(Color::Rgb(12, 34, 56)));
+    let plain = plain_buffer(&buffer);
+    assert_eq!(UnicodeWidthStr::width(plain.trim_end_matches('\n')), 10);
+    assert!(plain.starts_with("猫a 👩‍💻"));
+    let empty = Buffer::empty(buffer.area);
+    let updates = empty.diff(&buffer);
+    assert!(
+        !updates.iter().any(|(x, _, _)| *x == 1 || *x == 5),
+        "wide-symbol continuation placeholders must not be emitted"
+    );
+    let ansi = String::from_utf8(ansi_buffer(&buffer)).expect("UTF8 ANSI preview");
+    assert!(
+        ansi.contains("38;2;12;34;56"),
+        "redirected preview lost its true-color foreground"
+    );
+    assert!(ansi.contains("猫"));
+    assert!(ansi.contains("👩‍💻"));
 }

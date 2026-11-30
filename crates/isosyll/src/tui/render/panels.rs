@@ -269,7 +269,15 @@ pub(super) fn draw_waterfall(frame: &mut Frame<'_>, area: Rect, app: &App, p: Pa
 }
 
 pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
-    let first = if app.warning.is_empty() {
+    let warning = if !app.warning.is_empty() {
+        Some(app.warning.as_str())
+    } else {
+        app.resources
+            .warning
+            .as_deref()
+            .or(app.sleep.warning.as_deref())
+    };
+    let first = if warning.is_none() {
         Line::from(vec![
             Span::styled(
                 format!(" {} ", app.state.label()),
@@ -307,12 +315,17 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
             ),
         ])
     } else {
-        Line::styled(format!(" ! {}", app.warning), Style::default().fg(p.red))
+        Line::styled(
+            format!(" ! {}", warning.unwrap_or_default()),
+            Style::default().fg(p.red),
+        )
     };
-    let controls = if area.width >= 110 {
-        " ? help   s spectrum   Space freeze   p pause   PgUp/PgDn scroll   g follow   q finish   Ctrl-C cancel"
+    let controls = if app.resource_history {
+        " ←/→ sessions · m transcript · Space freeze · p pause · q finish"
+    } else if area.width >= 110 {
+        " ? help   m resources   s spectrum   Space freeze   p pause   PgUp/PgDn scroll   g follow   q finish"
     } else {
-        " ? help · s FFT · Space freeze · p pause · g follow · q finish"
+        " ? help · m resources · s FFT · Space freeze · p pause · q finish"
     };
     frame.render_widget(
         Paragraph::new(vec![
@@ -367,7 +380,7 @@ pub(super) fn draw_tiny(
 
 pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palette) {
     let width = area.width.min(76);
-    let height = area.height.min(21);
+    let height = area.height.min(23);
     let popup = Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
         area.y + area.height.saturating_sub(height) / 2,
@@ -382,6 +395,8 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palett
         ),
         Line::from(""),
         Line::from(" ?                Toggle help"),
+        Line::from(" m                Toggle resource history"),
+        Line::from(" Left/Right       Select live or saved resource session"),
         Line::from(" s                Toggle spectral waterfall"),
         Line::from(" Space            Freeze / unfreeze the visual display"),
         Line::from(" p                Pause / resume capture or file replay"),
@@ -393,8 +408,9 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palett
         Line::from(" LIVE is provisional. FINAL has completed the stream commit pass."),
         Line::from(" Highlighted words changed in the latest lexical revision."),
         Line::from(" Stability compares text revisions; it is not confidence."),
-        Line::from(" CPU is this process. Wakeups are actual OS counters when available."),
-        Line::from(" No recording or transcript is saved unless --output is supplied."),
+        Line::from(" CPU energy is an OS estimate for this app; unavailable on Linux."),
+        Line::from(" Metrics save automatically; --history off disables saving."),
+        Line::from(" No audio is saved; transcript requires --output."),
     ];
     frame.render_widget(
         Paragraph::new(help)

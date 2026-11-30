@@ -118,6 +118,13 @@ fn tui_defaults_and_all_options() {
     assert!(a.file.is_none() && a.device.is_none());
     assert_eq!(a.power, PowerMode::Auto);
     assert_eq!(a.threads, 1);
+    assert_eq!(a.sleep, AutoOff::Auto);
+    assert_eq!(a.history, AutoOff::Auto);
+    let Ok(Command::Tui(off)) = p("tui --sleep=off --history off") else {
+        panic!("policies")
+    };
+    assert_eq!(off.sleep, AutoOff::Off);
+    assert_eq!(off.history, AutoOff::Off);
     let Ok(Command::Tui(a)) = p("tui --model=/m --power=eco --threads 2 --no-color --output out.txt --diagnostics metrics.json voice.wav") else { panic!("tui flags") };
     assert_eq!(a.file, Some(PathBuf::from("voice.wav")));
     assert_eq!(a.power, PowerMode::Eco);
@@ -136,6 +143,9 @@ fn tui_source_conflicts_and_invalid_flags() {
         "tui --list-devices a.wav",
         "tui --list-devices --device 1",
         "tui --power turbo",
+        "tui --sleep on",
+        "tui --sleep",
+        "tui --history yes",
         "tui --threads 0",
         "tui --threads -1",
         "tui --model",

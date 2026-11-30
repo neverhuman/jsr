@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 
 use crate::{Model, Precision};
 
+#[cfg(target_os = "macos")]
+mod mac_process;
+
 /// Git commit the binary was built from (`build.rs`), and whether tracked files differed.
 pub const GIT_COMMIT: &str = env!("ULTRA_ENGINE_GIT_COMMIT");
 pub const GIT_DIRTY: &str = env!("ULTRA_ENGINE_GIT_DIRTY");
@@ -29,7 +32,15 @@ pub fn build_identity() -> Value {
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessMetrics {
     pub cpu_s: f64,
+    /// Integer user + system CPU time, converted from the host clock before differencing.
+    pub cpu_ns: u64,
+    /// Raw OS CPU-energy estimate in nanojoules; zero is unconfirmed, not measured zero.
+    pub energy_nj: Option<u64>,
     pub rss_bytes: Option<u64>,
+    pub physical_footprint_bytes: Option<u64>,
+    pub threads: Option<u32>,
+    pub logical_cpus: Option<usize>,
+    pub source: &'static str,
     pub package_idle_wakeups: Option<u64>,
     pub interrupt_wakeups: Option<u64>,
 }
@@ -38,40 +49,7 @@ pub struct ProcessMetrics {
 pub fn process_metrics_for_pid(pid: u32) -> Option<ProcessMetrics> {
     #[cfg(target_os = "macos")]
     {
-        use nix::libc;
-        let pid = i32::try_from(pid).ok()?;
-        let mut u = libc::rusage_info_v2::default();
-        // SAFETY: the flavor selects exactly rusage_info_v2; libc's historical buffer type
-        // is an opaque pointer-to-pointer, but the OS writes into this aligned struct.
-        let rc = unsafe {
-            libc::proc_pid_rusage(
-                pid,
-                libc::RUSAGE_INFO_V2,
-                (&mut u as *mut libc::rusage_info_v2).cast(),
-            )
-        };
-        if rc != 0 {
-            return None;
-        }
-        // XNU fill_task_rusage reports Mach absolute CPU ticks, including on ARM
-        // where the timebase differs from nanoseconds. Cache the host conversion.
-        static TIMEBASE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
-        let (numer, denom) = (*TIMEBASE.get_or_init(|| {
-            let mut timebase = mach2::mach_time::mach_timebase_info::default();
-            // SAFETY: timebase points to the complete, aligned OS output structure.
-            if unsafe { mach2::mach_time::mach_timebase_info(&mut timebase) } != 0 {
-                return None;
-            }
-            (timebase.numer != 0 && timebase.denom != 0).then_some((timebase.numer, timebase.denom))
-        }))?;
-        let ns = (u128::from(u.ri_user_time) + u128::from(u.ri_system_time)) * u128::from(numer)
-            / u128::from(denom);
-        Some(ProcessMetrics {
-            cpu_s: ns as f64 * 1e-9,
-            rss_bytes: Some(u.ri_resident_size),
-            package_idle_wakeups: Some(u.ri_pkg_idle_wkups),
-            interrupt_wakeups: Some(u.ri_interrupt_wkups),
-        })
+        mac_process::read(pid)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -86,7 +64,16 @@ pub fn process_metrics() -> Option<ProcessMetrics> {
         return Some(m);
     }
     let u = nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF).ok()?;
-    let sec = |t: nix::sys::time::TimeVal| t.tv_sec() as f64 + t.tv_usec() as f64 * 1e-6;
+    let ns = |t: nix::sys::time::TimeVal| {
+        u64::try_from(t.tv_sec())
+            .unwrap_or(0)
+            .saturating_mul(1_000_000_000)
+            .saturating_add(
+                u64::try_from(t.tv_usec())
+                    .unwrap_or(0)
+                    .saturating_mul(1_000),
+            )
+    };
     #[cfg(target_os = "linux")]
     let rss_bytes = std::fs::read_to_string("/proc/self/statm")
         .ok()
@@ -100,9 +87,29 @@ pub fn process_metrics() -> Option<ProcessMetrics> {
         });
     #[cfg(not(target_os = "linux"))]
     let rss_bytes = None;
+    #[cfg(target_os = "linux")]
+    let threads = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|line| line.strip_prefix("Threads:")?.trim().parse::<u32>().ok())
+        });
+    #[cfg(not(target_os = "linux"))]
+    let threads = None;
+    let cpu_ns = ns(u.user_time()).saturating_add(ns(u.system_time()));
     Some(ProcessMetrics {
-        cpu_s: sec(u.user_time()) + sec(u.system_time()),
+        cpu_s: cpu_ns as f64 * 1e-9,
+        cpu_ns,
+        energy_nj: None,
         rss_bytes,
+        physical_footprint_bytes: None,
+        threads,
+        logical_cpus: std::thread::available_parallelism().ok().map(usize::from),
+        source: if cfg!(target_os = "linux") {
+            "getrusage /proc/self"
+        } else {
+            "getrusage"
+        },
         package_idle_wakeups: None,
         interrupt_wakeups: None,
     })

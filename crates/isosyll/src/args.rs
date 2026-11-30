@@ -49,6 +49,26 @@ pub struct TuiArgs {
     pub no_color: bool,
     pub output: Option<PathBuf>,
     pub diagnostics: Option<PathBuf>,
+    pub sleep: AutoOff,
+    pub history: AutoOff,
+}
+
+/// Automatic subsystem policy. This does not affect the synchronous stream command.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AutoOff {
+    #[default]
+    Auto,
+    Off,
+}
+
+impl AutoOff {
+    fn parse(flag: &str, value: &str) -> Result<Self, String> {
+        match value {
+            "auto" => Ok(Self::Auto),
+            "off" => Ok(Self::Off),
+            _ => Err(format!("{flag} must be auto or off (got '{value}')")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +160,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         no_color: false,
         output: None,
         diagnostics: None,
+        sleep: AutoOff::Auto,
+        history: AutoOff::Auto,
     };
     let mut files_only = false;
     while let Some(raw) = c.next() {
@@ -159,6 +181,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
             "--model" => a.model = Some(PathBuf::from(val(c)?)),
             "--device" => a.device = Some(val(c)?),
             "--power" => a.power = val(c)?.parse()?,
+            "--sleep" => a.sleep = AutoOff::parse(&flag, &val(c)?)?,
+            "--history" => a.history = AutoOff::parse(&flag, &val(c)?)?,
             "--threads" => {
                 a.threads = val(c)?
                     .parse()

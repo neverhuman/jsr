@@ -1,16 +1,16 @@
 //! Interactive orchestration. Reliable results never share the replaceable visual mailbox.
 mod app;
 mod cadence;
+mod output;
 mod render;
+mod resource_state;
 pub mod scheduler;
 mod session;
 mod telemetry;
 mod terminal;
 mod visual;
 
-use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
-use std::io::{IsTerminal, Write};
+use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -23,44 +23,20 @@ use ultra_engine::commit::run_commit_pcm;
 use ultra_engine::run_info;
 use ultra_engine::Workspace;
 
-use crate::args::TuiArgs;
+use crate::args::{AutoOff, TuiArgs};
+use crate::monitor::{HistoryLoader, HistoryRequest, Monitor, ENERGY_SCOPE};
 use crate::stream::Segmenter;
 use app::{App, SourceState, UiEvent};
 use cadence::{UiTimings, VisualClock};
+use output::{create, diagnostic, startup};
+use resource_state::{
+    activity, apply_resource, history_result, percentile, select_history, sleep_detail,
+};
 use scheduler::Scheduler;
 use session::{final_worker, source_worker, Control, OrderedFinals, Visual, Wire};
 use telemetry::{SignalMeter, Spectrum};
 
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
-
-fn create(path: Option<&std::path::Path>) -> Result<Option<File>, String> {
-    path.map(|p| {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(p)
-            .map_err(|e| format!("{}: {e}; choose a new output path", p.display()))
-    })
-    .transpose()
-}
-
-fn diagnostic(file: &mut Option<File>, value: serde_json::Value) -> Result<(), String> {
-    if let Some(file) = file {
-        writeln!(file, "{value}")
-            .and_then(|()| file.flush())
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-fn percentile(values: &VecDeque<f64>, fraction: f64) -> Option<f64> {
-    if values.is_empty() {
-        return None;
-    }
-    let mut sorted: Vec<f64> = values.iter().copied().collect();
-    sorted.sort_by(f64::total_cmp);
-    Some(sorted[((sorted.len() - 1) as f64 * fraction).ceil() as usize])
-}
 
 pub fn run(args: &TuiArgs) -> Result<bool, String> {
     if args.list_devices {
@@ -77,17 +53,39 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err("tui requires terminal stdin and stdout; run it in a terminal, or use `isosyll stream AUDIO` / `isosyll transcribe AUDIO` for redirected output".into());
     }
-    let dir = crate::resolve_model(args.model.as_deref())?;
-    let segmenter = Segmenter::new(&dir, args.threads, false)?;
-    let (engine, cfg) = segmenter.refiner(args.threads);
-    let mut output = create(args.output.as_deref())?;
+    // Collect startup/model-loading cost, independently of all display clocks.
+    let resource_start = Instant::now();
+    let mut monitor = Monitor::start(args.history == AutoOff::Auto);
+    monitor.set_activity(crate::monitor::Activity {
+        model_state: crate::monitor::ModelState::Waking,
+        ..Default::default()
+    });
     let mut diagnostics = create(args.diagnostics.as_deref())?;
+    let dir = startup(
+        &mut diagnostics,
+        &monitor,
+        "resolve_model",
+        crate::resolve_model(args.model.as_deref()).map_err(|e| e.to_string()),
+    )?;
+    let segmenter = startup(
+        &mut diagnostics,
+        &monitor,
+        "load_model",
+        Segmenter::new(&dir, args.threads, false),
+    )?;
+    let (engine, cfg) = segmenter.refiner(args.threads);
+    let mut output = startup(
+        &mut diagnostics,
+        &monitor,
+        "create_output",
+        create(args.output.as_deref()),
+    )?;
     diagnostic(
         &mut diagnostics,
         json!({"kind":"session", "exploratory":true, "build":run_info::build_identity(),
         "binary_sha256":run_info::exe_sha256(), "model_manifest_sha256":crate::model::sha256_file(&dir.manifest()).ok(),
         "threads":args.threads, "power":args.power.to_string(), "policy":"stream/live-model/c16-B16",
-        "watts":null,"joules":null,"publishable_receipt":null}),
+        "energy_scope":ENERGY_SCOPE,"sleep":format!("{:?}",args.sleep),"history":format!("{:?}",args.history),"publishable_receipt":null}),
     )?;
     let mut app = App::new(
         "Opening audio input…".into(),
@@ -107,8 +105,16 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         args.power,
         args.no_color || std::env::var_os("NO_COLOR").is_some(),
     );
-    let mut terminal = terminal::TerminalGuard::enter().map_err(|e| e.to_string())?;
+    app.configured_workers = args.threads;
+    app.resources = monitor.snapshot();
+    let mut terminal = startup(
+        &mut diagnostics,
+        &monitor,
+        "enter_terminal",
+        terminal::TerminalGuard::enter().map_err(|e| e.to_string()),
+    )?;
     let mut renderer = render::Renderer::default();
+    let history = HistoryLoader::start();
     let (tx, mut events) = bounded(64);
     let (control_tx, controls) = bounded(8);
     let (keys_tx, keys) = bounded(8);
@@ -167,7 +173,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     let (mut input_done, mut final_done, mut quitting) = (false, false, false);
     let mut failure = None::<String>;
     let mut deadline = None::<Instant>;
-    let mut last_metrics = (Instant::now(), run_info::process_metrics());
+    let resource_events = monitor.notifications.clone();
     let mut fft_analyses = 0_u64;
     let mut source_ready = false;
     let mut last_visual_packet = 0_u64;
@@ -263,6 +269,15 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                             }
                             KeyCode::Char('?') => app.help = !app.help,
                             KeyCode::Char('s') => app.spectrum = !app.spectrum,
+                            KeyCode::Char('m') => {
+                                app.toggle_resources();
+                                if app.resource_history {
+                                    let _ = history.requests.try_send(HistoryRequest::List);
+                                }
+                            }
+                            KeyCode::Left | KeyCode::Right if app.resource_history => {
+                                select_history(&mut app, &history, if key.code == KeyCode::Left { -1 } else { 1 });
+                            },
                             KeyCode::Char(' ') => { app.frozen = !app.frozen; schedule.set_frozen(app.frozen); }
                             KeyCode::Char('p') if !input_done && !quitting => {
                                 let paused = app.state != SourceState::Paused;
@@ -291,10 +306,15 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         }
                         if app.apply(event) { schedule.mark_dirty(); }
                     }
-                    Ok(Wire::Ready(format)) => {
+                    Ok(Wire::ModelPartial { id, source_end_sample, observed_at }) => {
+                        diagnostic(&mut diagnostics,json!({"kind":"model_partial","id":id,
+                            "source_end_sample":source_end_sample,
+                            "resource_elapsed_s":observed_at.saturating_duration_since(resource_start).as_secs_f64()}))?;
+                    }
+                    Ok(Wire::Ready(format, opened_at)) => {
                         source_ready = true;
                         app.source = format.label.clone(); app.input_format = format!("{} Hz · {}ch · {}",format.sample_rate,format.channels,format.sample_format);
-                        diagnostic(&mut diagnostics,json!({"kind":"input","sample_rate":format.sample_rate,"channels":format.channels,"format":format.sample_format,"microphone":format.is_microphone}))?;
+                        diagnostic(&mut diagnostics,json!({"kind":"input","resource_elapsed_s":opened_at.saturating_duration_since(resource_start).as_secs_f64(),"sample_rate":format.sample_rate,"channels":format.channels,"format":format.sample_format,"microphone":format.is_microphone}))?;
                         schedule.mark_input_dirty();
                     }
                     Ok(Wire::InputDone) => {
@@ -318,33 +338,33 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         input_done = true; final_done = true; events=never();
                     }
                 },
+                recv(history.results) -> result => {
+                    history_result(&mut app, result);
+                    schedule.mark_input_dirty();
+                },
+                recv(resource_events) -> _ => {
+                    let (sleep, captured, published_at) = visual.lock().map(|v| (v.sleep.refreshed(),v.samples_16k,v.published_at)).unwrap_or_default();
+                    monitor.set_activity(activity(&sleep, captured));
+                    let resource = monitor.snapshot();
+                    if apply_resource(&mut app, &resource, sleep, ui_timings.snapshot()) {
+                        schedule.mark_input_dirty();
+                    }
+                    diagnostic(&mut diagnostics, json!({"kind":"sample",
+                        "elapsed_s": start.elapsed().as_secs_f64(), "resource":resource.samples.back(),
+                        "energy_scope":ENERGY_SCOPE,"redraws":app.metrics.draws,
+                        "fft_analyses":fft_analyses,"backlog":app.metrics.backlog,
+                        "refinements":app.metrics.queued_refinements,
+                        "source_position_samples":captured,"source_position_s":captured as f64/16_000.0,
+                        "process_cpu_s":resource.latest().and_then(|s| s.raw.as_ref()).map(|r| r.cpu_ns as f64*1e-9),
+                        "rss_bytes":resource.latest().and_then(|s| s.raw.as_ref()).and_then(|r| r.rss_bytes),
+                        "package_idle_wakeups":resource.latest().and_then(|s| s.raw.as_ref()).and_then(|r| r.package_idle_wakeups),
+                        "interrupt_wakeups":resource.latest().and_then(|s| s.raw.as_ref()).and_then(|r| r.interrupt_wakeups),
+                        "source_snapshot_age_ms":published_at.map(|at|at.elapsed().as_secs_f64()*1000.0),
+                        "ui_timing":ui_timings.snapshot().json()}))?;
+                },
                 recv(timer) -> _ => {}
             }
             app.metrics.queued_refinements = outstanding.load(Ordering::Acquire);
-            if last_metrics.0.elapsed() >= Duration::from_secs(1)
-                && !(app.frozen || app.state == SourceState::Paused)
-            {
-                app.metrics.ui_timing = ui_timings.snapshot();
-                let sample = run_info::process_metrics();
-                if let Some(metrics) = sample {
-                    app.metrics.process_cpu_percent = last_metrics.1.map(|old| {
-                        (metrics.cpu_s - old.cpu_s).max(0.0)
-                            / last_metrics.0.elapsed().as_secs_f64()
-                            * 100.0
-                    });
-                    app.metrics.rss_bytes = metrics.rss_bytes;
-                    app.metrics.package_idle_wakeups = metrics.package_idle_wakeups;
-                    app.metrics.interrupt_wakeups = metrics.interrupt_wakeups;
-                    schedule.mark_dirty();
-                    diagnostic(
-                        &mut diagnostics,
-                        json!({"kind":"sample","elapsed_s":start.elapsed().as_secs_f64(),"process_cpu_s":metrics.cpu_s,"rss_bytes":metrics.rss_bytes,"package_idle_wakeups":metrics.package_idle_wakeups,"interrupt_wakeups":metrics.interrupt_wakeups,"redraws":app.metrics.draws,"fft_analyses":fft_analyses,"backlog":app.metrics.backlog,"refinements":app.metrics.queued_refinements,
-                            "source_position_samples":app.metrics.audio_samples,"source_position_s":app.metrics.audio_samples as f64/16_000.0,
-                            "source_snapshot_age_ms":app.metrics.source_age_ms,"ui_timing":app.metrics.ui_timing.json()}),
-                    )?;
-                }
-                last_metrics = (Instant::now(), sample);
-            }
         }
         Ok(failure.is_none())
     })();
@@ -358,7 +378,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     app.metrics.ui_timing = ui_timings.snapshot();
     diagnostic(
         &mut diagnostics,
-        json!({"kind":"complete","complete":result.as_ref().is_ok_and(|v| *v),"reason":failure,"audio_samples":stats.samples_16k,"native_input_frames":stats.input_frames,"packets":stats.packets,"live_decode_calls":stats.live_decode_calls,"max_backlog_frames":stats.max_backlog,"remaining_refinements":outstanding.load(Ordering::Acquire),"final_segments":ordered.segments,"final_text_bytes":ordered.bytes,"redraws":app.metrics.draws,"fft_analyses":fft_analyses,"ui_timing":app.metrics.ui_timing.json(),"chunk_p50_ms":percentile(&stats.chunk_ms,0.5),"chunk_p95_ms":percentile(&stats.chunk_ms,0.95),"chunk_p99_ms":percentile(&stats.chunk_ms,0.99)}),
+        json!({"kind":"complete","sleep":activity(&stats.sleep, stats.samples_16k),"sleep_detail":sleep_detail(&stats.sleep),"captured_samples":stats.samples_16k,"routed_samples":stats.sleep.captured_samples,"unrouted_captured_samples":stats.samples_16k.saturating_sub(stats.sleep.captured_samples),"asr_forwarded_samples":stats.sleep.forwarded_samples,"skipped_silence_samples":stats.sleep.skipped_samples,"pending_samples":stats.sleep.pending_samples,"detector_frames":stats.sleep.earshot_frames,"detector_hops":stats.sleep.sentinel_hops,"buffer_high_water":stats.sleep.journal_high_water,"max_asr_backlog_samples":stats.sleep.max_backlog_samples,"wake_count":stats.sleep.wake_count,"complete":result.as_ref().is_ok_and(|v| *v),"reason":failure,"audio_samples":stats.samples_16k,"native_input_frames":stats.input_frames,"packets":stats.packets,"live_decode_calls":stats.live_decode_calls,"max_backlog_frames":stats.max_backlog,"remaining_refinements":outstanding.load(Ordering::Acquire),"final_segments":ordered.segments,"final_text_bytes":ordered.bytes,"redraws":app.metrics.draws,"fft_analyses":fft_analyses,"ui_timing":app.metrics.ui_timing.json(),"chunk_p50_ms":percentile(&stats.chunk_ms,0.5),"chunk_p95_ms":percentile(&stats.chunk_ms,0.95),"chunk_p99_ms":percentile(&stats.chunk_ms,0.99)}),
     )?;
     if source_thread.is_finished() {
         let _ = source_thread.join();
@@ -367,6 +387,13 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         let _ = final_thread.join();
     }
     drop(terminal);
+    monitor.set_activity(activity(&stats.sleep, stats.samples_16k));
+    monitor.set_complete(result.as_ref().is_ok_and(|v| *v));
+    let resources = monitor.finish();
+    diagnostic(
+        &mut diagnostics,
+        json!({"kind":"resource_complete","energy_scope":ENERGY_SCOPE,"resources":resources}),
+    )?;
     match result {
         Ok(false) => Err(failure.unwrap_or_else(|| "session incomplete".into())),
         other => other,

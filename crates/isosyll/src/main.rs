@@ -4,7 +4,9 @@ mod args;
 mod audio;
 mod decode;
 mod model;
+mod monitor;
 mod segment;
+mod sleep;
 mod stream;
 mod tui;
 
@@ -106,6 +108,8 @@ OPTIONS:
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
     --list-devices      list macOS input devices without opening the TUI
     --power MODE        auto (50ms, default), eco, or performance; display only
+    --sleep auto|off    speech-triggered ASR sleep (default auto)
+    --history auto|off  automatic resource metrics history (default auto)
     --threads N         inference matrix threads (default 1)
     --no-color          monochrome display (also honors NO_COLOR)
     --output PATH       save all successful final segments; create a new text file
@@ -115,9 +119,10 @@ OPTIONS:
 AUDIO: PCM16 WAV (mono/stereo, resampled) or raw 16kHz .pcm/.s16le.
 No AUDIO selects the default macOS microphone. Requires a terminal on stdin/stdout.
 Auto refreshes every 50ms while capturing, including quiet audio. Eco saves power;
-freeze, pause, and EOF stop periodic updates. Text follows the model's 160ms c4 cadence.
+freeze stops presentation; pause and EOF retain 1Hz resource updates. Text follows the model's 160ms c4 cadence.
 Keys: ? help, s spectrum, Space freeze visuals, p pause input, PgUp/PgDn scroll,
-g follow, q stop and drain (5s deadline), Ctrl-C cancel. No default persistence.
+g follow, m resource history, q stop and drain (5s deadline), Ctrl-C cancel.
+Resource metrics save automatically; --history off disables disk history. No audio/text is saved.
 TUI final refinement follows `stream` (root live model, c16/B16), distinct from
 `transcribe --mode final` (separate final acoustic model, c32/B48 + reranking).
 ";

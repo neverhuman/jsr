@@ -49,6 +49,7 @@ pub struct Segmenter {
     trailing_blank: u64,
     next_id: u64,
     last_push_steps: usize,
+    sample_origin: u64,
 }
 
 impl Segmenter {
@@ -74,6 +75,7 @@ impl Segmenter {
             trailing_blank: 0,
             next_id: 0,
             last_push_steps: 0,
+            sample_origin: 0,
         })
     }
 
@@ -86,7 +88,9 @@ impl Segmenter {
     }
 
     fn endpoint(&mut self, out: &mut Vec<SegAction>) -> Result<(), String> {
-        let snap = self.sess.take_commit_snapshot().map_err(e2s)?;
+        let mut snap = self.sess.take_commit_snapshot().map_err(e2s)?;
+        snap.start_sample += self.sample_origin;
+        snap.end_sample += self.sample_origin;
         self.reset_tracking();
         out.push(SegAction::Endpoint {
             id: self.next_id,
@@ -201,10 +205,36 @@ impl Segmenter {
         self.next_id
     }
     pub(crate) fn open_range(&self) -> (u64, u64) {
-        self.sess.segment_sample_range()
+        let (start, end) = self.sess.segment_sample_range();
+        (self.sample_origin + start, self.sample_origin + end)
+    }
+
+    /// Start a selected PCM epoch without reloading weights or reusing segment IDs.
+    /// The router only calls this after the model endpointer is no longer armed.
+    pub(crate) fn begin_epoch_at(&mut self, source_sample: u64) -> Result<(), String> {
+        if self.speech_armed {
+            return Err("cannot reset a speech-armed segmenter".into());
+        }
+        self.sess.reset_all();
+        self.reset_tracking();
+        self.last_push_steps = 0;
+        self.sample_origin = source_sample;
+        Ok(())
+    }
+
+    pub(crate) fn speech_armed(&self) -> bool {
+        self.speech_armed
+    }
+
+    pub(crate) fn model_activity(&self) -> bool {
+        self.sess.last_decode_progress().has_activity()
     }
 
     pub(crate) fn last_push_steps(&self) -> usize {
         self.last_push_steps
     }
 }
+
+#[cfg(test)]
+#[path = "stream_tests.rs"]
+mod tests;

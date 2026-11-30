@@ -11,15 +11,22 @@ use std::time::Instant;
 use crossbeam_channel::{bounded, Receiver, Sender};
 use ultra_engine::commit::CommitSnapshot;
 
+mod source;
+pub(super) use source::source_worker;
+
 use super::app::{SourceState, UiEvent};
-use super::visual::append_audio_window;
-use crate::args::TuiArgs;
-use crate::audio::{AudioFormat, AudioPoll, AudioSource, NativeLevels};
-use crate::stream::{SegAction, Segmenter};
+use crate::audio::{AudioFormat, NativeLevels};
+use crate::sleep::SleepStats;
+use crate::stream::SegAction;
 
 pub(super) enum Wire {
     Ui(UiEvent),
-    Ready(AudioFormat),
+    Ready(AudioFormat, Instant),
+    ModelPartial {
+        id: u64,
+        source_end_sample: u64,
+        observed_at: Instant,
+    },
     InputDone,
     RefinerDone,
     Failure(String),
@@ -48,6 +55,7 @@ pub(super) struct Visual {
     pub(super) meaningful: bool,
     pub(super) current_id: u64,
     pub(super) range: (u64, u64),
+    pub(super) sleep: SleepStats,
 }
 
 /// At most two accepted unresolved endpoints, independent of channel scheduling races.
@@ -165,128 +173,6 @@ fn actions(
         }
     }
     Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn source_worker(
-    args: TuiArgs,
-    mut segmenter: Segmenter,
-    finals: Refinements,
-    controls: Receiver<Control>,
-    events: Sender<Wire>,
-    visual: Arc<Mutex<Visual>>,
-    cancel: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-) {
-    let result = (|| -> Result<(), String> {
-        let mut source = AudioSource::open(args.file.as_deref(), args.device.as_deref())?;
-        events
-            .send(Wire::Ready(source.format().clone()))
-            .map_err(|_| "UI closed")?;
-        let mut control = None;
-        let mut stopping = false;
-        loop {
-            if cancel.load(Ordering::Acquire) {
-                return Err("session cancelled".into());
-            }
-            if stop.swap(false, Ordering::AcqRel) && !stopping {
-                source.stop().map_err(|e| e.to_string())?;
-                stopping = true;
-                events
-                    .send(Wire::Ui(UiEvent::State(SourceState::Draining)))
-                    .map_err(|_| "UI closed")?;
-            }
-            if let Some(command) = control.take().or_else(|| controls.try_recv().ok()) {
-                match command {
-                    Control::Pause(paused) => {
-                        if stopping {
-                            continue;
-                        }
-                        source.set_paused(paused).map_err(|e| e.to_string())?;
-                        events
-                            .send(Wire::Ui(UiEvent::State(if paused {
-                                SourceState::Paused
-                            } else {
-                                SourceState::Listening
-                            })))
-                            .map_err(|_| "UI closed")?;
-                    }
-                    Control::Stop => {
-                        source.stop().map_err(|e| e.to_string())?;
-                        stopping = true;
-                        events
-                            .send(Wire::Ui(UiEvent::State(SourceState::Draining)))
-                            .map_err(|_| "UI closed")?;
-                    }
-                    Control::Cancel => return Err("session cancelled".into()),
-                }
-            }
-            match source.poll().map_err(|e| {
-                if let Ok(mut v) = visual.lock() {
-                    v.input_frames = source.input_frames();
-                    v.backlog = source.backlog_frames();
-                    v.max_backlog = v.max_backlog.max(v.backlog);
-                }
-                e.to_string()
-            })? {
-                AudioPoll::Packet(packet) => {
-                    let meaningful = packet.native.rms > 0.005 || packet.native.peak > 0.02;
-                    let t0 = Instant::now();
-                    actions(segmenter.push_actions(&packet.pcm)?, &finals, &events)?;
-                    let ms = t0.elapsed().as_secs_f64() * 1000.0;
-                    if let Ok(mut v) = visual.lock() {
-                        append_audio_window(&mut v.samples, &packet.pcm);
-                        v.published_at = Some(Instant::now());
-                        v.native = packet.native;
-                        v.backlog = source.backlog_frames();
-                        v.max_backlog = v.max_backlog.max(v.backlog);
-                        v.endpoint_ms = segmenter.endpoint_remaining_ms();
-                        if segmenter.last_push_steps() > 0 {
-                            if v.chunk_ms.len() == 256 {
-                                v.chunk_ms.pop_front();
-                            }
-                            v.chunk_ms.push_back(ms);
-                            v.live_decode_calls += 1;
-                        }
-                        v.packets += 1;
-                        v.samples_16k += packet.pcm.len() as u64;
-                        v.input_frames = packet.input_frames;
-                        v.meaningful = meaningful;
-                        v.current_id = segmenter.current_id();
-                        v.range = segmenter.open_range();
-                    }
-                }
-                AudioPoll::Wait(wait) => match controls.recv_timeout(wait) {
-                    Ok(c) => control = Some(c),
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                        return Err("session controls closed".into())
-                    }
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-                },
-                AudioPoll::Paused => {
-                    control = Some(controls.recv().map_err(|_| "session controls closed")?)
-                }
-                AudioPoll::Eof => {
-                    actions(segmenter.finish_actions()?, &finals, &events)?;
-                    break;
-                }
-            }
-        }
-        Ok(())
-    })();
-    if let Err(reason) = result {
-        // The open interval is incomplete; never refine or publish provisional text after a gap.
-        let (s0, s1) = segmenter.open_range();
-        if s1 > s0 {
-            let _ = events.send(Wire::Ui(UiEvent::Incomplete {
-                id: segmenter.current_id(),
-                reason: reason.clone(),
-            }));
-        }
-        let _ = events.send(Wire::Failure(reason));
-    }
-    drop(finals);
-    let _ = events.send(Wire::InputDone);
 }
 
 #[derive(Default)]
