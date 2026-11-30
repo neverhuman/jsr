@@ -66,6 +66,7 @@ pub struct TuiArgs {
     pub rate: RateBucket,
     pub undo_window_ms: Option<u64>,
     pub personal_dir: Option<PathBuf>,
+    pub voice_control: bool,
 }
 
 /// Automatic subsystem policy. This does not affect the synchronous stream command.
@@ -191,6 +192,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         rate: RateBucket::Normal,
         undo_window_ms: None,
         personal_dir: None,
+        voice_control: false,
     };
     let mut files_only = false;
     while let Some(raw) = c.next() {
@@ -239,7 +241,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                 a.undo_window_ms = Some(ms);
             }
             "--no-color" | "--list-devices" | "--sweep" | "--no-ambient" | "--reduced-motion"
-            | "--train" => {
+            | "--train" | "--voice-control" | "--voice" => {
                 if inline.is_some() {
                     return Err(format!("{flag} takes no value"));
                 }
@@ -250,6 +252,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                     "--no-ambient" => a.no_ambient = true,
                     "--reduced-motion" => a.reduced_motion = true,
                     "--train" => a.train = true,
+                    "--voice-control" | "--voice" => a.voice_control = true,
                     _ => {}
                 }
             }

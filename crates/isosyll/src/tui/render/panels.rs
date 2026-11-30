@@ -41,6 +41,24 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
         ),
         Span::styled("]", Style::default().fg(p.border)),
         Span::styled(
+            if app.voice.enabled {
+                if app.voice.held_in_train {
+                    "  [VOICE HOLD]"
+                } else {
+                    "  [VOICE]"
+                }
+            } else {
+                ""
+            },
+            Style::default()
+                .fg(if app.voice.held_in_train {
+                    p.yellow
+                } else {
+                    p.green
+                })
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
             if app.frozen {
                 "  • DISPLAY FROZEN"
             } else {

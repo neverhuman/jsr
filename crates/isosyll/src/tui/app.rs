@@ -18,6 +18,8 @@ use super::scheduler::PowerMode;
 use super::telemetry::SignalSnapshot;
 use super::theme::{ColormapKind, ThemeKind};
 use super::tiers::{Governor, ViewMode, VisualTier, WaterfallMode, WaveGlyph};
+use super::voice::VoiceRouter;
+use super::voice_exec::Choreography;
 use crate::monitor::{ResourceView, SavedSession};
 use crate::sleep::SleepStats;
 use ultra_personal::{DeviceIdentity, ProfileStore, RateBucket, TrainSession};
@@ -255,6 +257,11 @@ pub struct App {
     pub train_device: Option<DeviceIdentity>,
     pub train: Option<TrainSession>,
     pub train_profile_overlay: bool,
+    pub voice: VoiceRouter,
+    pub voice_choreo: Choreography,
+    pub voice_cheatsheet: bool,
+    pub snapshot_flash_until_ms: Option<u64>,
+    pub bookmark_count: u64,
     evicted_through: Option<u64>,
     empty_resources: ResourceView,
     transcript_scroll_limit: Cell<Option<usize>>,
@@ -339,6 +346,11 @@ impl App {
             train_device: None,
             train: None,
             train_profile_overlay: false,
+            voice: VoiceRouter::new(false),
+            voice_choreo: Choreography::default(),
+            voice_cheatsheet: false,
+            snapshot_flash_until_ms: None,
+            bookmark_count: 0,
             evicted_through: None,
             empty_resources: ResourceView::default(),
             transcript_scroll_limit: Cell::new(None),
@@ -365,12 +377,52 @@ impl App {
     pub fn set_view(&mut self, view: ViewMode) {
         self.view = view;
         self.resource_history = view == ViewMode::Resources;
+        self.voice.held_in_train = view == ViewMode::Train;
         if view != ViewMode::Night {
             self.auto_night_active = false;
         }
         if view != ViewMode::Train {
             self.train_profile_overlay = false;
         }
+    }
+
+    /// Insert a glowing timestamped marker into the visible live transcript (`"bookmark"` voice command).
+    pub fn add_bookmark(&mut self) {
+        self.bookmark_count += 1;
+        let secs = self.metrics.audio_samples as f64 / 16_000.0;
+        let mins = (secs / 60.0).floor() as u64;
+        let rem = secs - (mins as f64 * 60.0);
+        let next_id = self
+            .history
+            .back()
+            .map_or(1_000_000, |s| s.id.saturating_add(1).max(1_000_000));
+        let label = format!(
+            "★ BOOKMARK #{} · {:02}:{:04.1}",
+            self.bookmark_count, mins, rem
+        );
+        self.history.push_back(Segment {
+            id: next_id,
+            start_sample: self.metrics.audio_samples,
+            end_sample: self.metrics.audio_samples,
+            text: label,
+            stable_prefix_bytes: 0,
+            revisions: 0,
+            last_revised_ms: self.now_ms,
+            phase: TuiPhase::Final,
+            note: "voice bookmark".into(),
+        });
+        while self.history.len() > MAX_SEGMENTS {
+            self.history.pop_front();
+        }
+        self.transcript_epoch = self.transcript_epoch.saturating_add(1);
+    }
+
+    /// Clear the on-screen transcript viewport for a clean demo stage (non-destructive to `--output`).
+    pub fn clear_visible_transcript(&mut self) {
+        self.history.clear();
+        self.scroll = 0;
+        self.follow = true;
+        self.transcript_epoch = self.transcript_epoch.saturating_add(1);
     }
 
     /// Lazily open the microphone-locked `TrainSession` only when the user explicitly opts in

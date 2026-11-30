@@ -39,8 +39,13 @@ pub(super) fn handle_key(
             app.help = false;
         } else if app.visual_drawer {
             app.visual_drawer = false;
+        } else if app.voice_cheatsheet {
+            app.voice_cheatsheet = false;
         } else if app.train_profile_overlay {
             app.train_profile_overlay = false;
+        } else if app.voice_choreo.is_active() {
+            app.voice_choreo = super::voice_exec::Choreography::None;
+            app.set_toast("Voice tour / cycle stopped");
         } else if app.view != ViewMode::Cockpit {
             app.set_view(ViewMode::Cockpit);
         }
@@ -140,6 +145,22 @@ pub(super) fn handle_key(
             app.visual_drawer = !app.visual_drawer;
             if app.visual_drawer {
                 app.help = false;
+                app.voice_cheatsheet = false;
+            }
+        }
+        KeyCode::Char('V') => {
+            let on = app.voice.toggle();
+            app.voice.held_in_train = app.view == ViewMode::Train;
+            if !on {
+                app.voice_choreo = super::voice_exec::Choreography::None;
+                app.voice_cheatsheet = false;
+                app.set_toast("🎙 Voice Pilot OFF");
+            } else if app.voice.held_in_train {
+                app.set_toast("🎙 Voice Pilot ON (held inside F7 Train)");
+            } else {
+                app.set_toast(
+                    "🎙 Voice Pilot ON — say \"cinema\", \"xray\", \"tour\", or \"commands\"",
+                );
             }
         }
         KeyCode::Char('[') => app.set_tier(app.governor.requested.step_down()),

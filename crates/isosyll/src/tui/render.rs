@@ -17,6 +17,7 @@ mod panels;
 mod resources;
 mod train;
 mod transcript;
+mod voice;
 mod waterfall;
 mod waveform;
 mod xray;
@@ -30,6 +31,7 @@ use panels::{draw_footer, draw_header, draw_help, draw_rail, draw_tiny};
 use resources::{draw_resource_band, draw_resource_history, ResourceChartCache};
 use train::draw_train_view;
 use transcript::{draw_transcript, TranscriptViewportCache};
+use voice::{draw_voice_cheatsheet, draw_voice_hud};
 use waterfall::draw_waterfall;
 use waveform::draw_signal;
 use xray::draw_xray_view;
@@ -81,11 +83,21 @@ fn draw_frame(
     resource_cache: &mut ResourceChartCache,
 ) {
     let p = Palette::for_app(app);
-    let area = frame.area();
-    frame.render_widget(Block::default().style(p.text()), area);
-    if area.width == 0 || area.height == 0 {
+    let full_area = frame.area();
+    frame.render_widget(Block::default().style(p.text()), full_area);
+    if full_area.width == 0 || full_area.height == 0 {
         return;
     }
+    let (area, voice_hud_area) =
+        if app.voice.enabled && full_area.width >= 50 && full_area.height >= 16 {
+            let split = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Min(14), Constraint::Length(1)])
+                .split(full_area);
+            (split[0], Some(split[1]))
+        } else {
+            (full_area, None)
+        };
     if area.width < 50 || area.height < 14 {
         draw_tiny(frame, area, app, p, cache);
     } else if app.resource_history || app.view == ViewMode::Resources {
@@ -145,11 +157,28 @@ fn draw_frame(
     } else {
         draw_cockpit(frame, area, app, p, lut, cache);
     }
+    if let Some(hud_area) = voice_hud_area {
+        draw_voice_hud(frame, hud_area, app, p);
+    }
     if app.visual_drawer {
-        draw_visual_drawer(frame, area, app, p);
+        draw_visual_drawer(frame, full_area, app, p);
+    }
+    if app.voice_cheatsheet {
+        draw_voice_cheatsheet(frame, full_area, p);
     }
     if app.help {
-        draw_help(frame, area, app, p);
+        draw_help(frame, full_area, app, p);
+    }
+    if app
+        .snapshot_flash_until_ms
+        .is_some_and(|until| app.now_ms <= until)
+    {
+        frame.render_widget(
+            Block::default()
+                .borders(ratatui::widgets::Borders::ALL)
+                .border_style(Style::default().fg(p.green).add_modifier(Modifier::BOLD)),
+            full_area,
+        );
     }
     // Reset every cell, including blank canvas cells, for a complete monochrome fallback.
     if app.no_color {
