@@ -73,10 +73,40 @@ pub fn run_commit_pcm_traced(
     pcm: &[i16],
     ws: &mut Workspace,
 ) -> Result<(String, crate::telemetry::CommitTrace), EngineError> {
+    let (committed, trace, _) =
+        run_commit_pcm_traced_words(commit_engine, cfg, provisional, pcm, ws, false)?;
+    Ok((committed, trace))
+}
+
+/// Run a standalone endpoint commit pass returning `(text, CommitTrace, Vec<WordConfidence>)`.
+pub fn run_commit_pcm_traced_words(
+    commit_engine: &Engine,
+    cfg: CommitConfig,
+    provisional: &str,
+    pcm: &[i16],
+    ws: &mut Workspace,
+    want_words: bool,
+) -> Result<
+    (
+        String,
+        crate::telemetry::CommitTrace,
+        Vec<crate::confidence::WordConfidence>,
+    ),
+    EngineError,
+> {
     let cpu0 = crate::run_info::thread_cpu_s_or_zero();
     let t0 = Instant::now();
-    let (raw, idx, width) =
-        ctc_head::decode_commit_segment(commit_engine, pcm, cfg, ws, None, None, None, None)?;
+    let (raw, idx, width, words) = ctc_head::decode_commit_segment_with_words(
+        commit_engine,
+        pcm,
+        cfg,
+        ws,
+        None,
+        None,
+        None,
+        None,
+        want_words,
+    )?;
     let wall_ms = t0.elapsed().as_secs_f64() * 1_000.0;
     let cpu_ms = (crate::run_info::thread_cpu_s_or_zero() - cpu0).max(0.0) * 1_000.0;
     let committed = raw.trim().to_owned();
@@ -91,10 +121,20 @@ pub fn run_commit_pcm_traced(
         wall_ms,
         cpu_ms,
     };
-    Ok((committed, trace))
+    Ok((committed, trace, words))
 }
 
 impl CommitPassSession {
+    /// Enable or disable opt-in per-token acoustic confidence on both live & commit engines.
+    pub fn set_token_confidence(&mut self, on: bool) {
+        self.provisional_engine.track_confidence = on;
+        self.commit_engine.track_confidence = on;
+    }
+
+    /// Honest per-word acoustic + beam posterior confidences for the active provisional stream.
+    pub fn live_word_confidences(&self) -> Vec<crate::confidence::WordConfidence> {
+        self.provisional_engine.word_confidences(&self.stream)
+    }
     /// Flush provisional text, take bounded PCM for an async commit worker, and immediately reset
     /// the live provisional stream so subsequent audio ingestion never stalls.
     pub fn take_commit_snapshot(&mut self) -> Result<CommitSnapshot, EngineError> {

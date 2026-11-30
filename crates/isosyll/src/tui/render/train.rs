@@ -6,7 +6,7 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
 
 use ultra_personal::{ProfileMatchState, RateBucket, WordMatchState};
@@ -14,43 +14,77 @@ use ultra_personal::{ProfileMatchState, RateBucket, WordMatchState};
 use super::Palette;
 use crate::tui::app::App;
 use crate::tui::sanitize::sanitize_display;
+use crate::tui::tiers::VisualTier;
+
+#[path = "train_visuals.rs"]
+mod visuals;
+use visuals::{draw_instruments, draw_train_controls, draw_train_profile_overlay};
 
 pub(super) fn draw_train_view(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
     let Some(train) = app.train.as_ref() else {
-        let block = p.block(" F7 SELF-TRAIN · INITIALIZING ");
+        let failure = app
+            .toast
+            .as_ref()
+            .map(|(text, _)| text.as_str())
+            .filter(|text| text.starts_with("Self-Train init failed:"));
+        let block = p.block(if failure.is_some() {
+            " F7 SELF-TRAIN · UNAVAILABLE "
+        } else {
+            " F7 SELF-TRAIN · NO SESSION "
+        });
         let body = Paragraph::new(vec![
             Line::from(""),
             Line::styled(
-                "  Opening microphone profile and rapid-read prompt bank…",
-                Style::default().fg(p.cyan),
+                failure.map_or_else(
+                    || "  No recording session is open.".to_owned(),
+                    |text| format!("  {}", sanitize_display(text)),
+                ),
+                Style::default().fg(if failure.is_some() { p.yellow } else { p.cyan }),
             ),
             Line::styled(
-                "  Press [F7] or [t] to toggle Self-Train; [Esc] returns to Cockpit.",
+                "  Check profile/device access, then press [F7] or [t] to retry.",
+                Style::default().fg(p.muted),
+            ),
+            Line::styled(
+                "  [Esc] returns to Cockpit. No training progress is available yet.",
                 Style::default().fg(p.muted),
             ),
         ])
         .block(block)
+        .wrap(Wrap { trim: false })
         .style(p.text());
         frame.render_widget(body, area);
         return;
     };
 
+    // Preserve the compact reading surface; add measured instruments only when they fit.
+    let rich =
+        area.width >= 105 && area.height >= 26 && app.effective_tier() >= VisualTier::V2Studio;
+    let instrument_height = if rich {
+        area.height.saturating_sub(24).max(5)
+    } else {
+        0
+    };
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3), // Profile + Rate + Pace Ribbon
-            Constraint::Length(7), // Stationary Top Prompt + Live Karaoke + Rate Telemetry
-            Constraint::Length(4), // Up Next (2 read-ahead prompts)
-            Constraint::Min(5),    // Pending Default-Save Undo Strip + Recent Saved
-            Constraint::Length(2), // Modal Key Hints
+            Constraint::Length(3),
+            Constraint::Length(7),
+            Constraint::Length(4),
+            Constraint::Length(instrument_height),
+            Constraint::Min(5),
+            Constraint::Length(2),
         ])
         .split(area);
 
     draw_status_ribbon(frame, rows[0], app, p);
     draw_top_prompt_card(frame, rows[1], app, p);
     draw_lookahead_strip(frame, rows[2], app, p);
-    draw_saves_row(frame, rows[3], app, p);
-    draw_train_controls(frame, rows[4], train.hangover_ms(), p);
+    if rich {
+        draw_instruments(frame, rows[3], app, p);
+    }
+    draw_saves_row(frame, rows[4], app, p);
+    draw_train_controls(frame, rows[5], train.hangover_ms(), p);
 
     if app.train_profile_overlay {
         draw_train_profile_overlay(frame, area, app, p);
@@ -78,7 +112,13 @@ fn draw_status_ribbon(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) 
     let n_fast = counts.get(&RateBucket::Fast).copied().unwrap_or(0);
     let n_turbo = counts.get(&RateBucket::Turbo).copied().unwrap_or(0);
     let pph = train.prompts_per_hour(app.now_ms);
-    let spark = wer_sparkline(train.probe_wer_history().iter().copied());
+    let history = train.probe_wer_history();
+    let spark = wer_sparkline(
+        history
+            .iter()
+            .skip(history.len().saturating_sub(20))
+            .copied(),
+    );
 
     let line = Line::from(vec![
         Span::styled(" MIC ", Style::default().fg(p.muted)),
@@ -107,17 +147,15 @@ fn draw_status_ribbon(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) 
             ),
             Style::default().fg(p.foreground),
         ),
-        Span::styled(
-            if spark.is_empty() {
-                String::new()
-            } else {
-                format!("  Probe WER: {spark}")
-            },
-            Style::default().fg(p.lavender),
-        ),
     ]);
 
-    let block = p.block(" F7 SELF-TRAIN · RAPID-READ ");
+    let mut block = p.block(" F7 SELF-TRAIN · RAPID-READ ");
+    if !spark.is_empty() {
+        block = block.title_bottom(Line::styled(
+            format!(" Observed probe error · accepted clips: {spark} "),
+            Style::default().fg(p.lavender),
+        ));
+    }
     frame.render_widget(Paragraph::new(line).block(block).style(p.text()), area);
 }
 
@@ -343,109 +381,6 @@ fn draw_saves_row(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
             .block(p.block(" RECENT SAVED (BY RATE) "))
             .style(p.text()),
         cols[1],
-    );
-}
-
-fn draw_train_controls(frame: &mut Frame<'_>, area: Rect, hangover_ms: u32, p: Palette) {
-    let line = Line::from(vec![
-        Span::styled(
-            " [u/Bksp]",
-            Style::default().fg(p.magenta).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Undo  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[k/Enter]",
-            Style::default().fg(p.green).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Keep  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[r]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Redo  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[j/→]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Skip  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[f]",
-            Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Rate Bucket  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[+/-]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(" Hangover {hangover_ms}ms  "),
-            Style::default().fg(p.muted),
-        ),
-        Span::styled(
-            "[d]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Mic Profile", Style::default().fg(p.muted)),
-    ]);
-    frame.render_widget(Paragraph::new(line).style(p.text()), area);
-}
-
-fn draw_train_profile_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
-    let Some(train) = app.train.as_ref() else {
-        return;
-    };
-    let w = area.width.min(72);
-    let h = area.height.min(14);
-    let rect = Rect {
-        x: area.x + area.width.saturating_sub(w) / 2,
-        y: area.y + area.height.saturating_sub(h) / 2,
-        width: w,
-        height: h,
-    };
-    frame.render_widget(Clear, rect);
-    let prof = train.profile();
-    let mut lines = vec![
-        Line::from(format!("  Profile ID:  {}", prof.profile_id)),
-        Line::from(format!("  Speaker:     {}", prof.speaker_id)),
-        Line::from(format!(
-            "  Microphone:  {} ({} Hz, {}ch, {})",
-            prof.device.device_name,
-            prof.device.sample_rate_hz,
-            prof.device.channels,
-            prof.device.sample_format
-        )),
-        Line::from(format!(
-            "  Device ID:   {}",
-            prof.device.device_id.as_deref().unwrap_or("(default)")
-        )),
-        Line::from(format!("  Chain Rev:   {}", prof.chain_revision_id)),
-        Line::from(format!("  Lock Status: {}", train.match_state().badge())),
-    ];
-    if let Some(sig) = &prof.acoustic {
-        let snr = sig
-            .snr_db
-            .map_or_else(|| "n/a (NC gated)".to_owned(), |v| format!("{v:.1} dB"));
-        lines.push(Line::from(format!(
-            "  Acoustics:   BW {:.1} kHz · Floor {:.1} dBFS · Gate {:.0}% · SNR {snr}",
-            sig.bw_rolloff_hz / 1000.0,
-            sig.noise_floor_dbfs,
-            sig.gate_frac * 100.0
-        )));
-    } else {
-        lines.push(Line::styled(
-            "  Acoustics:   Calibrating over first 5 takes…",
-            Style::default().fg(p.cyan),
-        ));
-    }
-    lines.push(Line::styled(
-        "  Press [d] or [Esc] to close.",
-        Style::default().fg(p.muted),
-    ));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(p.block(" MICROPHONE PROFILE & ACOUSTIC LOCK "))
-            .style(p.text()),
-        rect,
     );
 }
 

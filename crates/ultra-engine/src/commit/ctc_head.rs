@@ -66,6 +66,32 @@ pub(crate) fn decode_commit_segment(
     tf: Option<(&CommitTfRescoreConfig, &mut TfWorkspace)>,
     wide: Option<CommitWideGate>,
 ) -> Result<(String, usize, usize), EngineError> {
+    let (text, idx, width, _) = decode_commit_segment_with_words(
+        eng,
+        pcm,
+        cfg,
+        ws,
+        ext_ctc,
+        model_ctc_vocab,
+        tf,
+        wide,
+        false,
+    )?;
+    Ok((text, idx, width))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decode_commit_segment_with_words(
+    eng: &Engine,
+    pcm: &[i16],
+    cfg: CommitConfig,
+    ws: &mut Workspace,
+    ext_ctc: Option<(&CtcVocab, &[f32], usize)>,
+    model_ctc_vocab: Option<&CtcVocab>,
+    tf: Option<(&CommitTfRescoreConfig, &mut TfWorkspace)>,
+    wide: Option<CommitWideGate>,
+    want_words: bool,
+) -> Result<(String, usize, usize, Vec<crate::confidence::WordConfidence>), EngineError> {
     let width = eng.beam;
     let pcm = super::types::commit_input_pcm(pcm, cfg.rms_norm);
     let mut cs = eng.create_stream();
@@ -83,7 +109,12 @@ pub(crate) fn decode_commit_segment(
             Some(CtcInput::External(vocab, lp, frames)),
             tf,
         )?;
-        return Ok((text, idx, width));
+        let words = if want_words {
+            eng.word_confidences_for(&cs, Some(idx))
+        } else {
+            Vec::new()
+        };
+        return Ok((text, idx, width, words));
     }
     if cfg.ctc_weight > 0.0 && eng.model.ctc_head.is_some() {
         let (ctc_lp, ctc_frames) = drain_stream_with_ctc(eng, &mut cs, ws)?;
@@ -100,12 +131,22 @@ pub(crate) fn decode_commit_segment(
             )),
             tf,
         )?;
-        return Ok((text, idx, width));
+        let words = if want_words {
+            eng.word_confidences_for(&cs, Some(idx))
+        } else {
+            Vec::new()
+        };
+        return Ok((text, idx, width, words));
     }
     let Some(gate) = wide else {
         while eng.decode(&mut [&mut cs], ws)? > 0 {}
         let (text, idx) = select_commit_hyp(eng, &cs, cfg, None, tf)?;
-        return Ok((text, idx, width));
+        let words = if want_words {
+            eng.word_confidences_for(&cs, Some(idx))
+        } else {
+            Vec::new()
+        };
+        return Ok((text, idx, width, words));
     };
     let mut projection = eng.commit_projection();
     while eng.decode(&mut [&mut cs], ws)? > 0 {
@@ -115,10 +156,20 @@ pub(crate) fn decode_commit_segment(
         let wider = wide_engine(eng, gate);
         wider.replay_commit_projection(&mut cs, &projection, ws)?;
         let (text, idx) = select_commit_hyp(&wider, &cs, cfg, None, tf)?;
-        return Ok((text, idx, gate.width));
+        let words = if want_words {
+            wider.word_confidences_for(&cs, Some(idx))
+        } else {
+            Vec::new()
+        };
+        return Ok((text, idx, gate.width, words));
     }
     let (text, idx) = select_commit_hyp(eng, &cs, cfg, None, tf)?;
-    Ok((text, idx, width))
+    let words = if want_words {
+        eng.word_confidences_for(&cs, Some(idx))
+    } else {
+        Vec::new()
+    };
+    Ok((text, idx, width, words))
 }
 
 /// Project `frames` encoder `final_norm` rows (`[frames][d]`) through `model.ctc_head` (fp32)

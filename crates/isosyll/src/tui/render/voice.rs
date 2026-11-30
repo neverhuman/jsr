@@ -9,6 +9,7 @@ use ratatui::Frame;
 
 use super::Palette;
 use crate::tui::app::{App, TuiPhase};
+use crate::tui::heatmap::{build_confidence_spans, split_sentences_newest_first};
 use crate::tui::sanitize::sanitize_display;
 use crate::tui::voice::VoiceMode;
 
@@ -103,7 +104,7 @@ pub(super) fn draw_voice_hud(frame: &mut Frame<'_>, area: Rect, app: &App, p: Pa
 /// Centered Live-Echo Voice Command Deck toggled by `/`, `F8`, or saying `"commands"`.
 pub(super) fn draw_voice_cheatsheet(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
     let w = area.width.min(86);
-    let h = area.height.min(23);
+    let h = area.height.min(24);
     if w < 38 || h < 12 {
         return;
     }
@@ -179,10 +180,24 @@ pub(super) fn draw_voice_cheatsheet(frame: &mut Frame<'_>, area: Rect, app: &App
         row("VIEWS", "cockpit · xray · lens/attention · beam · resources · night · train · next · undo"),
         row("TIERS", "stealth (V0) · crisp (V1) · studio (V2) · cinema (V5) · boost · minimal · governor"),
         row("THEMES", "obsidian · ember · phosphor · paper · high contrast · next theme"),
-        row("COLORMAPS", "inferno · viridis · plasma · ocean · ice fire · sweep · scroll · braille · blocks"),
+        row("COLORMAPS", "inferno · viridis · plasma · ocean · ice fire · heatmap · sweep · scroll · braille · blocks"),
         row("NEURAL", "slow mo · update · novelty · energy · layer 1..16 · deeper · head 1..6 · next head · zoom · grid"),
         row("SCENES", "overdrive · matrix · cyber · volcano · arctic · daylight · focus · spotlight · tour · next act · cycle"),
-        row("STAGECRAFT", "freeze · resume · scroll up/down · top · bookmark · snapshot · copy · clear · dictate · close"),
+        row("STAGECRAFT", "freeze · resume · scroll up/down · top · bookmark · snapshot · copy · clear · dictate · reload macros · close"),
+        Line::from(vec![
+            Span::styled("  CUSTOM     ", Style::default().fg(p.cyan).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                if app.voice.macros.is_empty() {
+                    "press [W] to generate voice_macros.toml starter · [R] hot-reload custom paths".to_owned()
+                } else {
+                    format!(
+                        "{}  ([R] reload)",
+                        app.voice.macros.trigger_names().into_iter().take(6).collect::<Vec<_>>().join(" · ")
+                    )
+                },
+                p.text(),
+            ),
+        ]),
         Line::from(""),
         Line::from(vec![
             Span::styled("  DEMO PATH  ", hi),
@@ -264,48 +279,71 @@ pub(super) fn draw_spotlight_view(frame: &mut Frame<'_>, area: Rect, app: &App, 
     }
     frame.render_widget(Paragraph::new(Line::from(top)).style(p.text()), chunks[0]);
 
-    // Centered bold transcript stage (newest utterance + previous line softly below)
+    // Top-anchored transcript stage: latest sentence pinned at row 0 with confidence heat map,
+    // older finalized sentences cascading cleanly downward underneath.
     let mut stage_lines = Vec::new();
-    let vpad = chunks[1].height.saturating_sub(4) / 2;
-    for _ in 0..vpad {
-        stage_lines.push(Line::from(""));
-    }
-    if let Some(seg) = latest {
+    let visible_segs: Vec<_> = app
+        .history
+        .iter()
+        .rev()
+        .filter(|s| !(s.phase == TuiPhase::Final && s.text.trim().is_empty()))
+        .take(5)
+        .collect();
+    if let Some(seg) = visible_segs.first() {
         let text = sanitize_display(&seg.text);
-        let split = seg.stable_prefix_bytes.min(text.len());
-        if seg.phase == TuiPhase::Provisional && split < text.len() && text.is_char_boundary(split)
-        {
-            stage_lines.push(Line::from(vec![
-                Span::styled(
-                    text[..split].to_owned(),
-                    Style::default()
-                        .fg(p.foreground)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    text[split..].to_owned(),
-                    Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-                ),
-            ]));
+        let fallback_bold = Style::default()
+            .fg(p.foreground)
+            .add_modifier(Modifier::BOLD);
+        let sentences = split_sentences_newest_first(&text);
+        if sentences.is_empty() {
+            stage_lines.push(Line::styled("(listening…)", Style::default().fg(p.muted)));
         } else {
-            stage_lines.push(Line::styled(
-                text.into_owned(),
-                Style::default()
-                    .fg(p.foreground)
-                    .add_modifier(Modifier::BOLD),
-            ));
+            for (s_idx, (word_off, sentence)) in sentences.into_iter().enumerate() {
+                let is_top_sentence = s_idx == 0;
+                let base_style = if is_top_sentence {
+                    fallback_bold
+                } else {
+                    Style::default().fg(p.muted)
+                };
+                let spans = build_confidence_spans(
+                    sentence,
+                    &seg.words,
+                    word_off,
+                    app.heatmap_mode,
+                    app.theme,
+                    app.colormap,
+                    p,
+                    base_style,
+                    is_top_sentence,
+                );
+                stage_lines.push(Line::from(spans));
+            }
         }
-        if app.history.len() >= 2 {
-            let prev = &app.history[app.history.len() - 2];
-            stage_lines.push(Line::from(""));
+        if visible_segs.len() > 1 {
+            let rule_w = usize::from(chunks[1].width.saturating_sub(8)).clamp(8, 56);
             stage_lines.push(Line::styled(
-                sanitize_display(&prev.text).into_owned(),
-                Style::default().fg(p.muted),
+                "─".repeat(rule_w),
+                Style::default().fg(p.border),
             ));
+            for older in visible_segs.iter().skip(1) {
+                let older_text = sanitize_display(&older.text);
+                let spans = build_confidence_spans(
+                    &older_text,
+                    &older.words,
+                    0,
+                    app.heatmap_mode,
+                    app.theme,
+                    app.colormap,
+                    p,
+                    Style::default().fg(p.muted),
+                    false,
+                );
+                stage_lines.push(Line::from(spans));
+            }
         }
     } else {
         stage_lines.push(Line::styled(
-            "Speak naturally — live text & voice commands stream here in real time.",
+            "Speak naturally — latest sentence stays pinned at the top with live word confidence.",
             Style::default().fg(p.muted),
         ));
     }

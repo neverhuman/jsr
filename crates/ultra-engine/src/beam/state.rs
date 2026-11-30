@@ -16,6 +16,8 @@ use crate::EngineError;
 #[derive(Debug, Clone)]
 pub struct Hyp {
     pub tokens: Vec<u32>,
+    /// Opt-in quantized per-token acoustic emission probabilities (`0..=65535`); empty when off.
+    pub token_p_q16: Vec<u16>,
     /// Index in `tokens` where the current predictor/LM context begins (advanced on
     /// [`BeamState::reset_context`] so previously emitted tokens remain preserved while
     /// predictor and LM context reset to the configured start tokens and BOS).
@@ -39,6 +41,7 @@ impl BeamState {
         Self {
             hyps: vec![Hyp {
                 tokens: Vec::new(),
+                token_p_q16: Vec::new(),
                 ctx_start: 0,
                 score: 0.0,
                 dec: Arc::new(vec![0.0; m.arch.joiner]),
@@ -80,11 +83,14 @@ impl BeamState {
     /// Collapse the beam to a single hypothesis at the start of a fresh utterance segment,
     /// preserving previously emitted tokens while resetting predictor and LM context cleanly.
     pub fn reset_context(&mut self, m: &Model) {
-        let best_tokens = self.best().to_vec();
+        let best = self.best_hyp();
+        let best_tokens = best.tokens.clone();
+        let best_probs = best.token_p_q16.clone();
         let ctx_start = best_tokens.len();
         self.hyps.clear();
         self.hyps.push(Hyp {
             tokens: best_tokens,
+            token_p_q16: best_probs,
             ctx_start,
             score: 0.0,
             dec: Arc::new(vec![0.0; m.arch.joiner]),
@@ -109,6 +115,48 @@ pub(super) fn fill_joiner_hid(ev: &[f32], dec: &[f32], dst: &mut [f32]) {
     }
 }
 
+/// Record opt-in per-candidate quantized acoustic emission probabilities for non-blank `beam_cands`.
+pub(super) fn populate_cand_probs(
+    ws: &mut DecWorkspace,
+    blank: usize,
+    v: usize,
+    map_base: usize,
+    fb_base: Option<usize>,
+) {
+    ws.beam_cand_p_q16.clear();
+    if !ws.track_confidence {
+        return;
+    }
+    ws.beam_cand_p_q16.reserve(ws.beam_cands.len());
+    for c in &ws.beam_cands {
+        if c.k == blank {
+            ws.beam_cand_p_q16.push(0);
+            continue;
+        }
+        let (is_pri, r_idx) = if let Some(fb_b) = fb_base {
+            if c.h == 0 {
+                (true, ws.beam_row_map[map_base])
+            } else {
+                let code = ws.beam_fb_row_map[fb_b + (c.h - 1)];
+                if code < 0 {
+                    (true, (-1 - code) as usize)
+                } else {
+                    (false, code as usize)
+                }
+            }
+        } else {
+            (true, ws.beam_row_map[map_base + c.h])
+        };
+        let (logit, lse) = if is_pri {
+            (ws.logits[r_idx * v + c.k], ws.beam_lse[r_idx])
+        } else {
+            (ws.beam_fb_logits[r_idx * v + c.k], ws.beam_fb_lse[r_idx])
+        };
+        ws.beam_cand_p_q16
+            .push(crate::confidence::quantize_prob_u16((logit - lse).exp()));
+    }
+}
+
 /// Apply `ws.beam_cands` into `st.hyps` for `max_sym == 1`, moving the parent's `tokens` vector
 /// on its final consumer instead of cloning.
 pub(super) fn expand_hyps_single(
@@ -125,30 +173,53 @@ pub(super) fn expand_hyps_single(
     ws.beam_old_hyps.clear();
     ws.beam_old_hyps.extend(st.hyps.drain(..).map(Some));
     ws.beam_scratch_hyps.clear();
-    for c in &ws.beam_cands {
+    let track = ws.track_confidence;
+    for (ci, c) in ws.beam_cands.iter().enumerate() {
         let rem = ws.beam_refcounts[c.h];
         ws.beam_refcounts[c.h] = rem - 1;
+        let p_q16 = if track { ws.beam_cand_p_q16[ci] } else { 0 };
         let hy = if rem == 1 {
             let mut parent = ws.beam_old_hyps[c.h].take().expect("last parent use");
             parent.score = c.score;
             if c.k != blank {
                 parent.tokens.push(c.k as u32);
+                if track {
+                    parent.token_p_q16.push(p_q16);
+                }
                 parent.dec_ok = false;
                 parent.lm_ctx = None;
             }
             parent
         } else {
             let parent = ws.beam_old_hyps[c.h].as_ref().expect("shared parent");
-            let (tokens, dec_ok, lm_ctx) = if c.k == blank {
-                (parent.tokens.clone(), parent.dec_ok, parent.lm_ctx)
+            let (tokens, token_p_q16, dec_ok, lm_ctx) = if c.k == blank {
+                (
+                    parent.tokens.clone(),
+                    if track {
+                        parent.token_p_q16.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    parent.dec_ok,
+                    parent.lm_ctx,
+                )
             } else {
                 let mut tk = Vec::with_capacity(parent.tokens.len() + 1);
                 tk.extend_from_slice(&parent.tokens);
                 tk.push(c.k as u32);
-                (tk, false, None)
+                let tp = if track {
+                    let mut v = Vec::with_capacity(parent.token_p_q16.len() + 1);
+                    v.extend_from_slice(&parent.token_p_q16);
+                    v.push(p_q16);
+                    v
+                } else {
+                    Vec::new()
+                };
+                (tk, tp, false, None)
             };
             Hyp {
                 tokens,
+                token_p_q16,
                 ctx_start: parent.ctx_start,
                 score: c.score,
                 dec: Arc::clone(&parent.dec),
@@ -177,9 +248,11 @@ pub(super) fn expand_hyps_multi(
     ws.beam_old_hyps.clear();
     ws.beam_old_hyps.extend(st.hyps.drain(..).map(Some));
     ws.beam_scratch_hyps.clear();
-    for c in &ws.beam_cands {
+    let track = ws.track_confidence;
+    for (ci, c) in ws.beam_cands.iter().enumerate() {
         let rem = ws.beam_refcounts[c.h];
         ws.beam_refcounts[c.h] = rem - 1;
+        let p_q16 = if track { ws.beam_cand_p_q16[ci] } else { 0 };
         if c.k == blank {
             let hy = if rem == 1 {
                 let mut parent = ws.beam_old_hyps[c.h].take().expect("last parent use");
@@ -189,6 +262,11 @@ pub(super) fn expand_hyps_multi(
                 let parent = ws.beam_old_hyps[c.h].as_ref().expect("shared parent");
                 Hyp {
                     tokens: parent.tokens.clone(),
+                    token_p_q16: if track {
+                        parent.token_p_q16.clone()
+                    } else {
+                        Vec::new()
+                    },
                     ctx_start: parent.ctx_start,
                     score: c.score,
                     dec: Arc::clone(&parent.dec),
@@ -201,6 +279,9 @@ pub(super) fn expand_hyps_multi(
             let hy = if rem == 1 {
                 let mut parent = ws.beam_old_hyps[c.h].take().expect("last parent use");
                 parent.tokens.push(c.k as u32);
+                if track {
+                    parent.token_p_q16.push(p_q16);
+                }
                 parent.score = c.score;
                 parent.dec_ok = false;
                 parent.lm_ctx = None;
@@ -210,8 +291,17 @@ pub(super) fn expand_hyps_multi(
                 let mut tk = Vec::with_capacity(parent.tokens.len() + 1);
                 tk.extend_from_slice(&parent.tokens);
                 tk.push(c.k as u32);
+                let tp = if track {
+                    let mut v = Vec::with_capacity(parent.token_p_q16.len() + 1);
+                    v.extend_from_slice(&parent.token_p_q16);
+                    v.push(p_q16);
+                    v
+                } else {
+                    Vec::new()
+                };
                 Hyp {
                     tokens: tk,
+                    token_p_q16: tp,
                     ctx_start: parent.ctx_start,
                     score: c.score,
                     dec: Arc::clone(&parent.dec),

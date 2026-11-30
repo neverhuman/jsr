@@ -9,6 +9,7 @@ use ultra_engine::telemetry::{
 };
 
 use super::fx::{Spring, WaveTrail};
+use super::heatmap::HeatMapMode;
 use super::render::EncoderMetric;
 use super::scheduler::PowerMode;
 use super::telemetry::SignalSnapshot;
@@ -46,6 +47,9 @@ pub struct App {
     pub scroll: usize,
     pub warning: String,
     pub signal: SignalSnapshot,
+    pub(super) timeline: super::timeline::Timeline,
+    pub showcase: bool,
+    pub xray_scroll: u16,
     pub spectrum_rows: VecDeque<Vec<f32>>,
     pub spectrum_seq: u64,
     pub mel_source_is_engine: bool,
@@ -67,6 +71,7 @@ pub struct App {
     pub waterfall_mode: WaterfallMode,
     pub theme: ThemeKind,
     pub colormap: ColormapKind,
+    pub heatmap_mode: HeatMapMode,
     pub wave_glyph: WaveGlyph,
     pub visual_drawer: bool,
     pub reduced_motion: bool,
@@ -138,6 +143,9 @@ impl App {
             scroll: 0,
             warning: String::new(),
             signal: SignalSnapshot::default(),
+            timeline: super::timeline::Timeline::default(),
+            showcase: false,
+            xray_scroll: 0,
             spectrum_rows: VecDeque::new(),
             spectrum_seq: 0,
             mel_source_is_engine: false,
@@ -158,6 +166,7 @@ impl App {
             waterfall_mode: WaterfallMode::Auto,
             theme: ThemeKind::default(),
             colormap: ColormapKind::default(),
+            heatmap_mode: HeatMapMode::default(),
             wave_glyph: WaveGlyph::default(),
             visual_drawer: false,
             reduced_motion: false,
@@ -218,6 +227,15 @@ impl App {
     }
 
     pub fn set_view(&mut self, view: ViewMode) {
+        let required = match view {
+            ViewMode::XRay => VisualTier::V3XRay,
+            ViewMode::Lens => VisualTier::V4Lens,
+            ViewMode::Beam => VisualTier::V2Studio,
+            _ => VisualTier::V0Stealth,
+        };
+        if self.governor.requested < required {
+            self.governor.set_requested(required);
+        }
         self.view = view;
         self.resource_history = view == ViewMode::Resources;
         self.voice.held_in_train = view == ViewMode::Train;
@@ -253,6 +271,7 @@ impl App {
             last_revised_ms: self.now_ms,
             phase: TuiPhase::Final,
             note: "voice bookmark".into(),
+            words: Vec::new(),
         });
         while self.history.len() > MAX_SEGMENTS {
             self.history.pop_front();

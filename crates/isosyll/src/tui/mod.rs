@@ -3,6 +3,7 @@ mod app;
 mod cadence;
 mod export;
 mod fx;
+pub mod heatmap;
 mod input;
 mod loop_tick;
 mod output;
@@ -11,13 +12,16 @@ mod resource_state;
 mod sanitize;
 pub mod scheduler;
 mod session;
+mod showcase;
 mod telemetry;
 mod terminal;
 pub mod theme;
 pub mod tiers;
+mod timeline;
 mod visual;
 pub mod voice;
 mod voice_exec;
+pub mod voice_macros;
 
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +32,6 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{bounded, never};
 use crossterm::event::{self, Event, KeyEventKind};
 use serde_json::json;
-use ultra_engine::commit::run_commit_pcm_traced;
 use ultra_engine::run_info;
 use ultra_engine::Workspace;
 
@@ -45,7 +48,9 @@ use loop_tick::{
 use output::{create, diagnostic, startup};
 use resource_state::{activity, apply_resource, history_result};
 use scheduler::Scheduler;
-use session::{final_worker, source_worker, Control, OrderedFinals, TapControl, Visual, Wire};
+use session::{
+    final_worker, refine_snapshot, source_worker, Control, OrderedFinals, TapControl, Visual, Wire,
+};
 use telemetry::{SignalMeter, Spectrum};
 use tiers::ViewMode;
 
@@ -80,12 +85,13 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         "resolve_model",
         crate::resolve_model(args.model.as_deref()).map_err(|e| e.to_string()),
     )?;
-    let segmenter = startup(
+    let mut segmenter = startup(
         &mut diagnostics,
         &monitor,
         "load_model",
         Segmenter::new(&dir, args.threads, false),
     )?;
+    segmenter.set_token_confidence(true);
     let (engine, cfg) = segmenter.refiner(args.threads);
     let mut output = startup(
         &mut diagnostics,
@@ -124,13 +130,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         tx.clone(),
         Arc::clone(&cancel),
         Arc::clone(&tap_ctrl),
-        move |snapshot| {
-            let (text, trace) =
-                run_commit_pcm_traced(&engine, cfg, &snapshot.provisional, &snapshot.pcm, &mut ws)
-                    .map_err(|e| e.to_string())?;
-            let wall_ms = trace.wall_ms;
-            Ok((text, wall_ms, Some(trace)))
-        },
+        move |snapshot| refine_snapshot(&engine, cfg, snapshot, &mut ws),
     );
     let outstanding = Arc::clone(&finals.outstanding);
     let (args_copy, visual_copy, tap_copy, cancel_copy, tx_copy) = (

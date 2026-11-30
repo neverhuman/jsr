@@ -51,6 +51,8 @@ pub struct TuiArgs {
     pub list_devices: bool,
     pub power: PowerMode,
     pub visuals: VisualTier,
+    pub showcase: bool,
+    pub true_color: bool,
     pub theme: ThemeKind,
     pub colormap: ColormapKind,
     pub waterfall: WaterfallMode,
@@ -68,6 +70,7 @@ pub struct TuiArgs {
     pub undo_window_ms: Option<u64>,
     pub personal_dir: Option<PathBuf>,
     pub voice_control: VoiceMode,
+    pub voice_macros: Option<PathBuf>,
 }
 
 /// Automatic subsystem policy. This does not affect the synchronous stream command.
@@ -177,6 +180,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         list_devices: false,
         power: PowerMode::Auto,
         visuals: VisualTier::default(),
+        showcase: false,
+        true_color: false,
         theme: ThemeKind::default(),
         colormap: ColormapKind::default(),
         waterfall: WaterfallMode::default(),
@@ -194,6 +199,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         undo_window_ms: None,
         personal_dir: None,
         voice_control: VoiceMode::Off,
+        voice_macros: None,
     };
     let mut files_only = false;
     while let Some(raw) = c.next() {
@@ -247,8 +253,9 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                     None => VoiceMode::Pilot,
                 };
             }
+            "--voice-macros" => a.voice_macros = Some(PathBuf::from(val(c)?)),
             "--no-color" | "--list-devices" | "--sweep" | "--no-ambient" | "--reduced-motion"
-            | "--train" => {
+            | "--train" | "--showcase" | "--true-color" => {
                 if inline.is_some() {
                     return Err(format!("{flag} takes no value"));
                 }
@@ -259,6 +266,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                     "--no-ambient" => a.no_ambient = true,
                     "--reduced-motion" => a.reduced_motion = true,
                     "--train" => a.train = true,
+                    "--showcase" => a.showcase = true,
+                    "--true-color" => a.true_color = true,
                     _ => {}
                 }
             }

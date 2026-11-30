@@ -292,6 +292,36 @@ impl super::CommitPassSession {
         self.stream.last_mel_rows()
     }
 
+    /// Source-sample center of the first freshly extracted 25 ms feature window.
+    /// Deriving the frontend origin handles endpoint/idle resets without mutable telemetry.
+    pub fn live_mel_center_start_sample(&self) -> Option<u64> {
+        let count = self.stream.last_mel_rows().len() as u64;
+        if count == 0 {
+            return None;
+        }
+        let origin = self
+            .seg
+            .total_samples
+            .saturating_sub(self.stream.mel.samples_received());
+        let first = self.stream.mel.frames_emitted().saturating_sub(count);
+        Some(
+            origin
+                .saturating_add(first.saturating_mul(160))
+                .saturating_add(200),
+        )
+    }
+
+    /// Nominal 40 ms encoder output-frame interval advanced by the last live push.
+    /// Read before endpoint/idle reset. This is not the stem receptive PCM window.
+    pub fn live_encoder_source_range(&self) -> Option<(u64, u64)> {
+        encoder_source_range(
+            self.seg.total_samples,
+            self.stream.mel.samples_received(),
+            self.stream.enc.t,
+            self.last_live_progress.frames_advanced,
+        )
+    }
+
     pub fn live_kv_occupancy(&self) -> crate::telemetry::KvOccupancy {
         self.stream.kv_occupancy()
     }
@@ -306,6 +336,22 @@ impl super::CommitPassSession {
     }
 }
 
+fn encoder_source_range(
+    total: u64,
+    received: u64,
+    end_frame: usize,
+    advanced: usize,
+) -> Option<(u64, u64)> {
+    if advanced == 0 {
+        return None;
+    }
+    let start_frame = end_frame.checked_sub(advanced)?;
+    let origin = total.checked_sub(received)?;
+    let start = origin.checked_add((start_frame as u64).checked_mul(640)?)?;
+    let end = origin.checked_add((end_frame as u64).checked_mul(640)?)?;
+    Some((start, end))
+}
+
 fn is_capitalized_word(word: &str, pos: usize) -> bool {
     let mut cs = word.chars();
     let Some(first) = cs.next() else { return false };
@@ -316,6 +362,23 @@ fn is_capitalized_word(word: &str, pos: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_encoder_range_uses_actual_advanced_frames_and_frontend_reset_origin() {
+        assert_eq!(encoder_source_range(2_560, 2_560, 4, 4), Some((0, 2_560)));
+        assert_eq!(
+            encoder_source_range(7_680, 7_680, 12, 8),
+            Some((2_560, 7_680))
+        );
+        // A reset frontend's first chunk belongs to the current absolute session epoch.
+        assert_eq!(
+            encoder_source_range(64_000, 2_560, 4, 4),
+            Some((61_440, 64_000))
+        );
+        assert_eq!(encoder_source_range(64_320, 2_880, 4, 0), None);
+        assert_eq!(encoder_source_range(2_560, 2_560, 3, 4), None);
+        assert_eq!(encoder_source_range(100, 200, 4, 4), None);
+    }
 
     #[test]
     fn session_bias_defaults_off_threshold_capacity_and_reset() {

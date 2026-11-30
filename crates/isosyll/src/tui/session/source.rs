@@ -31,6 +31,8 @@ fn live_worker(
     let mut attn_target: Option<usize> = None;
     let mut active_hangover_ms: u32 = 600;
     let mut tapped_chunks = 0_u64;
+    let mut voice_lex: Option<ultra_engine::commit::SessionLexicalMemory> = None;
+    let mut voice_lex_epoch: u64 = 0;
     let result = (|| -> Result<(), String> {
         loop {
             if cancel.load(Ordering::Acquire) {
@@ -77,10 +79,19 @@ fn live_worker(
                 segmenter.set_hangover_ms(want_hangover);
                 active_hangover_ms = want_hangover;
             }
+            let cur_lex_epoch = tap_ctrl.voice_lex_epoch.load(Ordering::Acquire);
+            if cur_lex_epoch != voice_lex_epoch {
+                voice_lex_epoch = cur_lex_epoch;
+                voice_lex = if tap_ctrl.voice_armed.load(Ordering::Relaxed) {
+                    tap_ctrl.voice_lexicon.lock().ok().and_then(|g| g.clone())
+                } else {
+                    None
+                };
+            }
             let stride = u64::from(tap_ctrl.layer_stride.load(Ordering::Relaxed));
             let do_tap = tier >= 3 && stride > 0 && tapped_chunks.is_multiple_of(stride);
             let started = Instant::now();
-            let produced = if do_tap {
+            let mut produced = if do_tap {
                 collector.begin_chunk();
                 let mut cb = |stage: usize, data: &[f32], rows: usize| {
                     collector.record(stage, data, rows);
@@ -89,6 +100,14 @@ fn live_worker(
             } else {
                 segmenter.push_actions(&chunk.pcm)?
             };
+            if let Some(ref mem) = voice_lex {
+                let cands = segmenter.live_beam_text_candidates(12);
+                for action in &mut produced {
+                    if let SegAction::Partial { text, .. } = action {
+                        *text = crate::tui::voice_macros::rerank_beam_for_voice(mem, &cands, text);
+                    }
+                }
+            }
             let observed_at = Instant::now();
             for action in &produced {
                 if let SegAction::Partial { id, .. } = action {
@@ -101,6 +120,15 @@ fn live_worker(
                         .map_err(|_| "UI closed")?;
                 }
             }
+            let word_updates: Vec<_> = produced
+                .iter()
+                .filter_map(|action| match action {
+                    crate::stream::SegAction::Partial { id, text, .. } if tier >= 2 => {
+                        Some((*id, text.clone()))
+                    }
+                    _ => None,
+                })
+                .collect();
             actions(produced, &finals, &events)?;
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
             let mut router = route.lock().map_err(|_| "speech journal poisoned")?;
@@ -140,6 +168,22 @@ fn live_worker(
             } else {
                 Vec::new()
             };
+            let flow_mel_start = segmenter
+                .live_mel_center_start_sample()
+                .map(|center| center.saturating_sub(80));
+            let flow_mel: Vec<Vec<f32>> = if tier >= 2 {
+                segmenter
+                    .live_mel_rows()
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|&v| ((v + 3.5) / 7.0).clamp(0.0, 1.0))
+                            .collect()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let phase_delta = if want_prof && steps > 0 {
                 let cur = segmenter.live_profile();
                 let delta = cur.delta_since(prev_profile);
@@ -157,6 +201,16 @@ fn live_worker(
                 tapped_chunks = tapped_chunks.wrapping_add(1);
             }
             if let Ok(mut v) = visual.lock() {
+                let end = chunk.end_sample();
+                // Each display bucket spans 10 ms around the actual 25 ms analysis-window center.
+                let mel_start = flow_mel_start.unwrap_or(end);
+                for (i, bins) in flow_mel.into_iter().enumerate() {
+                    let start = mel_start + i as u64 * 160;
+                    v.timeline.push_mel(start, start + 160, &bins);
+                }
+                for (id, text) in word_updates {
+                    v.timeline.push_words(id, end, &text);
+                }
                 v.endpoint_ms = segmenter.endpoint_remaining_ms();
                 if steps > 0 {
                     if v.chunk_ms.len() == 256 {
@@ -182,12 +236,17 @@ fn live_worker(
                 }
                 if do_tap && !collector.stats.is_empty() {
                     v.layer_stats.clone_from(&collector.stats);
+                    if let Some((start, stop)) = segmenter.last_visual_source_range() {
+                        v.timeline
+                            .push_layers(start, stop.min(end), &collector.stats);
+                    }
                 }
                 if let Some(delta) = phase_delta {
                     v.phase_delta = delta;
                 }
-                if attn_snap.is_some() {
-                    v.attention = attn_snap;
+                if let Some(snap) = attn_snap {
+                    v.timeline.set_attention(end, snap.clone());
+                    v.attention = Some(snap);
                 }
             }
         }
@@ -323,6 +382,14 @@ pub(in crate::tui) fn source_worker(
                     let has_work = router.has_work();
 
                     if let Ok(mut v) = visual.lock() {
+                        if tap_ctrl.tier.load(Ordering::Relaxed) >= 1 {
+                            let start = v.samples_16k;
+                            v.timeline.push_audio(
+                                start,
+                                &packet.pcm,
+                                sleep.state != crate::sleep::ModelState::Sleeping,
+                            );
+                        }
                         append_audio_window(&mut v.samples, &packet.pcm);
                         v.published_at = Some(Instant::now());
                         v.native = packet.native;

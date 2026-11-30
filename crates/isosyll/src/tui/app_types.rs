@@ -1,6 +1,7 @@
 //! Core display types (`Segment`, `UiEvent`, `Metrics`, `SourceState`, `TrainUiConfig`).
 use std::path::PathBuf;
 use ultra_engine::telemetry::CommitTrace;
+use ultra_engine::WordConfidence;
 use ultra_personal::RateBucket;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -72,6 +73,8 @@ pub struct Segment {
     pub last_revised_ms: u64,
     pub phase: TuiPhase,
     pub note: String,
+    /// Per-word real acoustic+beam confidences (empty when unavailable or synthetic bookmark).
+    pub words: Vec<WordConfidence>,
 }
 
 impl Segment {
@@ -86,6 +89,7 @@ impl Segment {
             last_revised_ms: 0,
             phase: TuiPhase::Provisional,
             note: String::new(),
+            words: Vec::new(),
         }
     }
 
@@ -138,6 +142,10 @@ pub enum UiEvent {
         id: u64,
         text: String,
         wall_ms: f64,
+    },
+    WordConfidences {
+        id: u64,
+        words: Vec<WordConfidence>,
     },
     CommitTrace(CommitTrace),
     Incomplete {

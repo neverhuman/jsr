@@ -70,6 +70,11 @@ impl TokenTable {
         self.pieces.len()
     }
 
+    /// Raw SentencePiece piece string for `id`, or `None` if out of range.
+    pub fn piece(&self, id: usize) -> Option<&str> {
+        self.pieces.get(id).map(String::as_str)
+    }
+
     /// Detokenize non-blank IDs identically to `bundle_infer.py`: concatenate pieces,
     /// replace `U+2581` (`'▁'`) with `' '`, and strip leading/trailing whitespace.
     pub fn decode_ids(&self, ids: &[i64]) -> String {

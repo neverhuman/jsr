@@ -175,7 +175,7 @@ fn draw_conformer_spine(
     lut: &[[u8; 3]; 256],
 ) {
     let title = format!(
-        " CONFORMER NEURAL SPINE / {} · 16-BAND CHANNEL RMS · block µs ",
+        " NEURAL SPINE / {} · ↑/↓ stages · 16-BAND RMS · block µs ",
         app.encoder_metric.label()
     );
     let block = p.block(&title);
@@ -291,7 +291,13 @@ fn draw_conformer_spine(
         lines.push(Line::from(spans));
     }
 
-    frame.render_widget(Paragraph::new(lines).style(p.text()), inner);
+    let scroll = app
+        .xray_scroll
+        .min(lines.len().saturating_sub(usize::from(inner.height)) as u16);
+    frame.render_widget(
+        Paragraph::new(lines).scroll((scroll, 0)).style(p.text()),
+        inner,
+    );
 }
 
 /// 9-Phase `Workspace::profile()` stacked flame bar + itemized percentages.

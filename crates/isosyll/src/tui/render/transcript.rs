@@ -12,7 +12,10 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Palette;
 use crate::tui::app::{App, Segment, TuiPhase};
-use crate::tui::theme::ThemeKind;
+use crate::tui::heatmap::{
+    build_confidence_spans, confidence_legend_spans, split_sentences_newest_first, HeatMapMode,
+};
+use crate::tui::theme::{ColormapKind, ThemeKind};
 
 fn sample_time(samples: u64) -> String {
     let tenths = samples / 1_600;
@@ -61,7 +64,7 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
     lines
 }
 
-fn row_header(row: &Segment, width: usize, p: Palette) -> Vec<Line<'static>> {
+fn row_header(row: &Segment, is_latest: bool, width: usize, p: Palette) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let (status, color) = match row.phase {
         TuiPhase::Provisional => ("LIVE", p.magenta),
@@ -80,10 +83,15 @@ fn row_header(row: &Segment, width: usize, p: Palette) -> Vec<Line<'static>> {
         sample_time(row.start_sample),
         sample_time(row.end_sample)
     );
+    let badge = if is_latest {
+        format!(" ▶ {status} ")
+    } else {
+        format!(" {status} ")
+    };
     lines.extend(wrap_spans(
         vec![
             Span::styled(
-                format!(" {status} "),
+                badge,
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             ),
             Span::styled(time, Style::default().fg(p.muted)),
@@ -105,8 +113,14 @@ fn row_header(row: &Segment, width: usize, p: Palette) -> Vec<Line<'static>> {
     lines
 }
 
-fn row_lines(row: &Segment, width: usize, p: Palette) -> (Vec<Line<'static>>, usize) {
-    let mut lines = row_header(row, width, p);
+fn row_lines(
+    row: &Segment,
+    is_latest: bool,
+    width: usize,
+    app: &App,
+    p: Palette,
+) -> (Vec<Line<'static>>, usize) {
+    let mut lines = row_header(row, is_latest, width, p);
     let stable = row.stable_prefix_bytes.min(row.text.len());
     let header_count = lines.len();
     let text_style = Style::default().fg(if row.phase == TuiPhase::Final {
@@ -124,26 +138,71 @@ fn row_lines(row: &Segment, width: usize, p: Palette) -> (Vec<Line<'static>>, us
     } else {
         &row.text
     };
-    let split = if row.text.is_empty() {
-        text.len()
+    let use_heatmap = !row.text.is_empty()
+        && !row.words.is_empty()
+        && app.heatmap_mode != HeatMapMode::Off
+        && !p.no_color;
+    let sentences = if row.text.is_empty() {
+        vec![(0, text)]
     } else {
-        stable
+        split_sentences_newest_first(text)
     };
-    lines.extend(wrap_spans(
-        vec![
-            Span::raw(" "),
-            Span::styled(text[..split].to_owned(), text_style),
-            Span::styled(
-                text[split..].to_owned(),
-                if row.revisions > 0 || row.phase != TuiPhase::Final {
-                    revision_style
-                } else {
-                    text_style
-                },
-            ),
-        ],
-        width,
-    ));
+    if sentences.len() > 1 {
+        for (word_offset, sentence) in sentences {
+            let mut spans = vec![Span::raw(" ")];
+            if use_heatmap {
+                spans.extend(build_confidence_spans(
+                    sentence,
+                    &row.words,
+                    word_offset,
+                    app.heatmap_mode,
+                    app.theme,
+                    app.colormap,
+                    p,
+                    text_style,
+                    is_latest,
+                ));
+            } else {
+                spans.push(Span::styled(sentence.to_owned(), text_style));
+            }
+            lines.extend(wrap_spans(spans, width));
+        }
+    } else if use_heatmap {
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(build_confidence_spans(
+            text,
+            &row.words,
+            0,
+            app.heatmap_mode,
+            app.theme,
+            app.colormap,
+            p,
+            text_style,
+            is_latest,
+        ));
+        lines.extend(wrap_spans(spans, width));
+    } else {
+        let split = if row.text.is_empty() {
+            text.len()
+        } else {
+            stable
+        };
+        lines.extend(wrap_spans(
+            vec![
+                Span::raw(" "),
+                Span::styled(text[..split].to_owned(), text_style),
+                Span::styled(
+                    text[split..].to_owned(),
+                    if row.revisions > 0 || row.phase != TuiPhase::Final {
+                        revision_style
+                    } else {
+                        text_style
+                    },
+                ),
+            ],
+            width,
+        ));
+    }
     if !row.note.is_empty() {
         lines.extend(wrap_spans(
             vec![Span::styled(
@@ -153,7 +212,15 @@ fn row_lines(row: &Segment, width: usize, p: Palette) -> (Vec<Line<'static>>, us
             width,
         ));
     }
-    lines.push(Line::from(""));
+    if is_latest && app.history.len() > 1 && width >= 12 {
+        let rule_len = width.saturating_sub(2).min(64);
+        lines.push(Line::styled(
+            format!(" {}", "─".repeat(rule_len)),
+            Style::default().fg(p.border),
+        ));
+    } else {
+        lines.push(Line::from(""));
+    }
     (lines, header_count)
 }
 
@@ -167,12 +234,15 @@ struct ViewportKey {
     no_color: bool,
     true_color: bool,
     theme: ThemeKind,
+    colormap: ColormapKind,
+    heatmap_mode: HeatMapMode,
 }
 
 #[derive(Clone, Copy)]
 struct HeaderStamp {
     screen_line: usize,
     row: usize,
+    is_latest: bool,
     header_line: usize,
     header_count: usize,
     start: u64,
@@ -200,6 +270,8 @@ impl TranscriptViewportCache {
             no_color: app.no_color,
             true_color: app.true_color,
             theme: app.theme,
+            colormap: app.colormap,
+            heatmap_mode: app.heatmap_mode,
         };
         if self.key.as_ref() != Some(&key) || !self.refresh_headers(app, width, p) {
             if self
@@ -214,10 +286,11 @@ impl TranscriptViewportCache {
             for (screen_line, (line, header)) in
                 viewport(app, width, height, p).into_iter().enumerate()
             {
-                if let Some((row, header_line, header_count)) = header {
+                if let Some((row, is_latest, header_line, header_count)) = header {
                     self.headers.push(HeaderStamp {
                         screen_line,
                         row,
+                        is_latest,
                         header_line,
                         header_count,
                         start: app.history[row].start_sample / 1_600,
@@ -245,7 +318,7 @@ impl TranscriptViewportCache {
             if row.start_sample / 1_600 == stamp.start && row.end_sample / 1_600 == stamp.end {
                 continue;
             }
-            let lines = row_header(row, width, p);
+            let lines = row_header(row, stamp.is_latest, width, p);
             if lines.len() != stamp.header_count {
                 app.cache_transcript_scroll_limit(None);
                 return false;
@@ -264,7 +337,7 @@ impl TranscriptViewportCache {
     }
 }
 
-type ViewportLine = (Line<'static>, Option<(usize, usize, usize)>);
+type ViewportLine = (Line<'static>, Option<(usize, bool, usize, usize)>);
 
 fn viewport(app: &App, width: usize, height: usize, p: Palette) -> Vec<ViewportLine> {
     if height == 0 {
@@ -298,16 +371,19 @@ fn viewport(app: &App, width: usize, height: usize, p: Palette) -> Vec<ViewportL
     let mut visible = Vec::with_capacity(height);
     let mut tail = VecDeque::with_capacity(height);
     let mut complete = true;
+    let mut first_emitted = false;
     'rows: for (index, row) in app.history.iter().enumerate().rev() {
         if row.phase == TuiPhase::Final && row.text.trim().is_empty() {
             continue;
         }
-        let (lines, header_count) = row_lines(row, width, p);
+        let is_latest = !first_emitted;
+        first_emitted = true;
+        let (lines, header_count) = row_lines(row, is_latest, width, app, p);
         let count = lines.len();
         for (line_index, line) in lines.into_iter().enumerate() {
             let entry = (
                 line,
-                (line_index < header_count).then_some((index, line_index, header_count)),
+                (line_index < header_count).then_some((index, is_latest, line_index, header_count)),
             );
             if scroll > 0 {
                 if tail.len() == height {
@@ -342,7 +418,7 @@ pub(super) fn draw_transcript(
     p: Palette,
     cache: &mut TranscriptViewportCache,
 ) {
-    let title = format!(
+    let title_str = format!(
         " TRANSCRIPT  /  {}{} ",
         if app.follow {
             "NEWEST FIRST"
@@ -355,7 +431,16 @@ pub(super) fn draw_transcript(
             String::new()
         }
     );
-    let block = p.block(&title);
+    let mut title_spans = vec![Span::raw(title_str)];
+    if area.width >= 76 {
+        title_spans.extend(confidence_legend_spans(
+            app.heatmap_mode,
+            app.theme,
+            app.colormap,
+            p,
+        ));
+    }
+    let block = p.block("").title(Line::from(title_spans));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {

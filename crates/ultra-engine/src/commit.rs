@@ -26,7 +26,8 @@ use crate::{lm::TfWorkspace, DecodeProgress, Engine, EngineError, EngineStream, 
 pub use content::CommitContentReranker;
 pub use ctc_head::aggregate_duplicate_hyps;
 pub use live::{
-    run_commit_pcm, run_commit_pcm_timed, run_commit_pcm_traced, CommitSnapshot, CommitTiming,
+    run_commit_pcm, run_commit_pcm_timed, run_commit_pcm_traced, run_commit_pcm_traced_words,
+    CommitSnapshot, CommitTiming,
 };
 pub use lm::{CommitLmConfig, CommitLmGateConfig};
 pub use lm_gate::{CommitTokenLm, InternalLm, LmGateConfig};

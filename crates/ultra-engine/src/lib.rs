@@ -20,6 +20,7 @@ pub mod agc;
 pub mod agc_stream;
 pub mod beam;
 pub mod commit;
+pub mod confidence;
 pub mod decode_config;
 pub mod decoder;
 pub mod encoder;
@@ -41,6 +42,7 @@ pub mod workload;
 
 pub use agc::{WarmAgc, WarmAgcConfig};
 pub use agc_stream::AgcStream;
+pub use confidence::WordConfidence;
 pub use decode_config::{EffectiveDecodeConfig, SessionBiasPolicy};
 pub use engine::{DecodeProgress, Engine, EngineStream, Precision, Workspace};
 pub use kernels::Isa;

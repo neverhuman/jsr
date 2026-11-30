@@ -33,7 +33,7 @@ use crate::EngineError;
 
 mod state;
 pub(crate) use state::Cand;
-use state::{expand_hyps_multi, expand_hyps_single, fill_joiner_hid};
+use state::{expand_hyps_multi, expand_hyps_single, fill_joiner_hid, populate_cand_probs};
 pub use state::{BeamState, Hyp};
 
 pub use state::{beam_chunk, beam_chunk_with_opts};
@@ -430,6 +430,7 @@ pub fn beam_chunk_with_lm(
                         );
                         continue;
                     }
+                    populate_cand_probs(ws, blank, v, map_base, fb_base);
                     expand_hyps_single(st, blank, nh, ws);
                 } else {
                     if round == 0 && all_blank_distinct {
@@ -441,6 +442,7 @@ pub fn beam_chunk_with_lm(
                         ws.beam_fast_blank[s] = true;
                         continue;
                     }
+                    populate_cand_probs(ws, blank, v, map_base, fb_base);
                     expand_hyps_multi(st, s, blank, nh, ws);
                     if !st.hyps.is_empty() && round + 1 < max_sym {
                         ws.beam_next_active.push(s);

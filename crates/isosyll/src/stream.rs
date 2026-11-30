@@ -5,7 +5,7 @@
 use ultra_engine::commit::{
     run_commit_pcm, CommitConfig, CommitPassSession, CommitSnapshot, DEFAULT_SAMPLE_RATE,
 };
-use ultra_engine::{Engine, Workspace};
+use ultra_engine::{Engine, WordConfidence, Workspace};
 
 use crate::decode::{commit_lm, e2s, live_engine, load_model, stream_commit_config};
 use crate::model::ModelDir;
@@ -31,8 +31,15 @@ pub enum SegEvent {
 /// Internal actions; these are not transcript wire events.
 #[derive(Debug)]
 pub(crate) enum SegAction {
-    Partial { id: u64, text: String },
-    Endpoint { id: u64, snapshot: CommitSnapshot },
+    Partial {
+        id: u64,
+        text: String,
+        words: Vec<WordConfidence>,
+    },
+    Endpoint {
+        id: u64,
+        snapshot: CommitSnapshot,
+    },
 }
 
 /// Synchronous live-endpointer + commit-pass segmenter (port of `LiveCommitAsrStream::push_pcm`).
@@ -49,6 +56,7 @@ pub struct Segmenter {
     trailing_blank: u64,
     next_id: u64,
     last_push_steps: usize,
+    last_visual_range: Option<(u64, u64)>,
     sample_origin: u64,
 }
 
@@ -75,6 +83,7 @@ impl Segmenter {
             trailing_blank: 0,
             next_id: 0,
             last_push_steps: 0,
+            last_visual_range: None,
             sample_origin: 0,
         })
     }
@@ -122,6 +131,13 @@ impl Segmenter {
         let mut out = Vec::new();
         let steps = self.sess.accept_i16_live_tapped(pcm, tap).map_err(e2s)?;
         self.last_push_steps = steps;
+        // Preserve the read-only range before endpoint/idle logic can reset the live stream.
+        self.last_visual_range = self.sess.live_encoder_source_range().map(|(start, end)| {
+            (
+                self.sample_origin.saturating_add(start),
+                self.sample_origin.saturating_add(end),
+            )
+        });
         if steps == 0 {
             return Ok(out);
         }
@@ -136,9 +152,11 @@ impl Segmenter {
             let hyp = self.sess.provisional_text();
             if hyp != self.last_hyp {
                 self.last_hyp.clone_from(&hyp);
+                let words = self.sess.live_word_confidences();
                 out.push(SegAction::Partial {
                     id: self.next_id,
                     text: hyp,
+                    words,
                 });
             }
         } else if self.speech_armed && delta_frames > 0 {
@@ -231,6 +249,7 @@ impl Segmenter {
         self.sess.reset_all();
         self.reset_tracking();
         self.last_push_steps = 0;
+        self.last_visual_range = None;
         self.sample_origin = source_sample;
         Ok(())
     }
@@ -251,6 +270,10 @@ impl Segmenter {
         self.sess.set_profiling(on);
     }
 
+    pub(crate) fn set_token_confidence(&mut self, on: bool) {
+        self.sess.set_token_confidence(on);
+    }
+
     pub(crate) fn set_attention_tap(&mut self, target_layer: Option<usize>) {
         self.sess.set_attention_tap(target_layer);
     }
@@ -269,6 +292,18 @@ impl Segmenter {
         self.sess.live_mel_rows()
     }
 
+    /// Absolute source-sample center of the first fresh 25 ms mel window.
+    pub(crate) fn live_mel_center_start_sample(&self) -> Option<u64> {
+        self.sess
+            .live_mel_center_start_sample()
+            .map(|center| self.sample_origin.saturating_add(center))
+    }
+
+    /// Nominal source-clock encoder frame range, preserved across endpoint/idle resets.
+    pub(crate) fn last_visual_source_range(&self) -> Option<(u64, u64)> {
+        self.last_visual_range
+    }
+
     pub(crate) fn live_kv_occupancy(&self) -> ultra_engine::telemetry::KvOccupancy {
         self.sess.live_kv_occupancy()
     }
@@ -278,6 +313,15 @@ impl Segmenter {
         max_hyps: usize,
     ) -> ultra_engine::telemetry::BeamSnapshot {
         self.sess.live_beam_snapshot(max_hyps)
+    }
+
+    pub(crate) fn live_beam_text_candidates(&self, max_hyps: usize) -> Vec<(String, f32)> {
+        self.sess
+            .live_beam_snapshot(max_hyps)
+            .candidates
+            .into_iter()
+            .map(|c| (c.text, c.score))
+            .collect()
     }
 
     pub(crate) fn arch_summary(&self) -> ultra_engine::telemetry::ArchSummary {

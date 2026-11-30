@@ -25,7 +25,12 @@ fn delayed_refinement_accepts_two_then_reports_overload_and_orders_empty_finals(
         Arc::new(TapControl::new(0, 0)),
         move |_| {
             release.recv().expect("release");
-            Ok((String::new(), 1.0, None))
+            Ok(RefineOutput {
+                text: String::new(),
+                wall_ms: 1.0,
+                trace: None,
+                words: Vec::new(),
+            })
         },
     );
     queue.submit(0, snapshot()).expect("first");
@@ -107,7 +112,12 @@ fn cancellation_during_refinement_cannot_publish_late_text() {
         move |_| {
             started_tx.send(()).expect("started");
             release.recv().expect("release");
-            Ok(("LATE".into(), 1.0, None))
+            Ok(RefineOutput {
+                text: "LATE".into(),
+                wall_ms: 1.0,
+                trace: None,
+                words: Vec::new(),
+            })
         },
     );
     queue.submit(0, snapshot()).expect("accepted");
