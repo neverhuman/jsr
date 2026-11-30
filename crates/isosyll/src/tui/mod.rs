@@ -298,7 +298,11 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     Ok(Wire::Ui(event)) => {
                         if quitting && matches!(event,UiEvent::State(SourceState::Listening | SourceState::Paused)) { continue; }
                         match &event {
-                            UiEvent::Final { id,text,.. } => { schedule.activity(now); ordered.complete(*id, Some(text.clone()), &mut output)?; }
+                            UiEvent::Final { id,text,.. } => {
+                                schedule.activity(now);
+                                ordered.complete(*id, Some(text.clone()), &mut output)?;
+                                diagnostic(&mut diagnostics,json!({"kind":"model_final","id":id,"text_bytes":text.len()}))?;
+                            }
                             UiEvent::Incomplete { id,.. } => ordered.complete(*id, None, &mut output)?,
                             UiEvent::Partial { .. } | UiEvent::Endpoint { .. } => schedule.activity(now),
                             UiEvent::State(state) => { schedule.set_paused(*state == SourceState::Paused); schedule.mark_input_dirty(); }
