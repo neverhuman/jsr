@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::bank::{builtin_starter_prompts, PromptItem, PromptScheduler};
+use crate::bank::{builtin_starter_prompts, load_personal_bank_jsonl, PromptItem, PromptScheduler};
+use crate::bank_gen::PromptCategory;
 use crate::ledger::{LedgerError, ProfileLedger};
 use crate::matcher::{MatcherConfig, PendingSaveQueue, StablePrefixTracker};
 use crate::profile::{
@@ -110,6 +111,11 @@ impl TrainSession {
         let materialized = ledger.materialize().map_err(|e| e.to_string())?;
 
         let mut scheduler = PromptScheduler::new(builtin_starter_prompts(), now_ms ^ 0x51a7_7e01);
+        scheduler.set_target_rate(target_rate);
+        let imported = load_personal_bank_jsonl(&profile_dir.join("personal_bank.jsonl"));
+        if !imported.is_empty() {
+            scheduler.add_prompts(imported);
+        }
         for rec in &materialized.captures {
             let p = PromptItem::new(
                 rec.tier,
@@ -240,6 +246,33 @@ impl TrainSession {
         self.scheduler.remaining_count() + self.queue.len()
     }
 
+    pub fn is_endless_prompts(&self) -> bool {
+        self.scheduler.is_endless()
+    }
+
+    pub fn prompt_category(&self) -> PromptCategory {
+        self.scheduler.category_focus()
+    }
+
+    /// Cycle prompt focus category (`[e]` key inside `F7 Train`) and refresh the queue live.
+    pub fn cycle_prompt_category(&mut self) -> PromptCategory {
+        let next = self.scheduler.category_focus().cycle();
+        self.scheduler.set_category_focus(next);
+        self.queue.clear();
+        self.attempt_id += 1;
+        self.live_partial.clear();
+        self.last_rejected = None;
+        self.refill_queue();
+        if let Some(top) = self.queue.front().cloned() {
+            self.prefix_tracker.reset(&top);
+        }
+        self.last_notice = Some(TrainNotice {
+            text: format!("Prompt bank → {}", next.display_badge()),
+            is_warn: false,
+        });
+        next
+    }
+
     pub fn rolling_wpm(&self) -> Option<f32> {
         if self.wpm_history.is_empty() {
             return None;
@@ -262,6 +295,7 @@ impl TrainSession {
     /// Cycle read-rate target (`Normal` -> `Fast` -> `Turbo` -> `Normal`) and adjust hangover.
     pub fn cycle_target_rate(&mut self) -> RateBucket {
         self.target_rate = self.target_rate.cycle_target();
+        self.scheduler.set_target_rate(self.target_rate);
         self.hangover_ms = self.target_rate.policy().completion_hangover_ms;
         self.last_notice = Some(TrainNotice {
             text: format!(

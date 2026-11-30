@@ -2,13 +2,16 @@
 //! import, and sealed multi-rate training snapshot export.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ultra_personal::{import_text_file, ProfileLedger, ProfileStore, RateBucket};
+use ultra_personal::{
+    import_text_file, load_personal_bank_jsonl, ProfileLedger, ProfileStore, PromptCategory,
+    PromptGenerator, RateBucket,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersonalCmd {
@@ -21,6 +24,16 @@ pub enum PersonalCmd {
         profile: String,
         paths: Vec<PathBuf>,
         max_sentences: usize,
+        jsonl: bool,
+    },
+    BankGenerate {
+        personal_dir: Option<PathBuf>,
+        profile: Option<String>,
+        category: PromptCategory,
+        rate: RateBucket,
+        count: usize,
+        save: bool,
+        json: bool,
     },
     Snapshot {
         personal_dir: Option<PathBuf>,
@@ -86,6 +99,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<PersonalCmd>, String> {
             let mut profile = None;
             let mut paths = Vec::new();
             let mut max_sentences = 1_000usize;
+            let mut jsonl = false;
             while let Some(raw) = iter.next() {
                 if raw == "--help" || raw == "-h" {
                     return Ok(None);
@@ -102,19 +116,71 @@ pub fn parse_args(args: &[String]) -> Result<Option<PersonalCmd>, String> {
                             .parse()
                             .map_err(|_| format!("--max-sentences: invalid value '{v}'"))?;
                     }
+                    "--jsonl" => jsonl = true,
                     f if f.starts_with('-') => return Err(format!("unknown argument '{f}'")),
                     _ => paths.push(PathBuf::from(raw)),
                 }
             }
             let profile = profile.ok_or("personal bank-import needs --profile <id>")?;
             if paths.is_empty() {
-                return Err("personal bank-import needs at least one text/markdown file".into());
+                return Err("personal bank-import needs at least one text/markdown/jsonl file".into());
             }
             Ok(Some(PersonalCmd::BankImport {
                 personal_dir,
                 profile,
                 paths,
                 max_sentences,
+                jsonl,
+            }))
+        }
+        "bank-generate" => {
+            let mut personal_dir = None;
+            let mut profile = None;
+            let mut category = PromptCategory::AutoMix;
+            let mut rate = RateBucket::Normal;
+            let mut count = 50usize;
+            let mut save = false;
+            let mut json = false;
+            while let Some(raw) = iter.next() {
+                if raw == "--help" || raw == "-h" {
+                    return Ok(None);
+                }
+                let (flag, inline) = split_flag(raw);
+                match flag {
+                    "--personal-dir" => {
+                        personal_dir = Some(PathBuf::from(next_flag_val(flag, inline, &mut iter)?))
+                    }
+                    "--profile" => profile = Some(next_flag_val(flag, inline, &mut iter)?),
+                    "--category" => {
+                        let v = next_flag_val(flag, inline, &mut iter)?;
+                        category = v.parse()?;
+                    }
+                    "--rate" => {
+                        let v = next_flag_val(flag, inline, &mut iter)?;
+                        rate = v.parse()?;
+                    }
+                    "--count" => {
+                        let v = next_flag_val(flag, inline, &mut iter)?;
+                        count = v
+                            .parse()
+                            .map_err(|_| format!("--count: invalid value '{v}'"))?;
+                    }
+                    "--save" => save = true,
+                    "--json" => json = true,
+                    other => return Err(format!("unknown argument '{other}'")),
+                }
+            }
+            if save && profile.is_none() {
+                return Err("personal bank-generate --save needs --profile <id>".into());
+            }
+            Ok(Some(PersonalCmd::BankGenerate {
+                personal_dir,
+                profile,
+                category,
+                rate,
+                count: count.clamp(1, 5_000),
+                save,
+                json,
             }))
         }
         "snapshot" => {
@@ -146,7 +212,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<PersonalCmd>, String> {
             }))
         }
         other => Err(format!(
-            "unknown personal subcommand '{other}'; expected profiles|bank-import|snapshot"
+            "unknown personal subcommand '{other}'; expected profiles|bank-import|bank-generate|snapshot"
         )),
     }
 }
@@ -239,6 +305,7 @@ pub fn run(cmd: &PersonalCmd) -> Result<(), String> {
             profile,
             paths,
             max_sentences,
+            jsonl,
         } => {
             let store = store_for(personal_dir.as_ref());
             let dir = store.profile_dir(profile).map_err(|e| e.to_string())?;
@@ -262,12 +329,24 @@ pub fn run(cmd: &PersonalCmd) -> Result<(), String> {
                     break;
                 }
                 let rem = max_sentences.saturating_sub(imported);
-                let tag = path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("local_text");
-                let items = import_text_file(path, tag, &mut seen, rem)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let items = if *jsonl
+                    || path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("jsonl"))
+                {
+                    load_personal_bank_jsonl(path)
+                        .into_iter()
+                        .take(rem)
+                        .collect()
+                } else {
+                    let tag = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("local_text");
+                    import_text_file(path, tag, &mut seen, rem)
+                        .map_err(|e| format!("{}: {e}", path.display()))?
+                };
                 for item in items {
                     let line = serde_json::to_string(&item).map_err(|e| e.to_string())?;
                     writeln!(out, "{line}").map_err(|e| e.to_string())?;
@@ -280,6 +359,72 @@ pub fn run(cmd: &PersonalCmd) -> Result<(), String> {
                 imported,
                 bank_path.display()
             );
+            Ok(())
+        }
+        PersonalCmd::BankGenerate {
+            personal_dir,
+            profile,
+            category,
+            rate,
+            count,
+            save,
+            json,
+        } => {
+            let seed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0x51a7_7e01);
+            let mut gen = PromptGenerator::new(seed);
+            let mut excluded_ids = BTreeSet::new();
+            let mut excluded_grams = BTreeSet::new();
+            let heat = BTreeMap::new();
+            let items = gen.generate_batch(
+                *count,
+                *category,
+                *rate,
+                &heat,
+                &mut excluded_ids,
+                &mut excluded_grams,
+            );
+            if *save {
+                let Some(prof_id) = profile.as_deref() else {
+                    return Err("personal bank-generate --save needs --profile <id>".into());
+                };
+                let store = store_for(personal_dir.as_ref());
+                let dir = store.profile_dir(prof_id).map_err(|e| e.to_string())?;
+                if !dir.join("profile.json").is_file() {
+                    return Err(format!(
+                        "profile '{prof_id}' not found in {}",
+                        store.root().display()
+                    ));
+                }
+                let bank_path = dir.join("personal_bank.jsonl");
+                let mut out = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&bank_path)
+                    .map_err(|e| format!("{}: {e}", bank_path.display()))?;
+                for item in &items {
+                    let line = serde_json::to_string(item).map_err(|e| e.to_string())?;
+                    writeln!(out, "{line}").map_err(|e| e.to_string())?;
+                }
+                let _ = out.sync_all();
+                println!(
+                    "Saved {} generated [{}] prompts to {}",
+                    items.len(),
+                    category.display_badge(),
+                    bank_path.display()
+                );
+            } else if *json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?
+                );
+            } else {
+                for item in &items {
+                    println!("{}", item.display_text);
+                }
+            }
             Ok(())
         }
         PersonalCmd::Snapshot {

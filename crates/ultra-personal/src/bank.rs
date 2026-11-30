@@ -3,11 +3,11 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bank_gen::{PromptCategory, PromptGenerator};
+use crate::rate::RateBucket;
 use crate::text::{
     extract_subword_units, normalise_text, normalise_words, sha256_hex, word_six_grams,
 };
@@ -166,103 +166,19 @@ fn detect_critical_spans(spoken_text: &str) -> Vec<usize> {
         .collect()
 }
 
+#[path = "bank_import.rs"]
+mod import;
 #[path = "bank_prompts.rs"]
 mod prompts;
+pub use import::{extract_personal_prompts, import_text_file, load_personal_bank_jsonl};
 pub use prompts::builtin_starter_prompts;
 
-/// Import Tier-3 personal domain sentences from local plain-text / markdown files.
-/// Filters out code blocks, URLs, secret-looking tokens, and sentences outside 4..=16 words,
-/// and deduplicates against `existing_six_grams` to prevent split leakage.
-pub fn import_text_file(
-    path: &Path,
-    source_tag: &str,
-    existing_six_grams: &mut BTreeSet<String>,
-    max_sentences: usize,
-) -> Result<Vec<PromptItem>, std::io::Error> {
-    let raw = fs::read_to_string(path)?;
-    Ok(extract_personal_prompts(
-        &raw,
-        source_tag,
-        existing_six_grams,
-        max_sentences,
-    ))
-}
-
-/// Extract clean speakable Tier-3 prompts from raw text/markdown.
-pub fn extract_personal_prompts(
-    raw: &str,
-    source_tag: &str,
-    existing_six_grams: &mut BTreeSet<String>,
-    max_sentences: usize,
-) -> Vec<PromptItem> {
-    let mut cleaned = String::with_capacity(raw.len());
-    let mut in_fence = false;
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence || trimmed.starts_with('#') || trimmed.starts_with('|') {
-            continue;
-        }
-        let line = trimmed.trim_start_matches(['-', '*', '>', ' ']);
-        cleaned.push_str(line);
-        cleaned.push(' ');
-    }
-
-    let mut out = Vec::new();
-    for raw_sent in cleaned.split(['.', '!', '?', '\n']) {
-        if out.len() >= max_sentences {
-            break;
-        }
-        let s = raw_sent.trim();
-        if s.is_empty()
-            || s.contains("http://")
-            || s.contains("https://")
-            || s.contains("://")
-            || s.contains("sk-")
-            || s.contains("ghp_")
-            || s.contains("AKIA")
-            || s.contains('@')
-        {
-            continue;
-        }
-        // Reject lines with long hex/hash blobs or backticks.
-        if s.contains('`')
-            || s.split_whitespace().any(|tok| {
-                tok.len() >= 16 && tok.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-            })
-        {
-            continue;
-        }
-        let words = normalise_words(s);
-        if !(4..=16).contains(&words.len()) {
-            continue;
-        }
-        // Skip sentences with unresolved digits in automatic text import (prefer explicit Tier 2).
-        if words.iter().any(|w| w.chars().any(|c| c.is_ascii_digit())) {
-            continue;
-        }
-        let grams = word_six_grams(s);
-        if grams.iter().any(|g| existing_six_grams.contains(g)) {
-            continue;
-        }
-        existing_six_grams.extend(grams);
-        let disp = format!("{s}.");
-        out.push(PromptItem::new(
-            PromptTier::PersonalDomain,
-            source_tag,
-            disp.clone(),
-            disp,
-            Some(source_tag),
-        ));
-    }
-    out
-}
+const REFILL_LOW_WATER: usize = 24;
+const REFILL_BATCH_SIZE: usize = 64;
+const MAX_POOL_LEN: usize = 512;
 
 /// Active curriculum scheduler prioritizing uncovered subword units + recent error heat,
-/// while preserving a 20% uniform random probe rate for unbiased live prequential WER.
+/// while preserving a 20% uniform random probe rate and endless leak-proof prompt synthesis.
 #[derive(Debug, Clone)]
 pub struct PromptScheduler {
     pool: Vec<PromptItem>,
@@ -270,27 +186,60 @@ pub struct PromptScheduler {
     skipped_ids: BTreeSet<String>,
     covered_units: BTreeMap<String, u32>,
     error_word_heat: BTreeMap<String, f32>,
+    seen_ids: BTreeSet<String>,
+    seen_six_grams: BTreeSet<String>,
+    category_focus: PromptCategory,
+    target_rate: RateBucket,
+    generator: PromptGenerator,
     picks_issued: u64,
     rng_state: u64,
 }
 
 impl PromptScheduler {
     pub fn new(pool: Vec<PromptItem>, seed: u64) -> Self {
+        let mut seen_ids = BTreeSet::new();
+        let mut seen_six_grams = BTreeSet::new();
+        for p in &pool {
+            seen_ids.insert(p.id.clone());
+            seen_six_grams.extend(word_six_grams(&p.spoken_text));
+        }
         Self {
             pool,
             completed_ids: BTreeSet::new(),
             skipped_ids: BTreeSet::new(),
             covered_units: BTreeMap::new(),
             error_word_heat: BTreeMap::new(),
+            seen_ids,
+            seen_six_grams,
+            category_focus: PromptCategory::AutoMix,
+            target_rate: RateBucket::Normal,
+            generator: PromptGenerator::new(seed ^ 0x6a09_e667_f3bc_c909),
             picks_issued: 0,
             rng_state: seed.max(1),
         }
     }
 
+    pub fn is_endless(&self) -> bool {
+        self.category_focus.allows_endless_generation()
+    }
+
+    pub fn category_focus(&self) -> PromptCategory {
+        self.category_focus
+    }
+
+    pub fn set_category_focus(&mut self, cat: PromptCategory) {
+        self.category_focus = cat;
+    }
+
+    pub fn set_target_rate(&mut self, rate: RateBucket) {
+        self.target_rate = rate;
+    }
+
     pub fn add_prompts(&mut self, items: Vec<PromptItem>) {
-        let mut seen: BTreeSet<String> = self.pool.iter().map(|p| p.id.clone()).collect();
         for item in items {
-            if seen.insert(item.id.clone()) {
+            if self.seen_ids.insert(item.id.clone()) {
+                self.seen_six_grams
+                    .extend(word_six_grams(&item.spoken_text));
                 self.pool.push(item);
             }
         }
@@ -298,6 +247,9 @@ impl PromptScheduler {
 
     pub fn mark_completed(&mut self, prompt: &PromptItem) {
         self.completed_ids.insert(prompt.id.clone());
+        self.seen_ids.insert(prompt.id.clone());
+        self.seen_six_grams
+            .extend(word_six_grams(&prompt.spoken_text));
         for unit in extract_subword_units(&prompt.spoken_text) {
             *self.covered_units.entry(unit).or_insert(0) += 1;
         }
@@ -323,12 +275,51 @@ impl PromptScheduler {
     pub fn remaining_count(&self) -> usize {
         self.pool
             .iter()
-            .filter(|p| !self.completed_ids.contains(&p.id) && !self.skipped_ids.contains(&p.id))
+            .filter(|p| {
+                !self.completed_ids.contains(&p.id)
+                    && !self.skipped_ids.contains(&p.id)
+                    && self.category_focus.matches_item(p)
+            })
             .count()
+    }
+
+    fn ensure_refill(&mut self, in_queue_ids: &BTreeSet<String>) {
+        if !self.is_endless() {
+            return;
+        }
+        let avail = self
+            .pool
+            .iter()
+            .filter(|p| {
+                !self.completed_ids.contains(&p.id)
+                    && !self.skipped_ids.contains(&p.id)
+                    && !in_queue_ids.contains(&p.id)
+                    && self.category_focus.matches_item(p)
+            })
+            .count();
+        if avail >= REFILL_LOW_WATER {
+            return;
+        }
+        if self.pool.len() > MAX_POOL_LEN {
+            let completed = &self.completed_ids;
+            let skipped = &self.skipped_ids;
+            self.pool
+                .retain(|p| !completed.contains(&p.id) && !skipped.contains(&p.id));
+        }
+        let fresh = self.generator.generate_batch(
+            REFILL_BATCH_SIZE,
+            self.category_focus,
+            self.target_rate,
+            &self.error_word_heat,
+            &mut self.seen_ids,
+            &mut self.seen_six_grams,
+        );
+        self.pool.extend(fresh);
     }
 
     /// Select the next prompt, excluding any `in_queue_ids` already visible in the lookahead queue.
     pub fn next_prompt(&mut self, in_queue_ids: &BTreeSet<String>) -> Option<PromptItem> {
+        self.ensure_refill(in_queue_ids);
         let candidates: Vec<usize> = self
             .pool
             .iter()
@@ -337,6 +328,7 @@ impl PromptScheduler {
                 !self.completed_ids.contains(&p.id)
                     && !self.skipped_ids.contains(&p.id)
                     && !in_queue_ids.contains(&p.id)
+                    && self.category_focus.matches_item(p)
             })
             .map(|(idx, _)| idx)
             .collect();

@@ -106,6 +106,13 @@ pub(super) fn handle_key(
                 }
                 return Ok(KeyOutcome::Continue);
             }
+            KeyCode::Char('e') => {
+                if let Some(train) = app.train.as_mut() {
+                    let cat = train.cycle_prompt_category();
+                    app.set_toast(format!("Prompt bank → {}", cat.display_badge()));
+                }
+                return Ok(KeyOutcome::Continue);
+            }
             KeyCode::Char('d') => {
                 app.train_profile_overlay = !app.train_profile_overlay;
                 return Ok(KeyOutcome::Continue);

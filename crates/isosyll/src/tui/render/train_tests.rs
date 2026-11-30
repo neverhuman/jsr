@@ -311,3 +311,23 @@ fn probe_error_series_names_accepted_clip_scope_instead_of_learning_accuracy() {
     assert!(text.contains("accepted clips"));
     assert!(!text.contains("Probe WER"));
 }
+
+#[test]
+fn train_pane_shows_endless_bank_badge_and_bank_cycle_key() {
+    let (_tmp, mut app) = fixture(false);
+    let text = plain(&snapshot(&app, 140, 32));
+    assert!(
+        text.contains("BANK [Auto Mix]"),
+        "missing endless bank badge"
+    );
+    assert!(text.contains("Left: ∞"), "missing endless left indicator");
+    assert!(text.contains("[e] Bank"), "missing [e] Bank control hint");
+
+    let next = app.train.as_mut().unwrap().cycle_prompt_category();
+    assert_eq!(next, ultra_personal::PromptCategory::Questions);
+    let text2 = plain(&snapshot(&app, 140, 32));
+    assert!(
+        text2.contains("BANK [Questions]"),
+        "missing cycled Questions badge"
+    );
+}
