@@ -10,13 +10,13 @@ Isosyll: Always Listening, Barely Computing — Bit-Exact Streaming Speech Recog
 
 Jepson Taylor; Ricky Ray Butler; Jordan Morrow; Alton Alexander; Jordan Hildebrandt; Besterlyne Jirongo
 
-## Abstract (plain text, 742 of 1920 characters)
+## Abstract (plain text, 813 of 1920 characters)
 
-An always-on speech recogniser must keep its CPU cost low while audio arrives. Isosyll runs a pure-Rust streaming transducer with one 60 MB INT8 artifact for live and utterance-end final text. On one pinned quiet Zen 2 core, Isosyll live (160 ms, +LM) reaches 32.7x real time, 5.54% word error rate (WER) and 0.328 J per audio-second. In paired blocks, that is 2.33x the throughput of Zipformer INT8 at 57% of its idle-subtracted core energy per audio-second. Isosyll final reaches 5.00% WER at 16.8x real time. On the unselected DEV confirmation half, live WER is +0.81 pp higher than Zipformer's. The release shipped by owner decision after missing registered edit gates (5540 vs. 5489). All results are exploratory and use LibriSpeech DEV.
+An always-on speech recogniser must keep its CPU cost low while audio arrives. Isosyll runs a pure-Rust streaming transducer with 60 MB INT8 artifacts for live and utterance-end final text. On one pinned quiet Zen 2 core, Isosyll live (160 ms, +LM) reaches 31.5x real time, 5.08% word error rate (WER), and 0.331 J per audio-second: 2.22x the throughput of Zipformer INT8 at 57% of its idle-subtracted core energy. Isosyll final reaches 4.24% WER (2.63% dev-clean) at 14.8x real time, the lowest measured dev-clean WER among timed CPU recognisers at >= 14x. On the unselected DEV half, final WER is -0.93 pp from Zipformer's (lower) and live WER is +0.09 pp (not significant). Final meets its registered edit gates live (734 vs. 722) shipped by owner decision. All results are exploratory and use LibriSpeech DEV.
 
 ## Comments
 
-8 pages, 2 figures
+9 pages, 2 figures
 
 ## Classification
 
@@ -40,4 +40,3 @@ and the same page count and text as the repository build.
 5. Fill the metadata form from this file: title, authors, abstract (paste the plain text above), comments.
 6. Preview, read the processing log (an unused-file warning is harmless), then Submit.
 7. After announcement, record the arXiv identifier in the repository README.
-

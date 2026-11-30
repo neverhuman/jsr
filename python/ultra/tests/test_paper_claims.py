@@ -21,6 +21,14 @@ BANNED_LEGACY_RE = re.compile(
 )
 
 
+# v4.2.0 headline values (R9 + raw/versus/v420); a change in the receipts must be read and re-worded, not absorbed.
+RANK42 = 7
+SPEEDX42 = "1.08"
+ENERGYPCT42 = "123"
+SUMMARY42 = ("**Always-on live transcription on one CPU core: 31.5× real time · 0.331 J/audio-s · 160 ms · 60 MB INT8. "
+             "Final: lowest clean WER among timed CPU recognizers at ≥14× (2.63% vs. Zipformer INT8 3.03% panel; 2.34% vs. 2.82% full DEV)**")
+
+
 def _records():
     return {r["id"]: r for r in map(json.loads, (DATA / "records.jsonl").read_text().splitlines())}
 
@@ -28,16 +36,25 @@ def _records():
 def test_claims_made_in_words_hold_in_the_measured_rows():
     """Verify every headline claim in the prose and README holds quantitatively in the admitted rows."""
     rec = _records()
-    # Final point is not worse than Zipformer on pooled WER, beats it on dev-other, equals it on dev-clean (to the printed
-    # precision), and trails the best comparator
+    # Final beats Zipformer on pooled WER, dev-other, and dev-clean (panel and full DEV), and still trails the best comparator overall
     assert rec["ColdHeadWer"]["raw"] < rec["ColdZipWer"]["raw"], "Isosyll final no longer beats Zipformer on pooled WER"
     assert rec["ColdHeadWerOther"]["raw"] < rec["ColdZipWerOther"]["raw"], "Isosyll final no longer beats Zipformer on dev-other"
-    assert abs(rec["ColdHeadWerClean"]["raw"] - rec["ColdZipWerClean"]["raw"]) < 0.005, "dev-clean is no longer equal; update prose"
+    assert rec["FinPanelClean"]["raw"] < rec["FinPanelZipClean"]["raw"], "Isosyll final no longer beats Zipformer on panel dev-clean"
+    assert rec["FinFullClean"]["raw"] < rec["FinFullZipClean"]["raw"], "Isosyll final no longer beats Zipformer on full-DEV dev-clean"
+    # unselected C half: v4.1.0 live is not significantly different from Zipformer, v4.2.0 final is lower (abstract, results)
+    assert rec["LookLiveCZipLo"]["raw"] < 0.0 < rec["LookLiveCZipHi"]["raw"], "live vs Zipformer on C is no longer inconclusive; reword"
+    assert rec["FinCZipHi"]["raw"] < 0.0, "final is no longer lower than Zipformer on C; reword"
+    assert rec["FinCPrevHi"]["raw"] < 0.0 and rec["FinPanelPrevHi"]["raw"] < 0.0, "v4.2.0 final no longer beats v4.1.0 final; reword"
+    assert rec["FinSBaseHi"]["raw"] < 0.0, "the gated beam-48 re-search no longer lowers S-half WER; reword"
+    # the gate is reported as at its +5% CPU budget (R9 +5.0%; owner-locked when research put it at +5.8%): words must match R9
+    assert abs(rec["FinGateCpuPct"]["raw"] - float(rec["FinGateBudgetPct"]["raw"])) < 0.5, "the gate is no longer at its CPU budget; reword"
     assert rec["ColdHeadWerGapBest"]["raw"] > 0.0, "Isosyll final no longer trails the lowest-WER comparator"
     # Live point claims checked whenever the standalone live cold row (14q) is admitted
     if "ColdLiveSpeed" in rec:
         assert rec["ColdHeadSpeedOverFast"]["raw"] > 1.8, "Isosyll live is no longer ~2x faster than Zipformer"
-        assert rec["ColdLightRssOverHead"]["raw"] > 1.2, "Isosyll live no longer uses clearly less memory than every comparator"  # live +LM: 1.4x
+        # v4.1.0's 243 MiB live LM: live RSS is above Zipformer's, and the memory sentence must say so (no "less" claim)
+        mem = rec["ColdMemorySentence"]["value"]
+        assert rec["ColdLightRssOverHead"]["raw"] > 1.0 or ("% of matched streaming Zipformer INT8" in mem and "less than Zipformer" not in mem), mem
         assert rec["ColdLiveWatts"]["raw"] < rec["ColdZipWatts"]["raw"], "Isosyll live is no longer lower watts than Zipformer"
     # INT8 parity within pre-registered +-0.10 pp gate on full DEV
     assert abs(rec["RelIntEightDelta"]["raw"]) <= 0.10, "INT8 vs FP32 parity exceeded 0.10 pp"
@@ -60,16 +77,16 @@ def test_front_page_pairs_each_modes_speed_and_accuracy():
     assert "active core energy per audio-second" in live_abs
     assert f"reference utterance boundaries, reaches {final_wer}\\% pooled WER at {final}$\\times$" in final_abs
     assert "57\\%" in rec["ColdAbstractZip"]["value"]
-    assert rec["ColdAbstractMoreAcc"]["value"] == "Seven of the 15 public recognisers we measured are more accurate than the final mode."
+    assert rec["ColdAbstractMoreAcc"]["value"] == "Six of the 15 public recognisers we measured are more accurate than the final mode."
 
 
 def test_no_legacy_models_or_reports_in_hero_readme_or_paper():
-    """Figure 1, Table 1, evidence, systems.json, sections, README, and PDF hold ONLY v3.1.0 (v3.0.0 only as the prior release) + all 15 public comparators."""
+    """Figure 1, Table 1, evidence, systems.json, sections, README, and PDF hold ONLY v4.2.0 final and v4.1.0 live (earlier releases only as unplotted rows) + all 15 public comparators."""
     plotted = [ln.split(",") for ln in (DATA / "cold_dev.csv").read_text().splitlines()[1:]
                if ln.split(",")[5:7] == ["zen2", "1"] and ln.split(",")[21] == "1"]
     variants = {c[1] for c in plotted}
     expected = {
-        "rc2-live-lm", "rc2-final", "r0-int8-r6", "parakeet-tdt-v3-int8", "parakeet-v3-onnxasr-int8",
+        "v41-live-lm", "v42-final", "r0-int8-r6", "parakeet-tdt-v3-int8", "parakeet-v3-onnxasr-int8",
         "nemotron-en-560", "nemotron-en-160", "nemotron-35", "moonshine-small", "moonshine-tiny",
         "vosk-small", "vosk-large", "whispercpp-stream-tiny", "whispercpp-stream-base",
     }
@@ -77,34 +94,40 @@ def test_no_legacy_models_or_reports_in_hero_readme_or_paper():
     # Dynamic complete-panel WER ranking includes both Isosyll modes + all 15 public comparators (17 total)
     rec = _records()
     assert rec["ColdCompletePanelCount"]["raw"] == 17
-    assert rec["ColdHeadWerRank"]["raw"] == 8, f"expected RC1 final rank 8, got {rec['ColdHeadWerRank']['raw']}"
+    assert rec["ColdHeadWerRank"]["raw"] == RANK42, f"expected v4.2.0 final rank {RANK42}, got {rec['ColdHeadWerRank']['raw']}"
     readme_txt = (pd.REPO / "README.md").read_text(encoding="utf-8")
-    for must in ("| **Isosyll live (160 ms, +LM)** |",
+    for must in ("| **Isosyll live (160 ms, +LM)** |", "| **Isosyll v4.2.0 final** |",
                  "| Zipformer INT8 (320 ms) |", "| Moonshine Tiny Streaming |", "| Vosk Small |",
                  "| Nemotron 0.6B (560 ms) § |", "| Parakeet TDT v3 (onnx-asr) |", "| Whisper.cpp Tiny § |",
-                 "32.7×", "0.328", "5.54",
+                 "31.5×", "0.331", "5.08",
                  "<!-- install:start -->", "<!-- install:end -->",
                  "released by owner decision after missing registered edit gates",
-                 "docs/ultra/releases/v4.0.0.md", "[docs/release.md](docs/release.md)",
+                 "docs/ultra/releases/v4.2.0.md", "[docs/release.md](docs/release.md)",
                  "curl -fsSL https://github.com/neverhuman/jsr/releases/latest/download/install.sh | sh",
                  "isosyll transcribe", "ssh-keygen -Y verify"):
         assert must in readme_txt, f"README missing required comparator/install item: {must!r}"
     assert "−0.94 pp" not in readme_txt and "−3.36 pp" not in readme_txt
     for banned in ("Isosyll live greedy", "Isosyll live +LM (320 ms)", "| **Isosyll final (commit)** |", "33.3×", "RC2", "v3.1.0", "v3.0.0"):
         assert banned not in readme_txt.split("<!-- install:start -->")[0], f"README hero shows a prior/variant mode: {banned!r}"
-    # Hero plot: ONE Isosyll mark (live) vs all 12 timed comparators, names only, colored by energy.
+    # Hero plot: two Isosyll marks (v4.2.0 final, live) vs all 12 timed comparators; y is dev-clean WER, x is energy; only ours are diamonds.
     hero_tex = (PAPER / "figures" / "money_focused.tex").read_text(encoding="utf-8")
-    for must_tex in ("Isosyll live", "Zipformer INT8", "Moonshine Tiny", "Moonshine Small", "Vosk Small", "Whisper.cpp Tiny",
+    layout = (DATA / "money_layout.tex").read_text(encoding="utf-8")
+    for must_tex in ("Isosyll live", "Isosyll v4.2.0 final", r"\FinFullClean", "Zipformer INT8", "Moonshine Tiny", "Moonshine Small",
                      "Nemotron 560", "Nemotron 160", "Nemotron 3.5", "Parakeet onnx-asr", "Parakeet sherpa-onnx",
                      r"\HeroRatio$\times$", "Zipformer INT8's throughput", r"\VsEnergyPctOne", "of its energy per audio-second",
-                     r"\HeroBarTitle", "slower than real time", r"\HeroRampHex", r"\HeroRampTicks",
-                     "Isosyll vs.\\ all", "names colored by energy"):
+                     r"\HeroBarTitle", r"\HeroOffScale", r"\HeroRampHex", r"\HeroRampTicks",
+                     r"\ourdiamond", "large diamonds: Isosyll only",
+                     "Isosyll vs.\\ all", "names colored by throughput"):
         assert must_tex in hero_tex, f"money_focused.tex missing {must_tex!r}"
+    assert "Vosk Small" in layout and "Whisper" in layout, "off-scale systems must still appear in the generated OffScale note"
     for banned in ("Isosyll live greedy", "HeroLiveGreedy", "HeroLiveLmWide", "HeroRatioWide", "HeroRatioMoon",
                    "HeroEnergyRatioNemo", "BarPt", "HeroHaveEnergy", "Idle-subtracted core energy (J/audio-s", "H0 lighter",
                    "HeroZipSpeed", "HeroZipWer", "HeroLiveLmSpeed", "HeroLiveLmWer", "HeroFinalSpeed", "HeroFinalWer",
                    "320", "v3.0.0", "HeroOldLive", "HeroOldFinal", "v3.2.0", "figblue!35,densely dashed"):
         assert banned not in hero_tex, banned
+    assert r"\ourdiamond{LiveLm}" in hero_tex and r"\ourdiamond{Final}" in hero_tex
+    assert r"begin{scope}[shift={(axis cs:" not in hero_tex
+    assert r"($(axis cs:" not in hero_tex
     caption = rec["MoneyMarksCaption"]["value"]
     # energy honesty: every floor-included system is named on the hero itself, in the caption, and the
     # colorbar only says "idle-subtracted" when no colored value includes the idle floor
@@ -115,15 +138,34 @@ def test_no_legacy_models_or_reports_in_hero_readme_or_paper():
             assert name in caption and name in layout, name
         assert r"\def\HeroBarTitle{Energy per audio-second (J, log)}" in layout
         assert "Isosyll live and Zipformer INT8 in the same blocks" in caption
+    # the energy clause names the R7 campaign only when every coloured value comes from it, and then says
+    # where the energy comes from (73-clip subset) and how the R6 callout relates to the R7 colours
+    assert ("all from the R7 matched campaign" in caption) != ("others in separate sessions" in caption), caption
+    if "all from the R7 matched campaign" in caption:
+        r7_pct = rec["RsevenEnergyPct"]["value"]
+        assert r"\RsevenClips-clip subset" in caption and r"\RsevenCleanMin--\RsevenCleanMax" in caption
+        assert rf"the \VsEnergyPctOne\% callout is the paired R6 full-panel run; the R7 colours give {r7_pct}\%" in caption
+        # one energy method per column: Table I, the README table and the brief heat maps are all R7
+        table = (DATA / "table_measured.tex").read_text(encoding="utf-8")
+        body = [ln for ln in table.splitlines() if ln.count("&") == 8]
+        assert body and all("EnergyRseven}" in ln.rsplit("&", 1)[1] for ln in body), "Table I energy column is not all R7"
+        assert "Watts" not in table
+        block = readme_txt.split("<!-- money-plot:start -->")[1].split("<!-- money-plot:end -->")[0]
+        assert "| — |" not in block and "include the core idle floor" not in block
+        assert "R7 matched campaign: idle-subtracted core J per audio-second" in block
+        for brief in ("ceo-brief.tex", "cto-brief.tex"):
+            btxt = (pd.REPO / "docs" / "briefs" / "src" / brief).read_text(encoding="utf-8")
+            assert "not shown here" not in btxt and "omitted here" not in btxt and r"\hmna" not in btxt, brief
+            assert "R7 matched campaign: idle-subtracted core J per audio-second" in btxt, brief
     assert "not wall power" in caption and caption.count("not wall power") == 1 and caption.count(". ") == 1, caption
     # Claims remain asserted in the paper sources and records
     sections = {p.name: p.read_text(encoding="utf-8") for p in (PAPER / "sections").glob("*.tex")}
     assert "Head-to-head with Zipformer INT8" in (DATA / "table_versus.tex").read_text()
-    assert rec["VsVerdictTwo"]["value"] == "not significantly different from" and "VsVerdictTwo" in sections["results.tex"]
+    assert rec["VsVerdictTwo"]["value"] == "lower than" and "VsVerdictTwo" in sections["results.tex"]
     assert rec["ColdComparatorCount"]["raw"] == 12 and "ColdComparatorCount" in sections["related.tex"]
     # Zero non-plotted legacy rows in cold_dev.csv
     all_csv = [ln.split(",")[1] for ln in (DATA / "cold_dev.csv").read_text().splitlines()[1:]]
-    v31_unplotted = {"rc2-live-greedy", "rc2-live-lm320", "rc1-ema-live", "rc1-ema-final", "r0-int8"}  # Fig. 1 foreground and the prior release
+    v31_unplotted = {"rc2-live-lm", "rc2-final", "rc2-live-greedy", "rc2-live-lm320", "rc1-ema-live", "rc1-ema-final", "r0-int8", "v41-final"}  # earlier releases, unplotted
     assert set(all_csv) == variants | v31_unplotted, f"cold_dev.csv holds unexpected rows: {set(all_csv) - variants - v31_unplotted}"
     # Release provenance must never borrow older checkpoint receipts
     rel_ev = (DATA / "evidence" / "xbabe0-v3-release.jsonl").read_text(encoding="utf-8")
@@ -186,16 +228,18 @@ def test_readme_shows_the_current_figure_block():
     assert paper_title and title == f"# {paper_title[1]}"
     descriptor = re.search(r"\\newcommand\{\\PaperDescriptor\}\{([^}]+)\}", (DATA / "metrics.tex").read_text())
     assert descriptor and tagline == f"**{descriptor[1]}**"
-    assert summary == "**Isosyll live: 32.7× real time · 0.328 J/audio-s · 5.54% WER on one CPU core**"
+    assert summary == SUMMARY42, summary
     assert image.startswith(f"![{paper_title[1]}. ") and image.endswith("(docs/paper/money.png)")
     assert caption.startswith("**Figure 1.**") and "[Paper](docs/paper/paper.pdf)" in caption
-    assert "unselected DEV" in caption and "docs/ultra/releases/v4.0.0.md" in caption
+    assert "unselected DEV" in caption and "docs/ultra/releases/v4.2.0.md" in caption
     table = re.findall(r"^\| .*", block, flags=re.M)
     pairs = json.loads((DATA / "systems.json").read_text())["versus"]["pairs"]
-    assert len(table) == 1 + 1 + 12, "all-comparator table: header + Isosyll live + 12 timed public comparators"
+    assert len(table) == 1 + 2 + 12, "all-comparator table: header + Isosyll final and live + 12 timed public comparators"
     assert len(pairs) == 2
     labels = [m.group(1) for m in re.finditer(r"^- \*\*(.+?)\.\*\*", block, flags=re.M)]
-    assert labels == ["Fastest, with the lowest measured energy", "One small artifact", "Bit-exact pure-Rust engine"]
+    assert labels == ["Built for always-on, on-device live transcription",
+                      "Lowest clean WER among timed CPU recognizers at ≥14× real time", "Two small artifacts",
+                      "Bit-exact pure-Rust engine"]
     assert all(len(b.splitlines()) == 1 for b in re.findall(r"^- \*\*.*$", block, flags=re.M)), "one source line per bullet"
 
 
@@ -300,7 +344,7 @@ def test_measured_table_has_one_line_per_measured_system_and_only_generated_cell
     plain = [ln.split(",") for ln in (DATA / "cold_dev.csv").read_text().splitlines()[1:]]
     drawn = [c for c in plain if c[21] == "1"]
     from tools.paper_data.heat import SHOW_FINAL
-    shown = [c for c in drawn if SHOW_FINAL or c[1] != "rc2-final"]
+    shown = [c for c in drawn if SHOW_FINAL or c[1] != "v42-final"]
     assert len(re.findall(r"\\Cold[A-Za-z]+Speed[A-Za-z]*\} &", table)) == len(shown), "one row per plotted system: Isosyll live and 12 comparators"
     assert "Isosyll live" in table and "v3." not in table and "\\hmcell{" in table
 
@@ -316,25 +360,38 @@ def test_readme_and_paper_omit_v4_dead_end_fluff():
 
 
 def test_release_is_stated_as_owner_decision_not_a_gate_pass():
+    """v4.2.0: the final pass meets its gates; live (unchanged since v4.1.0) shipped by owner decision after missing its own."""
     readme = (pd.REPO / "README.md").read_text()
     assert "released by owner decision after missing registered edit gates" in readme
+    assert "meets its registered edit gates" in readme
     for name in ("abstract", "limitations"):
         txt = (PAPER / "sections" / f"{name}.tex").read_text()
-        assert "owner decision" in txt and "CandFinalFullEdits" in txt and "CandGateFinalFull" in txt, name
+        assert "owner decision" in txt and "LookLivePanelEdits" in txt and "CandGateLivePanel" in txt, name
+    lim = (PAPER / "sections" / "limitations.tex").read_text()
+    assert "FinPanelEdits" in lim and "CandGateFinalPanel" in lim and "FinFullEdits" in lim and "CandGateFinalFull" in lim
+    assert "FinGateBudgetPct" in lim and "owner choice" in lim
     rec = _records()
-    assert rec["CandFinalFullEdits"]["raw"] > rec["CandGateFinalFull"]["raw"], "the gate is no longer missed; reword"
-    assert rec["CandLiveLmCDelta"]["raw"] > 0, "live +LM no longer trails Zipformer on the C half; reword"
+    assert rec["LookLivePanelEdits"]["raw"] > rec["CandGateLivePanel"]["raw"], "the live panel gate is no longer missed; reword"
+    assert rec["FinPanelEdits"]["raw"] <= rec["CandGateFinalPanel"]["raw"], "the final panel gate is no longer met; reword"
+    assert rec["FinFullEdits"]["raw"] <= rec["CandGateFinalFull"]["raw"], "the full-DEV final gate is no longer met; reword"
 
 
 def test_ratios_to_zipformer_are_medians_of_within_block_ratios():
-    """Paired ratios come from the same-block anchor (grok review): final speed prints 1.19x, not the 1.20x of the two medians."""
+    """Paired ratios come from the same-block Zipformer anchor of the R8 (live) and R9 (v4.2.0 final) blocks: medians of within-block ratios."""
+    import statistics
     rec = _records()
-    summary = json.loads((DATA / "raw/release_v31/timing_interleaved/summary_report.json").read_text())["paired_ratios_vs_zipformer"]
-    assert abs(rec["VsSpeedXOne"]["raw"] - summary["live_c4_lm"]["speed_ratio_median"]) < 5e-5
-    assert abs(rec["VsSpeedXTwo"]["raw"] - summary["final_m5"]["speed_ratio_median"]) < 5e-5
-    assert rec["VsSpeedXTwo"]["value"] == "1.19" and rec["VsEnergyPctTwo"]["value"] == "115"
+    t8, t9 = DATA / "raw/release_v41/timing_interleaved", DATA / "raw/release_v42/timing_interleaved"
+    load = lambda b, arm: json.loads(((t9 if arm.startswith("v42") or arm.endswith("@r9") else t8) / b / f"{arm.split('@')[0]}.json").read_text())
+    blocks = ("block1", "block2", "block3")
+    clean = lambda b, arm: load(b, arm)["clean_repetitions"]["core"] == 1
+    for key, arm, zip_ in (("VsSpeedXOne", "v41-live-lm-730", "anchor730-zip"), ("VsSpeedXTwo", "v42-final-730", "anchor730-zip@r9")):
+        both = [b for b in blocks if clean(b, arm) and clean(b, zip_)]  # core-clean blocks of both arms
+        assert len(both) >= 2, (arm, both)
+        ratio = statistics.median(load(b, zip_)["cpu_s_per_audio_s"] / load(b, arm)["cpu_s_per_audio_s"] for b in both)
+        assert abs(rec[key]["raw"] - ratio) < 5e-5, key
+    assert rec["VsSpeedXTwo"]["value"] == SPEEDX42 and rec["VsEnergyPctTwo"]["value"] == ENERGYPCT42
     block = (DATA / "money_readme.md").read_text()
-    assert "**2.3×**" in block and "**57%**" in block
+    assert "**2.2×**" in block and "**57%**" in block
 
 
 def test_paper_holds_only_isosyll_live_and_final():
@@ -381,10 +438,13 @@ def test_four_backend_claim_is_scoped_to_main_not_the_release_binary():
 def test_headline_precision_gate_scope_and_install_sample_are_exact():
     readme = (pd.REPO / "README.md").read_text()
     block = (DATA / "money_readme.md").read_text()
-    for must in ("32.7×", "0.328 J/audio-s", "6.10%", "5.00%",
-                 "+0.81 [+0.62, +1.02] pp",
-                 "| J/audio-s |", "idle floor", "same blocks", "160 ms chunks"):
+    for must in ("31.5×", "0.331 J/audio-s", "5.32%", "4.24%", "4.32%", "2.34%", "2.63%", "3.03%", "2.82%",
+                 "≥14×", "paired R9 full-panel",
+                 "+0.09 [−0.12, +0.30] pp",
+                 "| J/audio-s |", "Dev-clean WER", "idle-subtracted", "paired R8 full-panel", "160 ms chunks",
+                 "lowest clean WER among timed CPU recognizers at ≥14×"):
         assert must in block, must
+    assert "lowest clean WER of any timed CPU recognizer" not in block
     assert "0.003" not in block and "half latency" not in block
     # install block: one-line installer, signed manual path with the release key, and the run commands
     install = re.search(r"(?ms)^<!-- install:start -->\n## Install\n.*?^<!-- install:end -->", readme)
@@ -412,3 +472,15 @@ def test_headline_precision_gate_scope_and_install_sample_are_exact():
         text = rec[rid]["value"]
         assert "every comparator" not in text and not re.search(r"\d\\,W\b", text), rid
     assert "J per audio-second" in rec["ColdIntroLiveItem"]["value"] and "matched streaming" in rec["ColdIntroLiveItem"]["value"]
+
+
+def test_final_has_lowest_clean_wer_at_14x():
+    """The claim 'lowest clean WER among timed CPU recognizers at >=14x' holds on the plotted 400-utt clean split."""
+    import csv
+    with (DATA / "cold_dev.csv").open(encoding="utf-8") as f:
+        rows = [r for r in csv.DictReader(f) if r["plot"] == "1"]
+    fast = [r for r in rows if float(r["speed"]) >= 14.0]
+    assert {r["variant"] for r in fast} == {"v42-final", "v41-live-lm", "r0-int8-r6"}
+    best = min(fast, key=lambda r: float(r["wer_clean"]))
+    assert best["variant"] == "v42-final"
+    assert all(r["variant"] == "v42-final" or float(r["wer_clean"]) > float(best["wer_clean"]) for r in fast)

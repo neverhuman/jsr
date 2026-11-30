@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::CommitContentReranker;
 use crate::beam::Hyp;
 use crate::lm::{NgramLm, TfDirection, TfRescorer, TfWorkspace};
 use crate::{Engine, EngineError};
@@ -32,6 +33,7 @@ pub struct CommitTfRescoreConfig {
     pub skip_margin: f32,
     /// 7-bit activation codes in the rescorer's INT8 linears (`gemm_i8_a7` on AVX2); default off.
     pub act7: bool,
+    content: Option<Arc<CommitContentReranker>>,
 }
 
 impl CommitTfRescoreConfig {
@@ -49,6 +51,7 @@ impl CommitTfRescoreConfig {
             r2l_top_k: DEFAULT_RESCORE_R2L_TOP_K,
             skip_margin: f32::INFINITY,
             act7: false,
+            content: None,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -70,6 +73,16 @@ impl CommitTfRescoreConfig {
     pub fn with_act7(mut self, on: bool) -> Self {
         self.act7 = on;
         self
+    }
+
+    /// Use the frozen content feature weights with the same native L2R forward pass.
+    pub fn with_content_reranker(
+        mut self,
+        content: CommitContentReranker,
+    ) -> Result<Self, EngineError> {
+        self.content = Some(Arc::new(content));
+        self.validate()?;
+        Ok(self)
     }
 
     /// Load optional `.utfr` L2R and/or R2L models. Returns `Ok(None)` when both paths are `None`.
@@ -111,6 +124,16 @@ impl CommitTfRescoreConfig {
                 ));
             }
         }
+        if let Some(content) = &self.content {
+            let l2r = self
+                .l2r
+                .as_ref()
+                .filter(|_| self.r2l.is_none())
+                .ok_or_else(|| {
+                    EngineError::Format("content reranker requires L2R without R2L".into())
+                })?;
+            content.validate_model(l2r)?;
+        }
         if self.skip_margin.is_nan() || self.skip_margin < 0.0 {
             return Err(EngineError::Format(
                 "skip_margin must be >= 0 (or +inf)".into(),
@@ -135,6 +158,21 @@ impl CommitTfRescoreConfig {
         hyps: &[Hyp],
         ws: &mut TfWorkspace,
     ) -> Result<Vec<f32>, EngineError> {
+        if let Some(content) = &self.content {
+            let l2r = self
+                .l2r
+                .as_ref()
+                .ok_or_else(|| EngineError::Format("missing content L2R model".into()))?;
+            let lm = eng
+                .lm
+                .as_ref()
+                .ok_or_else(|| EngineError::Format("missing content M5 model".into()))?;
+            let candidates: Vec<_> = hyps
+                .iter()
+                .map(|hy| (&hy.tokens[hy.ctx_start..], hy.score))
+                .collect();
+            return content.score_batch(l2r, eng.isa, lm.0.as_ref(), &candidates, ws);
+        }
         if self.skip_margin.is_finite() && hyps.len() > 1 {
             let (mut b1, mut b2) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
             for h in hyps {

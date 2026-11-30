@@ -47,9 +47,9 @@ def test_evidence_rows_are_ingested(tmp_path):
     assert files["cold_dev.csv"].splitlines() == [
         ",".join(cold.CSV_HEADER),
         "sys-a-zen2-t1,sys-a,A,comparator,streaming,zen2,1,zen2-t1-comparator-streaming,0.20000,5.000,4.000,3.00,"
-        "2.00,4.50,150.0,70.0,,,,exploratory,h0,1,,,,,0,full",
+        "2.00,4.50,150.0,70.0,,,,exploratory,h0,1,,,,,0,full,",
         "sys-b-zen2-t1,sys-b,B,ours,streaming,zen2,1,zen2-t1-ours-streaming,0.05000,20.000,4.000,9.00,2.00,4.50,"
-        "150.0,70.0,,,,exploratory,h0,1,,,,,0,full",
+        "150.0,70.0,,,,exploratory,h0,1,,,,,0,full,",
     ]
     for macro in ("\\newcommand{\\ColdRowsCount}{2}", "\\newcommand{\\ColdSysASpeed}{5.00}",
                   "\\newcommand{\\ColdSysBSpeed}{20.0}", "\\newcommand{\\ColdSysAWer}{3.00}",
@@ -207,7 +207,7 @@ def test_a_slow_system_timed_on_the_subset_is_drawn_and_counted(tmp_path):
               "lag_method": "replay", "lag_workload_digest": "d", "lag_receipt_sha256": "r"}  # no paced lag yet
     files, _ = pd.build(_mini_repo(tmp_path, [_row(role="ours"), slow, design]))
     line = next(ln for ln in files["cold_dev.csv"].splitlines() if ln.startswith("sys-s-zen2-t1,"))
-    assert line.endswith(",1,600,900,,,0,p73")
+    assert line.endswith(",1,600,900,,,0,p73,")
     tex = files["metrics.tex"]
     assert "\\ColdRowsSubset}{1}" in tex and "\\ColdSysSLagDesignPfifty}{600}" in tex and "ColdSysSLagPfifty" not in tex
     assert "1 slow system is timed on a 73-utterance subset of the panel (A)" in tex
@@ -265,8 +265,8 @@ def test_lag_and_energy_sidecars_join_by_row_id(tmp_path):
     design = dict(lag, lag_design_p50_ms=250, lag_design_p95_ms=480)
     files, _ = pd.build(_mini_repo(tmp_path, [_row(), ours, whole, design, final, core]))
     lines = {ln.split(",")[0]: ln for ln in files["cold_dev.csv"].splitlines()[1:]}
-    assert lines["sys-a-zen2-t1"].endswith(",310,720,0.750,exploratory,h0,1,250,480,,,0,full")
-    assert lines["sys-w-zen2-t1"].endswith(",,,,exploratory,h0,1,,,5100,9900,0,full")
+    assert lines["sys-a-zen2-t1"].endswith(",310,720,0.750,exploratory,h0,1,250,480,,,0,full,")
+    assert lines["sys-w-zen2-t1"].endswith(",,,,exploratory,h0,1,,,5100,9900,0,full,")
     for macro in ("\\ColdSysALagPfifty}{310}", "\\ColdSysALagPninetyFive}{720}", "\\ColdSysAWatts}{0.750}",
                   "\\ColdSysALagDesignPfifty}{250}", "\\ColdSysWFinalLatencyPninetyFive}{9900}",
                   "\\ColdRowsEnergy}{1}", "\\ColdRowsLag}{1}"):
@@ -331,11 +331,11 @@ def test_money_speed_comparison_uses_true_positions():
     layout = (DATA / "money_layout.tex").read_text()
     ticks = re.search(r"\\def\\MoneyXticks\{([\d,]+)\}", layout)
     assert ticks
-    assert [int(tick) for tick in ticks[1].split(",")] == list(range(0, 41, 5))
+    assert [int(tick) for tick in ticks[1].split(",")] == list(range(0, 36, 5))
     _, _, marks = _boxes()
-    arrow = re.search(r"\\def\\MoneySpeedGap\{.*?xshift=([\d.]+)pt.*?xshift=([\d.]+)pt.*?2\.3\$\\times\$ as fast as Zipformer INT8", layout)
+    arrow = re.search(r"\\def\\MoneySpeedGap\{.*?xshift=([\d.]+)pt.*?xshift=([\d.]+)pt.*?2\.2\$\\times\$ as fast as Zipformer INT8", layout)
     assert arrow
-    for x, row in zip(arrow.groups(), ("r0-int8-r6-zen2-t1", "rc2-live-lm-zen2-t1")):
+    for x, row in zip(arrow.groups(), ("r0-int8-r6-zen2-t1", "v41-live-lm-zen2-t1")):
         left, _, right, _ = marks[row]
         assert float(x) == pytest.approx((left + right) / 2, abs=0.01)
 
@@ -487,6 +487,35 @@ def test_v31_rows_reproduce_the_audited_r6_medians():
     # WER of the same 730-utterance panel, from the confirmatory look
     assert {a: rows[a]["wer_pct"] for a in rows} == {
         "live_c4_greedy": 6.2292, "live_c4_lm": 5.5371, "live_c8_lm": 5.4956, "final_m5": 4.9972, "zipformer_anchor": 5.2533}
+
+
+def test_v41_rows_reproduce_the_r8_receipts():
+    """The committed v4.1.0 evidence rows are exactly what the R8 receipts and the v4.1.0 panel scores give."""
+    from tools.paper_data import v41_rows
+
+    committed = (DATA / "evidence" / "xbabe0-v41-release.jsonl").read_text(encoding="utf-8")
+    assert committed == v41_rows.text(pd.REPO), "evidence/xbabe0-v41-release.jsonl is stale: python -m tools.paper_data.v41_rows"
+    rows = {r["variant"]: r for r in map(json.loads, committed.splitlines()) if r.get("kind") is None}
+    assert set(rows) == {"v41-live-lm", "v41-final"}
+    assert {v: rows[v]["wer_pct"] for v in rows} == {"v41-live-lm": 5.0803, "v41-final": 5.0249}
+    assert all(len(r["cpu_reps"]) == 3 and r["timing_panel"] == "full" for r in rows.values())
+    r7 = [r for r in map(json.loads, committed.splitlines()) if r.get("kind") == "r7_energy"]
+    assert {r["protocol"] for r in r7} == {"R8"} and all(r["anchor_check"] == "VALID" for r in r7)
+
+
+def test_v42_rows_reproduce_the_r9_receipts():
+    """The committed v4.2.0 final row is exactly what the R9 receipts and the v4.2.0 panel score give."""
+    from tools.paper_data import v42_rows
+
+    committed = (DATA / "evidence" / "xbabe0-v42-release.jsonl").read_text(encoding="utf-8")
+    assert committed == v42_rows.text(pd.REPO), "evidence/xbabe0-v42-release.jsonl is stale: python -m tools.paper_data.v42_rows"
+    rows = {r["variant"]: r for r in map(json.loads, committed.splitlines()) if r.get("kind") is None}
+    assert set(rows) == {"v42-final"}
+    assert rows["v42-final"]["wer_pct"] == 4.2428 and rows["v42-final"]["wer_clean_pct"] == 2.6344
+    assert len(rows["v42-final"]["cpu_reps"]) == 3 and rows["v42-final"]["timing_panel"] == "full"
+    assert set(rows["v42-final"]["cost"]) == {"vs_v41_final", "vs_nogate"}
+    r7 = [r for r in map(json.loads, committed.splitlines()) if r.get("kind") == "r7_energy"]
+    assert {r["protocol"] for r in r7} == {"R9"} and all(r["anchor_check"] == "VALID" for r in r7)
 
 
 def test_hero_energy_ramp_is_monotone_in_lightness_and_range_adapts():

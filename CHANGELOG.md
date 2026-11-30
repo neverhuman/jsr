@@ -4,6 +4,41 @@ Workspace crates and published speech-recognition packages track their own
 versions. Model bundles carry content hashes. Qualification and signed asset
 details are in the [release records](docs/ultra/releases/).
 
+## v4.2.0 · 2026-11-27
+
+- New final pass (`isosyll transcribe`, the default final mode): its own 60 MB INT8 model (a weight average of three
+  research checkpoints), 1,280 ms re-encode, beam 16 with the M5 LM, a confidence gate that re-runs the 30% least
+  confident utterances (margin fitted on training audio) at beam 48, then a 12 MB transformer content-word
+  reranker. Live mode and `isosyll stream` are unchanged from v4.1.0.
+- DEV accuracy, final: 730-utterance panel 4.24% WER (2.63% dev-clean), down from 5.02%; full DEV 4.32% (2.34%
+  dev-clean), down from 5.09%. On the unselected DEV half, final is lower than v4.1.0 (−0.67 pp) and than Zipformer
+  INT8 (−0.93 pp). Both registered final edit gates pass (panel 613 ≤ 650, full DEV 4,580 ≤ 5,489).
+- Cost (paired R9 blocks, one quiet Zen 2 core): final runs at 14.8× real time and 0.721 J per audio-second
+  (v4.1.0 final: 16.3×, 0.662 J), +10.3% CPU and +9.0% core energy. The beam-48 gate alone costs +5.0% CPU, at the
+  +5% budget set for it. The owner locked it when research timing put it just over. R9 timed the release-candidate
+  build from before the precision fix below; the per-utterance work is the same.
+- The reranker's rotary-position tables are now computed in double precision, so final text is identical on Linux
+  and macOS; this moved the DEV selection-half figure from 4.4582% to 4.4390%. Model archive sha256 `168264f4…`; all
+  files in the signed `SHA256SUMS`. [Release record](docs/ultra/releases/v4.2.0.md)
+
+## v4.1.0 · 2026-11-27
+
+- New model and live decoder settings, same 60 MB INT8 architecture and the
+  same `isosyll` commands. Live text: 160 ms chunks, beam 12 with a 4.0 score
+  margin, blank penalty 0.24 and a larger compact live LM (`M5.v2`, 243 MiB).
+  Final text keeps its settings (commit chunk 16, beam 16, M5 LM).
+- DEV accuracy (730-utterance panel): live 5.08% WER (3.08% dev-clean),
+  down from 5.54%; final 5.02%. Full DEV: live 5.32%, final 5.09%
+  (dev-clean: live 2.84%, final 2.73%).
+  On the unselected DEV half, live is not significantly different from
+  Zipformer INT8 (+0.09 [−0.12, +0.30] pp) and final is lower (−0.26 pp).
+- One quiet Zen 2 core: live 31.5× real time at 0.331 J per audio-second,
+  2.22× Zipformer INT8's throughput at 57% of its energy (paired R8
+  blocks; AMD Threadripper PRO 3995WX, idle-subtracted core
+  registers). Final: 17.0× real time at 0.656 J per audio-second (113% of
+  Zipformer INT8's). Model archive sha256 `c5181748…`; all files in the signed
+  `SHA256SUMS`. [Release record](docs/ultra/releases/v4.1.0.md)
+
 ## v4.0.0 · 2026-11-26
 
 - Signed `isosyll` CLI for Linux x86-64, Linux arm64, and Apple silicon macOS.

@@ -1,6 +1,6 @@
 """Figure 1 geometry: axis limits, the streaming frontier, labels, and the watts axis.
 
-x is the speed on one pinned core on a linear scale, y the pooled WER of the 730-utterance panel.
+The published hero (money_focused.tex) plots x = energy per audio-second on a log scale and y = dev-clean WER of the 400-utt clean split; colour is single-core throughput.
 
 The plot box is fixed in points (pgfplots `scale only axis`), so every marker and label box is known
 here. Labels are placed without collisions (labels.py); a label that cannot be placed becomes a number
@@ -136,11 +136,9 @@ def _note(rec: Records, rows: list[dict], pts: list[dict], axis: dict | None) ->
 
 
 HERO_VARIANTS = {
-    # Our 4 operating points on one 60 MB INT8 artifact (quiet H1, same interleaved blocks)
-    "LiveLmWide": "rc2-live-lm320",
-    "LiveLm": "rc2-live-lm",
-    "LiveGreedy": "rc2-live-greedy",
-    "Final": "rc2-final",
+    # Our 2 operating points: v4.1.0 live +LM (R8) and the v4.2.0 final pass (R9), 60 MB INT8 each (quiet H1)
+    "LiveLm": "v41-live-lm",
+    "Final": "v42-final",
     # All 12 timed Zen 2 public comparators (quiet H1 primary, plus 3 H0 interim rows)
     "Zip": "r0-int8-r6",
     "MoonTiny": "moonshine-tiny",
@@ -155,7 +153,7 @@ HERO_VARIANTS = {
     "WhisperTiny": "whispercpp-stream-tiny",
     "WhisperBase": "whispercpp-stream-base",
 }
-_HERO_QUIET_FULL = {"rc2-live-lm320", "rc2-live-lm", "rc2-live-greedy", "rc2-final", "r0-int8-r6", "parakeet-v3-onnxasr-int8"}
+_HERO_QUIET_FULL = {"v41-live-lm", "v42-final", "r0-int8-r6", "parakeet-v3-onnxasr-int8"}
 
 
 def hero_rows(rows: list[dict]) -> dict[str, dict]:
@@ -183,13 +181,20 @@ def hero_sentences(hero: dict[str, dict], rec: Records) -> dict[str, str]:
     """Figure 1 headline and README summary. The figure draws live +LM at 160 ms and final only."""
     d = {label: derived(row) for label, row in hero.items()}
     live, fin, zip_ = d["LiveLm"], d["Final"], d["Zip"]
-    gap_c = rec.rows["CandLiveLmCDelta"]["value"].replace("$-$", "\u2212")
-    headline = (f"Isosyll vs. all 12 timed public CPU speech recognizers on one pinned Zen 2 core: "
-                f"live +LM runs at {speed_text(live['speed'])}\u00d7 ({fmt(live['watts'], 3)} J/audio-s, {fmt(live['wer'], 2)}% WER at 160 ms; "
-                f"{gap_c} pp on unselected DEV) and the utterance-end commit pass reaches {fmt(fin['wer'], 2)}% at {speed_text(fin['speed'])}\u00d7 "
-                f"vs. Zipformer INT8 at {speed_text(zip_['speed'])}\u00d7 ({fmt(zip_['watts'], 3)} J/audio-s, {fmt(zip_['wer'], 2)}%).")
-    subtitle = (f"Live +LM: {speed_text(live['speed'])}\u00d7, {fmt(live['watts'], 3)} J/audio-s, {fmt(live['wer'], 2)}% "
-                f"\u00b7 Final: {speed_text(fin['speed'])}\u00d7, {fmt(fin['wer'], 2)}%")
+    gap_c = rec.rows["LookLiveCZipDelta"]["value"].replace("$-$", "\u2212")
+    full_fin = rec.rows["FinFullClean"]["value"]
+    full_zip = rec.rows["FinFullZipClean"]["value"]
+    headline = (f"Isosyll v4.2.0 vs. all 12 timed public CPU speech recognizers on one pinned Zen 2 core: "
+                f"the always-on live stream (160 ms, 60 MB INT8) runs at {speed_text(live['speed'])}\u00d7 and "
+                f"{fmt(live['watts'], 3)} J/audio-s ({fmt(live['wer_clean'], 2)}% dev-clean, {fmt(live['wer'], 2)}% pooled panel; "
+                f"{gap_c} pp vs. Zipformer on unselected DEV); the utterance-end final pass has the lowest measured "
+                f"dev-clean WER among timed CPU recognizers at \u226514\u00d7 real time "
+                f"({fmt(fin['wer_clean'], 2)}% vs. Zipformer INT8 {fmt(zip_['wer_clean'], 2)}% on the 400-utt clean split of the "
+                f"730 panel; {full_fin}% vs. {full_zip}% on full DEV) at {speed_text(fin['speed'])}\u00d7 and "
+                f"{fmt(fin['watts'], 3)} J/audio-s; J/audio-s from the paired full-panel runs (R9 for v4.2.0 final, R8 for live, "
+                f"R6 for Zipformer).")
+    subtitle = (f"Live +LM: {speed_text(live['speed'])}\u00d7, {fmt(live['watts'], 3)} J/audio-s, 160 ms \u00b7 "
+                f"Final: {fmt(fin['wer_clean'], 2)}% / {full_fin}% dev-clean (panel / full DEV) at {speed_text(fin['speed'])}\u00d7")
     return {"headline": headline, "subtitle": subtitle}
 
 
@@ -210,7 +215,7 @@ RAMP_ANCHORS = ("#10B981", "#84CC16", "#F59E0B", "#EA580C", "#DC2626")  # emeral
 RAMP_L = (0.73, 0.43)  # OKLab lightness at the lowest and the highest energy
 RAMP_STEPS = 48
 NOT_METERED_HEX = "9AA1AD"
-HERO_SHOW_FINAL = False  # one switch: True also plots Isosyll final (its spot has a free label slot in money_focused.tex)
+HERO_SHOW_FINAL = True  # one switch: True also plots Isosyll final (its spot has a free label slot in money_focused.tex)
 HERO_PLOTTED = (*(("Final",) if HERO_SHOW_FINAL else ()), "LiveLm", "Zip", "MoonTiny", "MoonSmall", "VoskSmall", "VoskLarge", "ParakeetOnnx", "ParakeetSherpa",
                 "NemoFiveSixty", "NemoOneSixty", "NemoThreeFive", "WhisperTiny", "WhisperBase")
 
@@ -280,36 +285,44 @@ def _hero_layout(chosen: dict[str, dict], rec: Records) -> list[str]:
     points = {label: derived(row) for label, row in chosen.items()}
     energy = hero_energy(chosen)
     live_ratio = chosen["LiveLm"]["paired_vs_anchor"]["speed"]
-    macros = {"Xmax": 35, "Xticks": "0,5,10,15,20,25,30,35", "Ymax": 20, "Ratio": fmt(live_ratio, 1)}
+    # log energy on x, zoomed dev-clean WER on y; colour is throughput (green = faster).
+    macros = {"Xmin": "0.25", "Xmax": "12", "Xticks": "0.3,0.5,1,2,3,5,10",
+              "Ymax": "8", "Yticks": "0,2,4,6,8", "Ratio": fmt(live_ratio, 1)}
+    ymax = 8.0
     for label in HERO_PLOTTED:
         point = points[label]
-        macros.update({label + "X": f"{point['speed']:.6f}", label + "Y": f"{point['wer']:.6f}"})
-    lo, hi = energy_range(list(energy.values())) if energy else (0.3, 10.0)
+        if label not in energy:
+            raise PaperDataError(f"hero: {label} has no measured energy; cannot place it on the energy axis")
+        macros.update({label + "X": f"{energy[label]:.6f}", label + "Y": f"{point['wer_clean']:.6f}",
+                       label + "On": int(point["wer_clean"] <= ymax)})
+    speeds = {label: points[label]["speed"] for label in HERO_PLOTTED}
+    lo, hi = energy_range(list(speeds.values())) if speeds else (0.3, 50.0)
     span = math.log(hi / lo)
-    pos = lambda v: math.log(v / lo) / span
+    pos = lambda v: math.log(hi / v) / span  # faster -> 0 -> green
     for label in HERO_PLOTTED:
-        macros[label + "Color"] = ramp_hex(pos(energy[label])) if label in energy else NOT_METERED_HEX
-        macros[label + "Metered"] = int(label in energy)
+        macros[label + "Color"] = ramp_hex(pos(speeds[label]))
+        macros[label + "Metered"] = 1  # colour is throughput; every plotted system is timed
         macros[label + "Mark"] = "\\,\\ddag" if chosen[label]["faded"] else ""  # shared-host interim timing
-        if label in energy:
-            macros[label + "Energy"] = fmt(energy[label], 3)
+        macros[label + "Energy"] = fmt(energy[label], 3)
     macros["RampHex"] = ",".join(ramp_hex(i / (RAMP_STEPS - 1)) for i in range(RAMP_STEPS))
     macros["RampTicks"] = ",".join(f"{pos(v):.5f}/{fmt(v, 0) if v >= 1 else fmt(v, 1)}" for v in sorted({round(v, 6) for v in (lo, hi, *_decade_ticks(lo, hi))}))
     macros["RampLo"], macros["RampHi"] = f"{lo:g}", f"{hi:g}"
-    macros["NotMetered"] = ", ".join(_tex(chosen[k]["short"]) for k in HERO_PLOTTED if k not in energy) or "none"
+    macros["NotMetered"] = "none"
     macros["ShowFinal"] = int(HERO_SHOW_FINAL)
-    # the colorbar may only say "idle-subtracted" when every colored value is idle-subtracted
-    macros["BarTitle"] = ("Energy per audio-second (J, idle-subtracted, log)" if not hero_floor_included(chosen)
-                          else "Energy per audio-second (J, log)")
+    macros["BarTitle"] = r"Single-core throughput ($\times$ real time, log)"
+    off = [k for k in HERO_PLOTTED if points[k]["wer_clean"] > ymax]
+    macros["OffScale"] = ", ".join(f"{_tex(chosen[k]['short'])} {fmt(points[k]['wer_clean'], 2)}\\%" for k in off)
+    macros["AnyOffScale"] = int(bool(off))
     floor = [_tex(chosen[k]["short"]) for k in hero_floor_included(chosen)]
     macros["EnergyNote"] = ("" if not floor else
                             "Energy: idle floor subtracted, except " + ", ".join(floor[:-1]) + (" and " if len(floor) > 1 else "")
                             + floor[-1] + " (floor included; not a paired ratio). ")
     macros["AnyNotMetered"] = int(len(energy) < len(HERO_PLOTTED))
     macros["AnyFaded"] = int(any(chosen[k]["faded"] for k in HERO_PLOTTED))
-    for key, tag, mode in (("Panel", "Panel", "LiveLm"), ("C", "C", "LiveLm"), ("CWide", "C", "LiveLmEight")):
-        macros["Gap" + key] = "%s [%s, %s]" % tuple(rec.rows[f"Cand{mode}{tag}{x}"]["value"] for x in ("Delta", "Lo", "Hi"))
-    macros["GapCDelta"] = rec.rows["CandLiveLmCDelta"]["value"]
+    for key, tag in (("Panel", "Panel"), ("C", "C")):  # v4.1.0 live vs. Zipformer INT8, paired (look41.py)
+        macros["Gap" + key] = "%s [%s, %s]" % tuple(rec.rows[f"LookLive{tag}Zip{x}"]["value"] for x in ("Delta", "Lo", "Hi"))
+    macros["GapCWide"] = "%s [%s, %s]" % tuple(rec.rows[f"CandLiveLmEightC{x}"]["value"] for x in ("Delta", "Lo", "Hi"))
+    macros["GapCDelta"] = rec.rows["LookLiveCZipDelta"]["value"]
     macros["GapCWideDelta"] = rec.rows["CandLiveLmEightCDelta"]["value"]
     return [f"\\def\\Hero{key}{{{value}}}%" for key, value in macros.items()]
 
@@ -365,7 +378,7 @@ def add_money(rows: list[dict], out: dict[str, str], rec: Records, comparison: t
     spec = tuple((p["id"], p["plain"], p["role"] == "ours", *to_pt(p["speed"], p["wer"]), MARK_R[p["role"]]) for p in pts)
     quiet_full = {p["id"]: p for p in pts if p["frontier"] and p["row"]["timing_panel"] == "full"}
     zipformer = quiet_full.get("r0-int8-r6-zen2-t1")
-    live = quiet_full.get("rc2-live-lm-zen2-t1")
+    live = quiet_full.get("v41-live-lm-zen2-t1")
     speed_gap, reserved = "", ()
     if zipformer and live and live["speed"] > zipformer["speed"]:
         left = to_pt(zipformer["speed"], 0)[0]
@@ -416,10 +429,30 @@ def add_money(rows: list[dict], out: dict[str, str], rec: Records, comparison: t
         floor = [_tex(hero[k]["short"]) for k in hero_floor_included(hero)]
         floor_txt = f"idle floor subtracted except for {', '.join(floor)}, which include it" if floor else "idle floor subtracted"
         grey = f"; grey = not metered: {', '.join(unmetered)}" if unmetered else ""
-        marks = ["Single-core throughput against pooled WER on the 730-utterance DEV panel; names and marker fills show core energy "
-                 f"per audio-second on a log scale, green lowest (AMD core-energy registers, {floor_txt}; Isosyll live and Zipformer INT8 in the same blocks, others in separate sessions; not wall power{grey}).",
-                 "Isosyll live is the 160\\,ms chunk of one \\ColdHeadModel\\,MB INT8 artifact, timed with Zipformer INT8 in the same quiet blocks; "
-                 "circles stream, squares are offline whole-clip, \\S\\ marks timing on a 73-clip subset only"
+        metered = hero_energy(hero)
+        one_campaign = bool(metered) and all(hero[k].get("energy_idle_subtracted_n_clean") for k in metered)
+        r8 = [k for k in metered if hero[k].get("energy_protocol") in ("R8", "R9")]
+        if one_campaign and not r8:  # every colour is an R7 value: say where the energy comes from and how it relates to the R6 callout
+            pct = fmt(100.0 * metered["LiveLm"] / metered["Zip"], 0)
+            energy = ("; energy is all from the R7 matched campaign on the \\RsevenClips-clip subset (AMD core-energy registers, "
+                      f"{floor_txt}, median over \\RsevenCleanMin--\\RsevenCleanMax\\ clean counterbalanced blocks, "
+                      f"not wall power{grey}; the \\VsEnergyPctOne\\% callout is the paired R6 full-panel run; "
+                      f"the R7 colours give {pct}\\%)")
+        elif one_campaign:  # R8/R9 rows (v4.1.0 live, v4.2.0 final): same idle-subtracted protocol on the full panel, comparators from R7
+            names = "Isosyll from the " + "/".join(sorted({hero[k]["energy_protocol"] for k in r8}))
+            energy = (f" (AMD core-energy registers, {floor_txt}, median over core-clean counterbalanced blocks; {names} "
+                      "full-panel blocks, others in separate sessions (the R7 matched campaign on the \\RsevenClips-clip subset); "
+                      f"the \\VsEnergyPctOne\\% callout is the paired R8 ratio to Zipformer INT8; not wall power{grey})")
+        else:
+            energy = (f" (AMD core-energy registers, {floor_txt}; Isosyll live and Zipformer INT8 in the same blocks, "
+                      f"others in separate sessions; not wall power{grey})")
+        marks = ["Dev-clean WER against energy per audio-second (log $x$) on the 730-utterance DEV panel "
+                 "(400-utt clean split, $y$ zoomed to 8\\%); large diamonds mark Isosyll only; names and fills show throughput, green fastest"
+                 f"{energy}.",
+                 ("Isosyll final (utterance-end pass) and live (160\\,ms chunk) use one \\ColdHeadModel\\,MB INT8 artifact each, "
+                  "timed with Zipformer INT8 in the same quiet blocks; " if HERO_SHOW_FINAL else
+                  "Isosyll live is the 160\\,ms chunk of one \\ColdHeadModel\\,MB INT8 artifact, timed with Zipformer INT8 in the same quiet blocks; ")
+                 + "circles stream, squares are offline whole-clip, \\S\\ marks timing on a 73-clip subset only"
                  + (", and \\ddag\\ marks interim timing on a shared host" if any(hero[k]["faded"] for k in HERO_PLOTTED) else "")
                  + "."]
     rec.add("MoneyMarksCaption", " ".join(marks), unit="sentence", label="reported",
