@@ -12,7 +12,7 @@ use ultra_engine::telemetry::LayerStat;
 use super::Palette;
 use crate::tui::app::App;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EncoderMetric {
     #[default]
     Update,

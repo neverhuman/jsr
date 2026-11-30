@@ -41,6 +41,26 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
         ),
         Span::styled("]", Style::default().fg(p.border)),
         Span::styled(
+            if app.voice.is_enabled() {
+                if app.voice.held_in_train {
+                    "  [◎ WAKE·TR]"
+                } else if app.voice.effective_wake_only() {
+                    "  [◎ WAKE]"
+                } else {
+                    "  [◉ PILOT]"
+                }
+            } else {
+                ""
+            },
+            Style::default()
+                .fg(if app.voice.effective_wake_only() {
+                    p.yellow
+                } else {
+                    p.green
+                })
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
             if app.frozen {
                 "  • DISPLAY FROZEN"
             } else {
@@ -347,8 +367,8 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palett
         ),
         Line::from(""),
         Line::from(" [/] or 0-5       Step or jump Visual Tier (V0 Stealth .. V5 Cinema)"),
-        Line::from(" v                Open Visual Settings Drawer (tier, theme, governor)"),
-        Line::from(" F1-F6 / Tab      Switch view (Cockpit/X-Ray/Lens/Beam/Resources/Night)"),
+        Line::from(" v / V / /        Visual Settings Drawer / Voice Pilot (Off→Pilot→Wake) / Voice Palette"),
+        Line::from(" F1-F7 / Tab      Switch view (Cockpit/X-Ray/Lens/Beam/Resources/Night/Train)"),
         Line::from(" T / C            Cycle OKLab Theme / Cycle 256-entry Mel Colormap"),
         Line::from(" w / b / a        Scroll↔Sweep / Braille↔Blocks / Auto-Governor"),
         Line::from(" s / m / n        Toggle spectrum / Resource history / Night ambient"),

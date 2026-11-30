@@ -15,6 +15,8 @@ mod terminal;
 pub mod theme;
 pub mod tiers;
 mod visual;
+pub mod voice;
+mod voice_exec;
 
 use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -119,6 +121,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     app.waterfall_mode = args.waterfall;
     app.no_ambient = args.no_ambient;
     app.reduced_motion = args.reduced_motion;
+    app.voice.set_mode(args.voice_control);
     app.train_cfg = app::TrainUiConfig {
         profile: args.profile.clone(),
         rate: args.rate,
@@ -320,6 +323,23 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     }
                 }
             }
+            if let Some(ev) = app.voice.on_tick(now) {
+                voice_exec::execute_voice_event(
+                    &ev,
+                    &mut app,
+                    &mut schedule,
+                    &history,
+                    &mut terminal,
+                );
+                schedule.mark_input_dirty();
+            }
+            if voice_exec::tick_choreography(&mut app, now) {
+                schedule.mark_input_dirty();
+            }
+            if app.snapshot_flash_until_ms.is_some_and(|until| now > until) {
+                app.snapshot_flash_until_ms = None;
+                schedule.mark_input_dirty();
+            }
             let is_quiet = schedule.quiet(now) || app.sleep.state == ModelState::Sleeping;
             let target_fps = if !app.terminal_focused {
                 2
@@ -390,11 +410,14 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 let left = d.saturating_duration_since(Instant::now());
                 wait = Some(wait.map_or(left, |v| v.min(left)));
             }
-            // Keep smooth ~8 Hz countdown bar ticks while default-save undo items are pending.
+            // Keep smooth ~8 Hz ticks while undo grace saves, voice prefix holds, choreography, or flash are active.
             if app
                 .train
                 .as_ref()
                 .is_some_and(|t| !t.pending_saves().is_empty())
+                || app.voice.has_pending_prefix()
+                || app.voice_choreo.is_active()
+                || app.snapshot_flash_until_ms.is_some()
             {
                 let grace_tick = Duration::from_millis(120);
                 wait = Some(wait.map_or(grace_tick, |v| v.min(grace_tick)));
@@ -448,15 +471,45 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                                 diagnostic(&mut diagnostics,json!({"kind":"model_final","id":id,"text_bytes":text.len()}))?;
                             }
                             UiEvent::Incomplete { id,.. } => ordered.complete(*id, None, &mut output)?,
-                            UiEvent::Partial { text, .. } => {
+                            UiEvent::Partial { id, text } => {
                                 schedule.activity(now);
                                 if app.view == ViewMode::Train {
                                     if let Some(train) = app.train.as_mut() {
                                         train.on_live_partial(text);
                                     }
                                 }
+                                if app.voice.is_enabled() {
+                                    let fired = app.voice.on_partial(*id, text, now);
+                                    for ev in &fired {
+                                        voice_exec::execute_voice_event(
+                                            ev,
+                                            &mut app,
+                                            &mut schedule,
+                                            &history,
+                                            &mut terminal,
+                                        );
+                                        schedule.mark_input_dirty();
+                                    }
+                                }
                             }
-                            UiEvent::Endpoint { .. } => schedule.activity(now),
+                            UiEvent::Endpoint {
+                                id, provisional, ..
+                            } => {
+                                schedule.activity(now);
+                                if app.voice.is_enabled() {
+                                    let fired = app.voice.on_endpoint(*id, provisional, now);
+                                    for ev in &fired {
+                                        voice_exec::execute_voice_event(
+                                            ev,
+                                            &mut app,
+                                            &mut schedule,
+                                            &history,
+                                            &mut terminal,
+                                        );
+                                        schedule.mark_input_dirty();
+                                    }
+                                }
+                            }
                             UiEvent::State(state) => { schedule.set_paused(*state == SourceState::Paused); schedule.mark_input_dirty(); }
                             _ => {}
                         }

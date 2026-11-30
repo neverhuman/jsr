@@ -4,6 +4,7 @@ use crate::personal::PersonalCmd;
 use crate::tui::scheduler::PowerMode;
 use crate::tui::theme::{ColormapKind, ThemeKind};
 use crate::tui::tiers::{VisualTier, WaterfallMode};
+use crate::tui::voice::VoiceMode;
 use std::path::PathBuf;
 use ultra_personal::RateBucket;
 
@@ -66,6 +67,7 @@ pub struct TuiArgs {
     pub rate: RateBucket,
     pub undo_window_ms: Option<u64>,
     pub personal_dir: Option<PathBuf>,
+    pub voice_control: VoiceMode,
 }
 
 /// Automatic subsystem policy. This does not affect the synchronous stream command.
@@ -191,6 +193,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         rate: RateBucket::Normal,
         undo_window_ms: None,
         personal_dir: None,
+        voice_control: VoiceMode::Off,
     };
     let mut files_only = false;
     while let Some(raw) = c.next() {
@@ -237,6 +240,12 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                     return Err("--undo-window-ms must be between 1000 and 15000".into());
                 }
                 a.undo_window_ms = Some(ms);
+            }
+            "--voice-control" | "--voice" => {
+                a.voice_control = match inline {
+                    Some(v) => v.parse()?,
+                    None => VoiceMode::Pilot,
+                };
             }
             "--no-color" | "--list-devices" | "--sweep" | "--no-ambient" | "--reduced-motion"
             | "--train" => {

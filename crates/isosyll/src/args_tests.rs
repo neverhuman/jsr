@@ -175,11 +175,25 @@ fn tui_source_conflicts_and_invalid_flags() {
 #[test]
 fn tui_train_and_personal_subcommands_parse() {
     let Ok(Command::Tui(a)) = p(
-        "tui --train --profile ben--mic --rate turbo --undo-window-ms 5000 --personal-dir /tmp/p",
+        "tui --train --voice-control --profile ben--mic --rate turbo --undo-window-ms 5000 --personal-dir /tmp/p",
     ) else {
         panic!("expected tui command")
     };
     assert!(a.train);
+    assert_eq!(a.voice_control, crate::tui::voice::VoiceMode::Pilot);
+    assert!(matches!(
+        p("tui --voice"),
+        Ok(Command::Tui(t)) if t.voice_control == crate::tui::voice::VoiceMode::Pilot
+    ));
+    assert!(matches!(
+        p("tui --voice-control=wake"),
+        Ok(Command::Tui(t)) if t.voice_control == crate::tui::voice::VoiceMode::Wake
+    ));
+    assert!(matches!(
+        p("tui --voice-control=off"),
+        Ok(Command::Tui(t)) if t.voice_control == crate::tui::voice::VoiceMode::Off
+    ));
+    assert!(p("tui --voice-control=bogus").is_err());
     assert_eq!(a.profile.as_deref(), Some("ben--mic"));
     assert_eq!(a.rate, ultra_personal::RateBucket::Turbo);
     assert_eq!(a.undo_window_ms, Some(5_000));
