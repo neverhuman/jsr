@@ -78,12 +78,7 @@ class JoinerExport(nn.Module):
         return self.j.logits(enc, dec)
 
 
-def _sha256(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for blk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(blk)
-    return h.hexdigest()
+from .hashing import sha256_file as _sha256
 
 
 def _commit() -> str:

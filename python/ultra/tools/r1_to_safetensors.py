@@ -43,12 +43,7 @@ class ConvertError(Exception):
     """The checkpoint, bundle and requested output do not form a consistent weight set."""
 
 
-def sha256_file(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for blk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(blk)
-    return h.hexdigest()
+from train.hashing import sha256_file
 
 
 def source_identity() -> dict:

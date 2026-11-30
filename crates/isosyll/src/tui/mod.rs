@@ -4,6 +4,7 @@ mod cadence;
 mod export;
 mod fx;
 mod input;
+mod loop_tick;
 mod output;
 mod render;
 mod resource_state;
@@ -33,17 +34,20 @@ use ultra_engine::Workspace;
 
 use crate::args::{AutoOff, TuiArgs};
 use crate::monitor::{HistoryLoader, Monitor, ENERGY_SCOPE};
-use crate::sleep::ModelState;
 use crate::stream::Segmenter;
-use app::{App, SourceState, UiEvent};
+use app::{SourceState, UiEvent};
 use cadence::{UiTimings, VisualClock};
-use input::{control_for_outcome, handle_key, ui_thread_cpu_ns, KeyOutcome};
+use input::{control_for_outcome, handle_key, KeyOutcome};
+use loop_tick::{
+    apply_source_ready, build_app, complete_diagnostic_json, sample_diagnostic_json,
+    LoopHousekeeping,
+};
 use output::{create, diagnostic, startup};
-use resource_state::{activity, apply_resource, history_result, percentile, sleep_detail};
+use resource_state::{activity, apply_resource, history_result};
 use scheduler::Scheduler;
 use session::{final_worker, source_worker, Control, OrderedFinals, TapControl, Visual, Wire};
 use telemetry::{SignalMeter, Spectrum};
-use tiers::{GovernorSample, ViewMode};
+use tiers::ViewMode;
 
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -96,39 +100,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         "threads":args.threads, "power":args.power.to_string(), "policy":"stream/live-model/c16-B16",
         "energy_scope":ENERGY_SCOPE,"sleep":format!("{:?}",args.sleep),"history":format!("{:?}",args.history),"publishable_receipt":null}),
     )?;
-    let mut app = App::new(
-        "Opening audio input…".into(),
-        String::new(),
-        "v4.2.0 · c4 / c16 B16".into(),
-        format!(
-            "{} · {} · {} · PGO {}",
-            ultra_engine::Isa::detect().name(),
-            run_info::GIT_COMMIT
-                .get(..8)
-                .unwrap_or(run_info::GIT_COMMIT),
-            run_info::build_identity()["lto"]
-                .as_str()
-                .unwrap_or("unknown"),
-            run_info::build_identity()["pgo"].as_str().unwrap_or("none")
-        ),
-        args.power,
-        args.no_color || std::env::var_os("NO_COLOR").is_some(),
-    );
-    app.configured_workers = args.threads;
-    app.governor.set_requested(args.visuals);
-    app.theme = args.theme;
-    app.colormap = args.colormap;
-    app.waterfall_mode = args.waterfall;
-    app.no_ambient = args.no_ambient;
-    app.reduced_motion = args.reduced_motion;
-    app.voice.set_mode(args.voice_control);
-    app.train_cfg = app::TrainUiConfig {
-        profile: args.profile.clone(),
-        rate: args.rate,
-        undo_window_ms: args.undo_window_ms,
-        personal_dir: args.personal_dir.clone(),
-    };
-    app.resources = monitor.snapshot();
+    let mut app = build_app(args, &monitor);
     let mut terminal = startup(
         &mut diagnostics,
         &monitor,
@@ -212,11 +184,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     let mut last_visual_packet = 0_u64;
     let mut visual_clock = VisualClock::default();
     let mut ui_timings = UiTimings::new();
-    let mut gov_window_ms = 0_u64;
-    let mut gov_bytes = 0_u64;
-    let mut gov_max_write_ms = 0.0_f64;
-    let mut gov_last_cpu_ns = ui_thread_cpu_ns();
-    let mut quiet_since_ms = None::<u64>;
+    let mut housekeeping = LoopHousekeeping::new();
     let result = (|| -> Result<bool, String> {
         loop {
             let now = start.elapsed().as_millis() as u64;
@@ -244,119 +212,16 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     schedule.mark_input_dirty();
                 }
             }
-            // Adaptive governor 500 ms observation tick.
-            if now.saturating_sub(gov_window_ms) >= 500 {
-                let dt_s = (now.saturating_sub(gov_window_ms) as f64 / 1_000.0).max(0.05);
-                let cpu_now = ui_thread_cpu_ns();
-                if let (Some(prev), Some(curr)) = (gov_last_cpu_ns, cpu_now) {
-                    app.ui_cpu_pct =
-                        (curr.saturating_sub(prev) as f64 * 1e-9 / dt_s * 100.0).clamp(0.0, 100.0);
-                }
-                gov_last_cpu_ns = cpu_now;
-                app.tty_kibs = (gov_bytes as f64 / 1_024.0) / dt_s;
-                let backlog_ms = app.sleep.pending_samples as f64 / 16.0;
-                let render_ms = ui_timings.snapshot().render_p95_ms.unwrap_or(0.0);
-                if app.governor.observe(GovernorSample {
-                    now_ms: now,
-                    ui_cpu_pct: app.ui_cpu_pct,
-                    render_ms,
-                    write_ms: gov_max_write_ms,
-                    tty_kibs: app.tty_kibs,
-                    audio_backlog_ms: backlog_ms,
-                }) {
-                    let why = app.governor.reason();
-                    if why.is_empty() {
-                        app.set_toast(format!("Governor restored → {}", app.governor.badge()));
-                    } else {
-                        app.set_toast(format!("Governor → {} ({why})", app.governor.badge()));
-                    }
-                    schedule.mark_input_dirty();
-                }
-                gov_window_ms = now;
-                gov_bytes = 0;
-                gov_max_write_ms = 0.0;
-            }
-            // Auto Night Ambient after 20 s of silence in Cockpit (V2+), wakes instantly on speech.
-            if !app.no_ambient && app.effective_tier().wants_mel() {
-                if app.sleep.state == ModelState::Sleeping && schedule.quiet(now) {
-                    let since = *quiet_since_ms.get_or_insert(now);
-                    if app.view == ViewMode::Cockpit && now.saturating_sub(since) >= 20_000 {
-                        app.view = ViewMode::Night;
-                        app.auto_night_active = true;
-                        schedule.mark_input_dirty();
-                    }
-                } else {
-                    quiet_since_ms = None;
-                    if app.auto_night_active && app.view == ViewMode::Night {
-                        app.view = ViewMode::Cockpit;
-                        app.auto_night_active = false;
-                        schedule.mark_input_dirty();
-                    }
-                }
-            }
+            let target_fps = housekeeping.tick(
+                now,
+                &mut app,
+                &mut schedule,
+                &history,
+                &mut terminal,
+                &tap_ctrl,
+                &ui_timings,
+            );
             let clock_now = start.elapsed();
-            let tier = app.effective_tier();
-            tap_ctrl.tier.store(tier.index() as u8, Ordering::Relaxed);
-            tap_ctrl
-                .layer_stride
-                .store(app.governor.layer_stride() as u8, Ordering::Relaxed);
-            tap_ctrl
-                .attn_layer
-                .store(app.attn_layer.min(255) as u8, Ordering::Relaxed);
-            let train_on = app.view == ViewMode::Train && app.train.is_some();
-            tap_ctrl.train_active.store(train_on, Ordering::Relaxed);
-            let want_hangover = if let Some(t) = app.train.as_ref().filter(|_| train_on) {
-                t.hangover_ms()
-            } else {
-                600
-            };
-            tap_ctrl.hangover_ms.store(want_hangover, Ordering::Relaxed);
-            if let Some(train) = app.train.as_mut() {
-                match train.tick_commits(now) {
-                    Ok(committed) if !committed.is_empty() => {
-                        schedule.mark_input_dirty();
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        app.set_toast(format!("Self-Train save error: {e}"));
-                        schedule.mark_input_dirty();
-                    }
-                }
-            }
-            if let Some(ev) = app.voice.on_tick(now) {
-                voice_exec::execute_voice_event(
-                    &ev,
-                    &mut app,
-                    &mut schedule,
-                    &history,
-                    &mut terminal,
-                );
-                schedule.mark_input_dirty();
-            }
-            if voice_exec::tick_choreography(&mut app, now) {
-                schedule.mark_input_dirty();
-            }
-            if app.snapshot_flash_until_ms.is_some_and(|until| now > until) {
-                app.snapshot_flash_until_ms = None;
-                schedule.mark_input_dirty();
-            }
-            let is_quiet = schedule.quiet(now) || app.sleep.state == ModelState::Sleeping;
-            let target_fps = if !app.terminal_focused {
-                2
-            } else if app.view == ViewMode::Night {
-                5
-            } else if is_quiet {
-                let quiet_tier = tier.idle_fps();
-                if quiet_tier == 0 {
-                    0
-                } else {
-                    quiet_tier.min(schedule.fps(now))
-                }
-            } else {
-                app.governor
-                    .fps_cap(app.terminal_focused)
-                    .min(schedule.fps(now).max(tier.active_fps()))
-            };
             let sampling = source_ready
                 && !input_done
                 && !app.frozen
@@ -397,8 +262,8 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         train.mark_presented();
                     }
                 }
-                gov_bytes = gov_bytes.saturating_add(bytes);
-                gov_max_write_ms = gov_max_write_ms.max(write_ms);
+                housekeeping.gov_bytes = housekeeping.gov_bytes.saturating_add(bytes);
+                housekeeping.gov_max_write_ms = housekeeping.gov_max_write_ms.max(write_ms);
                 ui_timings.drawn(render_start, start.elapsed(), periodic_frame);
                 schedule.drawn(start.elapsed().as_millis() as u64);
             }
@@ -532,21 +397,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     }
                     Ok(Wire::Ready(format, opened_at)) => {
                         source_ready = true;
-                        app.source = format.label.clone(); app.input_format = format!("{} Hz · {}ch · {}",format.sample_rate,format.channels,format.sample_format);
-                        app.train_device = Some(ultra_personal::DeviceIdentity {
-                            os: std::env::consts::OS.to_owned(),
-                            backend: if format.is_microphone { "mic".to_owned() } else { "file".to_owned() },
-                            device_id: format.device_id.clone(),
-                            device_name: format.label.clone(),
-                            sample_rate_hz: format.sample_rate,
-                            channels: format.channels,
-                            sample_format: format.sample_format.clone(),
-                            channel_policy: if format.channels == 1 { "mono".to_owned() } else { "downmix".to_owned() },
-                        });
-                        if args.train {
-                            app.ensure_train_session(now);
-                            app.set_view(ViewMode::Train);
-                        }
+                        apply_source_ready(&mut app, args, &format, now);
                         diagnostic(&mut diagnostics,json!({"kind":"input","resource_elapsed_s":opened_at.saturating_duration_since(resource_start).as_secs_f64(),"sample_rate":format.sample_rate,"channels":format.channels,"format":format.sample_format,"microphone":format.is_microphone}))?;
                         schedule.mark_input_dirty();
                     }
@@ -582,18 +433,18 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     if apply_resource(&mut app, &resource, sleep, ui_timings.snapshot()) {
                         schedule.mark_input_dirty();
                     }
-                    diagnostic(&mut diagnostics, json!({"kind":"sample",
-                        "elapsed_s": start.elapsed().as_secs_f64(), "resource":resource.samples.back(),
-                        "energy_scope":ENERGY_SCOPE,"redraws":app.metrics.draws,
-                        "fft_analyses":fft_analyses,"backlog":app.metrics.backlog,
-                        "refinements":app.metrics.queued_refinements,
-                        "source_position_samples":captured,"source_position_s":captured as f64/16_000.0,
-                        "process_cpu_s":resource.latest().and_then(|s| s.raw.as_ref()).map(|r| r.cpu_ns as f64*1e-9),
-                        "rss_bytes":resource.latest().and_then(|s| s.raw.as_ref()).and_then(|r| r.rss_bytes),
-                        "package_idle_wakeups":resource.latest().and_then(|s| s.raw.as_ref()).and_then(|r| r.package_idle_wakeups),
-                        "interrupt_wakeups":resource.latest().and_then(|s| s.raw.as_ref()).and_then(|r| r.interrupt_wakeups),
-                        "source_snapshot_age_ms":published_at.map(|at|at.elapsed().as_secs_f64()*1000.0),
-                        "ui_timing":ui_timings.snapshot().json()}))?;
+                    diagnostic(
+                        &mut diagnostics,
+                        sample_diagnostic_json(
+                            start,
+                            &resource,
+                            &app,
+                            fft_analyses,
+                            captured,
+                            published_at,
+                            &ui_timings,
+                        ),
+                    )?;
                 },
                 recv(timer) -> _ => {}
             }
@@ -616,7 +467,15 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     app.metrics.ui_timing = ui_timings.snapshot();
     diagnostic(
         &mut diagnostics,
-        json!({"kind":"complete","sleep":activity(&stats.sleep, stats.samples_16k),"sleep_detail":sleep_detail(&stats.sleep),"captured_samples":stats.samples_16k,"routed_samples":stats.sleep.captured_samples,"unrouted_captured_samples":stats.samples_16k.saturating_sub(stats.sleep.captured_samples),"asr_forwarded_samples":stats.sleep.forwarded_samples,"skipped_silence_samples":stats.sleep.skipped_samples,"pending_samples":stats.sleep.pending_samples,"detector_frames":stats.sleep.earshot_frames,"detector_hops":stats.sleep.sentinel_hops,"buffer_high_water":stats.sleep.journal_high_water,"max_asr_backlog_samples":stats.sleep.max_backlog_samples,"wake_count":stats.sleep.wake_count,"complete":result.as_ref().is_ok_and(|v| *v),"reason":failure,"audio_samples":stats.samples_16k,"native_input_frames":stats.input_frames,"packets":stats.packets,"live_decode_calls":stats.live_decode_calls,"max_backlog_frames":stats.max_backlog,"remaining_refinements":outstanding.load(Ordering::Acquire),"final_segments":ordered.segments,"final_text_bytes":ordered.bytes,"redraws":app.metrics.draws,"fft_analyses":fft_analyses,"ui_timing":app.metrics.ui_timing.json(),"chunk_p50_ms":percentile(&stats.chunk_ms,0.5),"chunk_p95_ms":percentile(&stats.chunk_ms,0.95),"chunk_p99_ms":percentile(&stats.chunk_ms,0.99)}),
+        complete_diagnostic_json(
+            &stats,
+            result.as_ref().is_ok_and(|v| *v),
+            &failure,
+            outstanding.load(Ordering::Acquire),
+            &ordered,
+            &app,
+            fft_analyses,
+        ),
     )?;
     if source_thread.is_finished() {
         let _ = source_thread.join();

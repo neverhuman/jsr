@@ -49,12 +49,7 @@ def unpack_t1(packed: np.ndarray, k: int) -> np.ndarray:
     return codes[:, :k].astype(np.int8) - 1
 
 
-def _sha(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for blk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(blk)
-    return h.hexdigest()
+from .hashing import sha256_file as _sha
 
 
 def export(ckpt: str, out_dir: str) -> dict:

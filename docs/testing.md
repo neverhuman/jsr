@@ -55,17 +55,31 @@ jankurai diff-audit hook).
 - When a jankurai finding names a path, run `jankurai diff-audit --base-ref HEAD`,
   then the mapped proof command for that path.
 
-## Compute budget and stop conditions
+## Compute budget, quotas, stop conditions and kill-switch
 
-Training and evaluation spend GPU and CPU time, not money through an API; JSR calls
-no paid service. The limits are set by the owner rulings and the spec:
+Training and evaluation spend local GPU and CPU time, not money through an external
+paid API; JSR makes zero paid API calls and enforces hard local compute quotas:
 
-- Compute is one shared RTX 3090 (ruling O3, `docs/ultra/RULINGS.md`); running
-  jobs that belong to others are never stopped to make room.
-- A wave stops and is reported to the owner when a budget ceiling would be passed
-  by more than 20% (spec §0.5); its verdict is `STOPPED_BUDGET`.
-- Exceeding a budget ceiling is the owner's decision, never an agent's; any agent
-  may stop a broken run (spec §0.4). Spend is recorded in `docs/ultra/STATUS.md`.
+- **Quota & hardware budget:** Compute is capped to one shared RTX 3090 (ruling O3,
+  `docs/ultra/RULINGS.md`); running jobs owned by others are never preempted.
+- **Budget ceiling & stop condition:** Every training wave declares an explicit wall-clock
+  and step budget ceiling; a wave halts automatically and reports `STOPPED_BUDGET` when
+  a budget ceiling would be exceeded by more than 20% (spec §0.5).
+- **Kill-switch & abort policy:** Exceeding a budget ceiling requires explicit owner
+  approval; any agent or operator may trigger immediate kill-switch termination on a
+  diverged, OOM, or stalled run (spec §0.4). Cumulative spend is logged in
+  `docs/ultra/STATUS.md`.
+- **CI timeouts:** Every GitHub Actions workflow job enforces an explicit
+  `timeout-minutes` ceiling (`.github/workflows/jankurai.yml`).
+
+## Structured observability and repair receipts
+
+- Runtime diagnostics use structured JSONL receipts (`--diagnostics PATH`,
+  `ultra.receipt/v1`) and typed `ultra_core::CoreError` refusals mapped in
+  `agent/exceptions.toml` and `docs/errors.md` (purpose, reason, common fixes, docs URL,
+  and repair hint).
+- Audit repair evidence is generated into `target/jankurai/` (`repo-score.json`,
+  `repo-score.md`, `repair-queue.jsonl`, `proof-plan.json`) by `just score` and CI.
 
 ## Release gates
 
