@@ -542,6 +542,7 @@ dependencies = [
  "ultra-engine",
  "ultra-frontend",
  "ultra-gate",
+ "ultra-personal",
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -1731,6 +1732,18 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ultra-core",
+]
+
+[[package]]
+name = "ultra-personal"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ultra-frontend",
 ]
 
 [[package]]

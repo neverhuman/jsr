@@ -15,6 +15,7 @@ mod drawer;
 mod lens;
 mod panels;
 mod resources;
+mod train;
 mod transcript;
 mod waterfall;
 mod waveform;
@@ -27,6 +28,7 @@ use drawer::{draw_night_view, draw_visual_drawer};
 use lens::draw_lens_view;
 use panels::{draw_footer, draw_header, draw_help, draw_rail, draw_tiny};
 use resources::{draw_resource_band, draw_resource_history, ResourceChartCache};
+use train::draw_train_view;
 use transcript::{draw_transcript, TranscriptViewportCache};
 use waterfall::draw_waterfall;
 use waveform::draw_signal;
@@ -114,6 +116,18 @@ fn draw_frame(
         draw_resource_band(frame, parts[1], app, p);
         draw_night_view(frame, parts[2], app, p, cache);
         draw_footer(frame, parts[3], app, p);
+    } else if app.view == ViewMode::Train {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Min(10),
+                Constraint::Length(3),
+            ])
+            .split(area);
+        draw_header(frame, parts[0], app, p);
+        draw_train_view(frame, parts[1], app, p);
+        draw_footer(frame, parts[2], app, p);
     } else if matches!(app.view, ViewMode::XRay | ViewMode::Lens | ViewMode::Beam) {
         let parts = Layout::default()
             .direction(Direction::Vertical)

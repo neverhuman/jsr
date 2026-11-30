@@ -5,6 +5,7 @@ mod audio;
 mod decode;
 mod model;
 mod monitor;
+mod personal;
 mod segment;
 mod sleep;
 mod stream;
@@ -28,7 +29,8 @@ isosyll - streaming speech recognition on one CPU core (pure Rust, INT8 safetens
 USAGE:
     isosyll transcribe <AUDIO>... [--mode final|live] [--json] [--model DIR] [--threads N] [--rms-norm]
     isosyll stream <AUDIO> [--model DIR] [--speed X]
-    isosyll tui [AUDIO] [--model DIR] [--power auto|eco|performance]
+    isosyll tui [AUDIO] [--model DIR] [--power auto|eco|performance] [--train]
+    isosyll personal <profiles|bank-import|snapshot> [OPTIONS]
     isosyll model verify [--model DIR]
     isosyll build-info
     isosyll --version | -V
@@ -97,8 +99,20 @@ USAGE:
 Includes the running executable's SHA-256. No model or terminal is required.
 ";
 
+const PERSONAL_HELP: &str = "\
+isosyll personal - microphone-locked personal self-training datasets & multi-rate snapshots
+
+USAGE:
+    isosyll personal profiles [--personal-dir DIR] [--json]
+    isosyll personal bank-import --profile ID <FILE>... [--max-sentences N] [--personal-dir DIR]
+    isosyll personal snapshot --profile ID [--id SNAP_ID] [--json] [--personal-dir DIR]
+
+Profiles are isolated per microphone hardware & acoustic signature under
+$ISOSYLL_PERSONAL_DIR (default: XDG data dir / macOS Application Support).
+";
+
 const TUI_HELP: &str = "\
-isosyll tui - interactive microphone ASR (macOS) or timed audio replay
+isosyll tui - interactive microphone ASR (macOS/Linux) or timed audio replay
 
 USAGE:
     isosyll tui [AUDIO] [OPTIONS]
@@ -106,7 +120,12 @@ USAGE:
 OPTIONS:
     --model DIR         verified v4.2.0 model directory
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
-    --list-devices      list macOS input devices without opening the TUI
+    --list-devices      list input devices without opening the TUI
+    --train             start directly in the F7 Self-Train rapid-read pane (opt-in capture)
+    --profile ID|auto   microphone training profile ID (default auto by device signature)
+    --rate BUCKET       read-rate target: normal|fast|turbo|all (default normal)
+    --undo-window-ms MS default-save undo grace window in ms (1000..15000, default 4000)
+    --personal-dir DIR  override personal profile storage root ($ISOSYLL_PERSONAL_DIR)
     --visuals LEVEL     0..5 or stealth|crisp|studio|xray|lens|cinema (default studio)
     --theme NAME        obsidian|ember|phosphor|paper|high-contrast (default obsidian)
     --colormap NAME     inferno|viridis|plasma|ocean|icefire (default inferno)
@@ -123,11 +142,13 @@ OPTIONS:
     -h, --help          show this help
 
 AUDIO: PCM16 WAV (mono/stereo, resampled) or raw 16kHz .pcm/.s16le.
-No AUDIO selects the default macOS microphone. Requires a terminal on stdin/stdout.
-Keys: [/] or 0-5 visual level, v visual settings, F1-F6/Tab views, T theme, C colormap,
-w scroll/sweep, b braille/blocks, a auto-governor, s spectrum, y copy, Space freeze,
-p pause, PgDn older/PgUp newer, g newest, m resources, n night, ? help, q finish.
-Resource metrics save automatically; --history off disables disk history. No audio/text is saved.
+No AUDIO selects the default microphone. Requires a terminal on stdin/stdout.
+Keys: [/] or 0-5 visual level, v visual settings, F1-F7/Tab views, t Self-Train pane,
+T theme, C colormap, w scroll/sweep, b braille/blocks, a auto-governor, s spectrum,
+y copy, Space freeze, p pause, PgDn older/PgUp newer, g newest, m resources, n night, ? help, q finish.
+In F7 Self-Train: u/Bksp undo save, k/Enter keep, r redo, j/Right skip, f cycle rate, d mic info, +/- hangover.
+Resource metrics save automatically; --history off disables disk history. No audio/text is saved
+unless --output or F7 Self-Train is explicitly enabled.
 TUI final refinement follows `stream` (root live model, c16/B16), distinct from
 `transcribe --mode final` (separate final acoustic model, c32/B48 + reranking).
 ";
@@ -262,6 +283,7 @@ fn run(cmd: Command) -> Result<bool, Failure> {
                     HelpTopic::Stream => STREAM_HELP,
                     HelpTopic::Tui => TUI_HELP,
                     HelpTopic::Model => MODEL_HELP,
+                    HelpTopic::Personal => PERSONAL_HELP,
                     HelpTopic::BuildInfo => BUILD_INFO_HELP,
                 }
             );
@@ -293,6 +315,7 @@ fn run(cmd: Command) -> Result<bool, Failure> {
             tui::run(&a).map_err(Failure::from)
         }
         Command::ModelVerify { model } => verify(model.as_deref()),
+        Command::Personal(cmd) => personal::run(&cmd).map(|()| true).map_err(Failure::from),
     }
 }
 

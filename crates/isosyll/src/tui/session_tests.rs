@@ -19,10 +19,15 @@ fn snapshot() -> CommitSnapshot {
 fn delayed_refinement_accepts_two_then_reports_overload_and_orders_empty_finals() {
     let (events_tx, events) = bounded(16);
     let (release_tx, release) = bounded(2);
-    let (queue, handle) = final_worker(events_tx, Arc::new(AtomicBool::new(false)), move |_| {
-        release.recv().expect("release");
-        Ok((String::new(), 1.0, None))
-    });
+    let (queue, handle) = final_worker(
+        events_tx,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(TapControl::new(0, 0)),
+        move |_| {
+            release.recv().expect("release");
+            Ok((String::new(), 1.0, None))
+        },
+    );
     queue.submit(0, snapshot()).expect("first");
     queue.submit(1, snapshot()).expect("second");
     assert!(queue
@@ -51,9 +56,12 @@ fn delayed_refinement_accepts_two_then_reports_overload_and_orders_empty_finals(
 fn errors_and_cancel_close_each_accepted_job_once() {
     for cancelled in [false, true] {
         let (tx, rx) = bounded(16);
-        let (queue, handle) = final_worker(tx, Arc::new(AtomicBool::new(cancelled)), |_| {
-            Err("fake delayed error".into())
-        });
+        let (queue, handle) = final_worker(
+            tx,
+            Arc::new(AtomicBool::new(cancelled)),
+            Arc::new(TapControl::new(0, 0)),
+            |_| Err("fake delayed error".into()),
+        );
         queue.submit(0, snapshot()).expect("accepted");
         drop(queue);
         handle.join().expect("worker");
@@ -92,11 +100,16 @@ fn cancellation_during_refinement_cannot_publish_late_text() {
     let (started_tx, started) = bounded(1);
     let (release_tx, release) = bounded(1);
     let cancel = Arc::new(AtomicBool::new(false));
-    let (queue, handle) = final_worker(tx, Arc::clone(&cancel), move |_| {
-        started_tx.send(()).expect("started");
-        release.recv().expect("release");
-        Ok(("LATE".into(), 1.0, None))
-    });
+    let (queue, handle) = final_worker(
+        tx,
+        Arc::clone(&cancel),
+        Arc::new(TapControl::new(0, 0)),
+        move |_| {
+            started_tx.send(()).expect("started");
+            release.recv().expect("release");
+            Ok(("LATE".into(), 1.0, None))
+        },
+    );
     queue.submit(0, snapshot()).expect("accepted");
     started.recv().expect("running");
     cancel.store(true, Ordering::Release);
@@ -119,9 +132,12 @@ fn cancellation_during_refinement_cannot_publish_late_text() {
 #[test]
 fn panicked_refiner_closes_accepted_jobs_instead_of_hanging() {
     let (tx, rx) = bounded(16);
-    let (queue, handle) = final_worker(tx, Arc::new(AtomicBool::new(false)), |_| {
-        panic!("fake refiner panic")
-    });
+    let (queue, handle) = final_worker(
+        tx,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(TapControl::new(0, 0)),
+        |_| panic!("fake refiner panic"),
+    );
     queue.submit(0, snapshot()).expect("first");
     queue.submit(1, snapshot()).expect("second");
     drop(queue);

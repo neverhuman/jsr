@@ -29,6 +29,7 @@ fn live_worker(
     let mut prev_profile = PhaseProfile::default();
     let mut profiling_on = false;
     let mut attn_target: Option<usize> = None;
+    let mut active_hangover_ms: u32 = 600;
     let mut tapped_chunks = 0_u64;
     let result = (|| -> Result<(), String> {
         loop {
@@ -70,6 +71,11 @@ fn live_worker(
             if want_attn != attn_target {
                 segmenter.set_attention_tap(want_attn);
                 attn_target = want_attn;
+            }
+            let want_hangover = tap_ctrl.hangover_ms.load(Ordering::Relaxed);
+            if want_hangover != active_hangover_ms {
+                segmenter.set_hangover_ms(want_hangover);
+                active_hangover_ms = want_hangover;
             }
             let stride = u64::from(tap_ctrl.layer_stride.load(Ordering::Relaxed));
             let do_tap = tier >= 3 && stride > 0 && tapped_chunks.is_multiple_of(stride);
@@ -273,7 +279,11 @@ pub(in crate::tui) fn source_worker(
                     .send(Wire::Ui(UiEvent::State(SourceState::Draining)))
                     .map_err(|_| "UI closed")?;
             }
-            if let Some(command) = control.take().or_else(|| controls.try_recv().ok()) {
+            let next_cmd = match control.take() {
+                Some(cmd) => Some(cmd),
+                None => controls.try_recv().ok(),
+            };
+            if let Some(command) = next_cmd {
                 match command {
                     Control::Pause(paused) => {
                         if stopping {

@@ -1,0 +1,43 @@
+//! Personal rapid-read ASR self-training core for Isosyll / JSR.
+//!
+//! Provides microphone-locked profile isolation (`profile`), objective speaking-rate telemetry
+//! and `normal` / `fast` / `turbo` / `all` rate bucketing (`rate`), pinned `ultra-en-wer-norm/v1`
+//! text normalization & Levenshtein alignment (`text`), 4-tier active prompt scheduling (`bank`),
+//! 3-zone forgiving fuzzy acceptance with default-save Undo Grace Queue (`matcher`), event-sourced
+//! WAV + hash-chained JSONL ledger (`ledger`), and the high-level `TrainSession` (`session`).
+#![forbid(unsafe_code)]
+
+pub mod bank;
+pub mod ledger;
+pub mod matcher;
+pub mod profile;
+pub mod rate;
+pub mod session;
+pub mod text;
+
+pub use bank::{
+    assign_split, builtin_starter_prompts, extract_personal_prompts, import_text_file, DataSplit,
+    PromptItem, PromptScheduler, PromptTier, SamplingKind,
+};
+pub use ledger::{
+    CaptureRecord, LedgerEntry, LedgerError, LedgerPayload, MaterializedDataset, ProfileLedger,
+    SnapshotSummary,
+};
+pub use matcher::{
+    clipping_fraction, evaluate_attempt, MatchDecision, MatcherConfig, PendingSave,
+    PendingSaveQueue, StablePrefixTracker,
+};
+pub use profile::{
+    AcousticSignature, ActiveModelSlot, DeviceIdentity, ProfileError, ProfileMatchState,
+    ProfileRecord, ProfileStore,
+};
+pub use rate::{
+    estimate_voiced_duration_sec, measure_rate, RateBucket, RateMetrics, RatePolicy,
+    ENCODER_FRAME_HZ, SAMPLE_RATE_HZ,
+};
+pub use session::{RecentSavedItem, TrainNotice, TrainSession};
+pub use text::{
+    align_words, char_edit_distance, char_similarity, estimate_bpe500_tokens, estimate_syllables,
+    estimate_word_syllables, normalise_text, normalise_words, sha256_hex, WordAlignment, WordEdits,
+    WordMatchState,
+};

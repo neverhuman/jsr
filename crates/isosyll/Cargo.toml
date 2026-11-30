@@ -12,6 +12,7 @@ rust-version = "1.89"
 ultra-engine = { path = "../ultra-engine", default-features = false }
 ultra-frontend = { path = "../ultra-frontend" }
 ultra-gate = { path = "../ultra-gate" }
+ultra-personal = { path = "../ultra-personal" }
 earshot = "=1.2.2"
 serde.workspace = true
 serde_json.workspace = true

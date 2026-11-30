@@ -271,6 +271,9 @@ pub(crate) fn score_completed(
             reference: r.text.clone(),
             hyp: hyp.clone(),
             duration_s: Some(r.duration_s),
+            cluster_id: None,
+            session_id: None,
+            rate_bucket: None,
         });
     }
     let utt_results = score_records(&scored_rows);

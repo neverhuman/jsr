@@ -171,3 +171,41 @@ fn tui_source_conflicts_and_invalid_flags() {
     };
     assert_eq!(a.file, Some(PathBuf::from("-odd.wav")));
 }
+
+#[test]
+fn tui_train_and_personal_subcommands_parse() {
+    let Ok(Command::Tui(a)) = p(
+        "tui --train --profile ben--mic --rate turbo --undo-window-ms 5000 --personal-dir /tmp/p",
+    ) else {
+        panic!("expected tui command")
+    };
+    assert!(a.train);
+    assert_eq!(a.profile.as_deref(), Some("ben--mic"));
+    assert_eq!(a.rate, ultra_personal::RateBucket::Turbo);
+    assert_eq!(a.undo_window_ms, Some(5_000));
+    assert_eq!(a.personal_dir, Some(PathBuf::from("/tmp/p")));
+
+    assert!(p("tui --undo-window-ms 500").is_err());
+    assert!(p("tui --rate invalid").is_err());
+
+    assert!(matches!(
+        p("personal profiles --json"),
+        Ok(Command::Personal(crate::personal::PersonalCmd::Profiles {
+            json: true,
+            ..
+        }))
+    ));
+    assert!(matches!(
+        p("personal snapshot --profile ben--mic --id s1"),
+        Ok(Command::Personal(
+            crate::personal::PersonalCmd::Snapshot { .. }
+        ))
+    ));
+    assert!(matches!(
+        p("personal bank-import --profile ben--mic notes.md"),
+        Ok(Command::Personal(
+            crate::personal::PersonalCmd::BankImport { .. }
+        ))
+    ));
+    assert!(p("personal bank-import --profile ben--mic").is_err());
+}

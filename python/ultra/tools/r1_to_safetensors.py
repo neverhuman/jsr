@@ -154,18 +154,59 @@ def read_bundle(bundle: str, tokenizer_sha: str | None) -> dict:
     return man
 
 
-def convert(ckpt: str, out: str, bundle: str | None) -> dict:
+def read_native_assets(native_dir: str, tokenizer_sha: str | None) -> dict:
+    """Read tokens/bpe/mel_fbank + feature metadata directly from a native `ultra.r1-weights/v1` dir."""
+    arch_path = os.path.join(native_dir, "arch.json")
+    if not os.path.isfile(arch_path):
+        raise ConvertError(f"native assets dir lacks arch.json: {native_dir}")
+    with open(arch_path) as fh:
+        arch = json.load(fh)
+    if arch.get("schema") != SCHEMA:
+        raise ConvertError(f"native arch schema {arch.get('schema')} != {SCHEMA}")
+    files = arch.get("files", {})
+    for key, name in COPIED.items():
+        spec = files.get(key)
+        fpath = os.path.join(native_dir, name)
+        if not os.path.isfile(fpath):
+            raise ConvertError(f"native assets dir missing {name}")
+        got = sha256_file(fpath)
+        if spec is not None and spec.get("sha256") and got != spec["sha256"]:
+            raise ConvertError(f"native {name} hash {got} != arch.json {spec['sha256']}")
+    if tokenizer_sha is not None:
+        bpe_sha = sha256_file(os.path.join(native_dir, COPIED["bpe"]))
+        if bpe_sha != tokenizer_sha:
+            raise ConvertError(
+                f"native bpe.model {bpe_sha} != checkpoint tokenizer {tokenizer_sha}"
+            )
+    return arch
+
+
+def convert(
+    ckpt: str,
+    out: str,
+    bundle: str | None,
+    assets_from_native: str | None = None,
+    use_ema: bool = False,
+) -> dict:
     p = load_checkpoint(ckpt)
     cfg = p["model_config"]
     enc = cfg["encoder"]
-    if cfg.get("text_tables_dim", 0) > 0 or any(k.startswith("predictor.text.") for k in p["model"]):
+    if bundle is not None and assets_from_native is not None:
+        raise ConvertError("pass at most one of --bundle or --assets-from-native")
+    if use_ema:
+        weights_src = p.get("ema") or p.get("ema_model")
+        if weights_src is None:
+            raise ConvertError("--use-ema requested, but checkpoint has no 'ema' / 'ema_model' state dict")
+    else:
+        weights_src = p["model"]
+    if cfg.get("text_tables_dim", 0) > 0 or any(k.startswith("predictor.text.") for k in weights_src):
         raise ConvertError(
             "checkpoint uses Factor D text_tables predictor; refusing export until ultra-engine supports TextTables"
         )
     if (
         enc.get("side_mode")
         or (enc.get("side_film_dim") or 0) > 0
-        or any(k.startswith("encoder.side.") or ".side_film." in k for k in p["model"])
+        or any(k.startswith("encoder.side.") or ".side_film." in k for k in weights_src)
     ):
         raise ConvertError(
             "checkpoint uses side-feature conditioning (side_mode / side_film_dim); "
@@ -174,7 +215,7 @@ def convert(ckpt: str, out: str, bundle: str | None) -> dict:
     if os.path.exists(out) and os.listdir(out):
         raise ConvertError(f"{out} is not empty; outputs go to a fresh directory, never overwrite")
     os.makedirs(out, exist_ok=True)
-    sd = {k: v.detach().to("cpu").float().numpy() for k, v in p["model"].items()}
+    sd = {k: v.detach().to("cpu").float().numpy() for k, v in weights_src.items()}
     import torch
 
     # RoPE inverse frequencies exactly as torch computes them in float32 (train.model.rope_tables,
@@ -182,7 +223,7 @@ def convert(ckpt: str, out: str, bundle: str | None) -> dict:
     dh = enc["d_model"] // enc["n_heads"]
     inv = 1.0 / (10000 ** (torch.arange(0, dh, 2, dtype=torch.float32) / dh))
     sd["engine.rope_inv_freq"] = inv.numpy()
-    meta = {"schema": SCHEMA, "checkpoint_sha256": p["_sha256"]}
+    meta = {"schema": SCHEMA, "checkpoint_sha256": p["_sha256"], "weights_source": "ema" if use_ema else "model"}
     wpath = os.path.join(out, "weights.safetensors")
     write_safetensors(wpath, sd, meta)
     back = read_safetensors(wpath)
@@ -202,6 +243,18 @@ def convert(ckpt: str, out: str, bundle: str | None) -> dict:
                       "manifest_sha256": sha256_file(os.path.join(bundle, "manifest.json")),
                       "checkpoint_sha256": man["model"].get("checkpoint_sha256"),
                       "same_checkpoint": man["model"].get("checkpoint_sha256") == p["_sha256"]}
+    elif assets_from_native is not None:
+        native_arch = read_native_assets(assets_from_native, p.get("tokenizer_sha256"))
+        for key, name in COPIED.items():
+            shutil.copyfile(os.path.join(assets_from_native, name), os.path.join(out, name))
+            files[key] = {"path": name, "sha256": sha256_file(os.path.join(out, name))}
+        features = dict(native_arch.get("features", {}))
+        features["cmvn_source"] = "checkpoint cmvn.mean / cmvn.istd (native assets copied)"
+        bundle_rec = {
+            "path": os.path.abspath(assets_from_native),
+            "arch_sha256": sha256_file(os.path.join(assets_from_native, "arch.json")),
+            "source_kind": "native_r1_weights",
+        }
     else:
         bundle_rec = None
         features = {}
@@ -365,6 +418,16 @@ def main() -> None:
     cv.add_argument("--checkpoint", required=True)
     cv.add_argument("--out", required=True)
     cv.add_argument("--bundle", default=None)
+    cv.add_argument(
+        "--assets-from-native",
+        default=None,
+        help="copy tokens.txt, bpe.model, mel_fbank.f32 and feature spec from an existing ultra.r1-weights/v1 dir",
+    )
+    cv.add_argument(
+        "--use-ema",
+        action="store_true",
+        help="export checkpoint['ema'] (or 'ema_model') instead of raw checkpoint['model']",
+    )
     tn = sub.add_parser("ternary")
     tn.add_argument("--bundle", required=True)
     tn.add_argument("--assets", required=True)
@@ -379,7 +442,13 @@ def main() -> None:
     rf.add_argument("--limit", type=int, default=50)
     a = ap.parse_args()
     if a.cmd == "convert":
-        arch = convert(a.checkpoint, a.out, a.bundle)
+        arch = convert(
+            a.checkpoint,
+            a.out,
+            a.bundle,
+            assets_from_native=a.assets_from_native,
+            use_ema=a.use_ema,
+        )
         print(json.dumps({"out": a.out, "files": arch["files"], "source": arch["source"]}, indent=1))
     elif a.cmd == "ternary":
         from r1_ternary import ternary

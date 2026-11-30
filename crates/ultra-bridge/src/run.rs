@@ -351,6 +351,9 @@ pub fn score(out: &Path, cache: &Path) -> Result<()> {
             reference: reference.text.clone(),
             hyp: row.final_text.clone(),
             duration_s: Some(reference.duration_s),
+            cluster_id: None,
+            session_id: None,
+            rate_bucket: None,
         });
     }
     let mut f = std::fs::OpenOptions::new()

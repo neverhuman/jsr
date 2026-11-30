@@ -20,6 +20,26 @@ use super::theme::{ColormapKind, ThemeKind};
 use super::tiers::{Governor, ViewMode, VisualTier, WaterfallMode, WaveGlyph};
 use crate::monitor::{ResourceView, SavedSession};
 use crate::sleep::SleepStats;
+use ultra_personal::{DeviceIdentity, ProfileStore, RateBucket, TrainSession};
+
+#[derive(Debug, Clone)]
+pub struct TrainUiConfig {
+    pub profile: Option<String>,
+    pub rate: RateBucket,
+    pub undo_window_ms: Option<u64>,
+    pub personal_dir: Option<PathBuf>,
+}
+
+impl Default for TrainUiConfig {
+    fn default() -> Self {
+        Self {
+            profile: None,
+            rate: RateBucket::Normal,
+            undo_window_ms: None,
+            personal_dir: None,
+        }
+    }
+}
 
 pub const MAX_SEGMENTS: usize = 2_000;
 pub const MAX_HISTORY_BYTES: usize = 4 * 1_024 * 1_024;
@@ -231,6 +251,10 @@ pub struct App {
     pub peak_spring: Spring,
     pub rms_spring: Spring,
     pub last_fx_ms: u64,
+    pub train_cfg: TrainUiConfig,
+    pub train_device: Option<DeviceIdentity>,
+    pub train: Option<TrainSession>,
+    pub train_profile_overlay: bool,
     evicted_through: Option<u64>,
     empty_resources: ResourceView,
     transcript_scroll_limit: Cell<Option<usize>>,
@@ -311,6 +335,10 @@ impl App {
             peak_spring: Spring::default(),
             rms_spring: Spring::default(),
             last_fx_ms: 0,
+            train_cfg: TrainUiConfig::default(),
+            train_device: None,
+            train: None,
+            train_profile_overlay: false,
             evicted_through: None,
             empty_resources: ResourceView::default(),
             transcript_scroll_limit: Cell::new(None),
@@ -339,6 +367,63 @@ impl App {
         self.resource_history = view == ViewMode::Resources;
         if view != ViewMode::Night {
             self.auto_night_active = false;
+        }
+        if view != ViewMode::Train {
+            self.train_profile_overlay = false;
+        }
+    }
+
+    /// Lazily open the microphone-locked `TrainSession` only when the user explicitly opts in
+    /// via `--train`, `F7`, or `t`. Preserves zero-disk-write privacy for normal dictation.
+    pub fn ensure_train_session(&mut self, now_ms: u64) {
+        if self.train.is_some() {
+            return;
+        }
+        let store = match &self.train_cfg.personal_dir {
+            Some(dir) => ProfileStore::new(dir),
+            None => ProfileStore::new(ProfileStore::default_root()),
+        };
+        let device = match &self.train_device {
+            Some(d) => d.clone(),
+            None => DeviceIdentity {
+                os: std::env::consts::OS.to_owned(),
+                backend: "default".to_owned(),
+                device_id: None,
+                device_name: self.source.clone(),
+                sample_rate_hz: 16_000,
+                channels: 1,
+                sample_format: "i16".to_owned(),
+                channel_policy: "mono".to_owned(),
+            },
+        };
+        let speaker = match std::env::var("USER") {
+            Ok(v) if !v.is_empty() => v,
+            _ => match std::env::var("USERNAME") {
+                Ok(v) if !v.is_empty() => v,
+                _ => "speaker".to_owned(),
+            },
+        };
+        match TrainSession::open(
+            store,
+            &speaker,
+            device,
+            self.train_cfg.profile.as_deref(),
+            self.train_cfg.rate,
+            self.train_cfg.undo_window_ms,
+            now_ms,
+        ) {
+            Ok(sess) => {
+                let msg = format!(
+                    "Self-Train armed · profile {} ({})",
+                    sess.profile().profile_id,
+                    sess.target_rate().as_str()
+                );
+                self.train = Some(sess);
+                self.set_toast(msg);
+            }
+            Err(e) => {
+                self.set_toast(format!("Self-Train init failed: {e}"));
+            }
         }
     }
 

@@ -39,10 +39,86 @@ pub(super) fn handle_key(
             app.help = false;
         } else if app.visual_drawer {
             app.visual_drawer = false;
+        } else if app.train_profile_overlay {
+            app.train_profile_overlay = false;
         } else if app.view != ViewMode::Cockpit {
             app.set_view(ViewMode::Cockpit);
         }
         return Ok(KeyOutcome::Continue);
+    }
+    // Modal rapid-read keys active inside `F7 Train` (zero collision with Observatory global keys).
+    if app.view == ViewMode::Train && !app.help && !app.visual_drawer {
+        match key.code {
+            KeyCode::Char('u') | KeyCode::Backspace => {
+                let now = app.now_ms;
+                if let Some(train) = app.train.as_mut() {
+                    match train.undo_latest(now) {
+                        Ok(true) => app.set_toast("Undid take — prompt restored to top"),
+                        Ok(false) => app.set_toast("Nothing to undo yet"),
+                        Err(e) => app.set_toast(format!("Undo failed: {e}")),
+                    }
+                }
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('k') | KeyCode::Enter => {
+                let now = app.now_ms;
+                if let Some(train) = app.train.as_mut() {
+                    match train.force_keep(now) {
+                        Ok(n) if n > 0 => app.set_toast(format!("Committed {n} pending save(s)")),
+                        Ok(_) => app.set_toast("Kept take -> queued for save"),
+                        Err(e) => app.set_toast(format!("Keep failed: {e}")),
+                    }
+                }
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('r') => {
+                if let Some(train) = app.train.as_mut() {
+                    train.redo_current();
+                    app.set_toast("Re-armed top prompt");
+                }
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('j') | KeyCode::Right => {
+                let now = app.now_ms;
+                if let Some(train) = app.train.as_mut() {
+                    match train.skip_top(now) {
+                        Ok(()) => app.set_toast("Skipped prompt"),
+                        Err(e) => app.set_toast(format!("Skip failed: {e}")),
+                    }
+                }
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('f') => {
+                if let Some(train) = app.train.as_mut() {
+                    let rate = train.cycle_target_rate();
+                    let ms = train.hangover_ms();
+                    app.set_toast(format!(
+                        "Read-rate → {} (hangover {ms} ms)",
+                        rate.display_badge()
+                    ));
+                }
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('d') => {
+                app.train_profile_overlay = !app.train_profile_overlay;
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('+') | KeyCode::Char('=') => {
+                if let Some(train) = app.train.as_mut() {
+                    let ms = train.adjust_hangover_ms(50);
+                    app.set_toast(format!("Endpoint hangover → {ms} ms"));
+                }
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('-') => {
+                if let Some(train) = app.train.as_mut() {
+                    let ms = train.adjust_hangover_ms(-50);
+                    app.set_toast(format!("Endpoint hangover → {ms} ms"));
+                }
+                return Ok(KeyOutcome::Continue);
+            }
+            _ => {}
+        }
     }
     match key.code {
         KeyCode::Char('q') => {
@@ -90,8 +166,19 @@ pub(super) fn handle_key(
             };
             app.set_view(next);
         }
+        KeyCode::F(7) | KeyCode::Char('t') => {
+            if app.view == ViewMode::Train {
+                app.set_view(ViewMode::Cockpit);
+            } else {
+                app.ensure_train_session(app.now_ms);
+                app.set_view(ViewMode::Train);
+            }
+        }
         KeyCode::Tab => {
             let next = app.view.next();
+            if next == ViewMode::Train {
+                app.ensure_train_session(app.now_ms);
+            }
             app.set_view(next);
             if next == ViewMode::Resources {
                 let _ = history.requests.try_send(HistoryRequest::List);
@@ -99,6 +186,9 @@ pub(super) fn handle_key(
         }
         KeyCode::BackTab => {
             let prev = app.view.prev();
+            if prev == ViewMode::Train {
+                app.ensure_train_session(app.now_ms);
+            }
             app.set_view(prev);
             if prev == ViewMode::Resources {
                 let _ = history.requests.try_send(HistoryRequest::List);
