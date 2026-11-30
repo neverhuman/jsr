@@ -4,6 +4,29 @@ Workspace crates and published speech-recognition packages track their own
 versions. Model bundles carry content hashes. Qualification and signed asset
 details are in the [release records](docs/ultra/releases/).
 
+## v5.0.0 · 2026-11-30
+
+- **Interactive real-time Rust TUI (`isosyll tui`):** 50 ms live Braille waveform & native dBFS metering, optional
+  spectral waterfall (`s`), newest-at-top transcript display with older segments scrolling down (`PageDown` older,
+  `PageUp` newer, `g` follow top; chronological `--output PATH` persistence unchanged), live/refining/final/incomplete
+  revision styling, bounded viewport caching, and macOS CoreAudio microphone capture (`--device`, `--list-devices`) plus
+  real-time file replay on Linux and macOS.
+- **Smart Speech-Gated Sleep (`--sleep auto|off`):** dual-detector Earshot (`1.2.2`) OR pure-integer `ultra-gate::Sentinel0`
+  gating backed by a bounded 30-second (`480,000`-sample, `960 KiB`) in-memory circular PCM16 journal with 1.0 s pre-roll
+  replay and 2.0 s quiet sleep. Paired 30-run Apple M4 Max measurements (60 s windows, `RUSAGE_INFO_V6` process CPU energy):
+  silence `5.382 J → 2.153 J` (−60.0%, zero live ASR calls), sparse speech `6.350 J → 4.324 J` (−31.9%, 15/15 first words
+  retained), dense continuous speech `+0.51%` CPU (`+5.85%` app CPU energy, 0 skipped samples), added first-partial wake
+  latency `p95 = 23.4 ms` (20 paired witnesses); recoverable detector errors fall back safely to continuous ASR.
+- **Real-time Power, Energy-Over-Time, Memory, CPU %, and `# Cores` Telemetry (`--history auto|off`, `m` view):**
+  unprivileged macOS process CPU energy in nanojoules via `proc_pid_rusage(RUSAGE_INFO_V6)` (`ri_energy_nj` / `ri_penergy_nj`),
+  real-time Watts, cumulative Joules, process CPU %, active core equivalent vs host logical cores, RSS/footprint, worker
+  counts, bounded 1 Hz resource history, private `0600` JSONL auto-history with 8 MiB rotation and 30-day/256 MiB retention,
+  and an interactive `m` Resource History TUI view. On Linux, app CPU energy is reported honestly as unavailable while
+  CPU %, core equivalents, RSS, and threads remain live.
+- **Compiler provenance & unchanged model bundle:** adds `isosyll build-info` (embedded compiler, LLVM, target, LTO/PGO,
+  git commit, and binary SHA-256). Acoustic models, LMs, and `transcribe`/`stream` decoders remain byte-identical to v4.2.0
+  (model archive sha256 `168264f4…`, rollback target `v4.2.0`). [Release record](docs/ultra/releases/v5.0.0.md)
+
 ## v4.2.0 · 2026-11-27
 
 - New final pass (`isosyll transcribe`, the default final mode): its own 60 MB INT8 model (a weight average of three

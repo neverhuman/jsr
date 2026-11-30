@@ -20,6 +20,9 @@ tempfile = "3"
 # Process CPU time on hosts without /proc (macOS) for the eval/density binaries.
 nix = { version = "0.29", default-features = false, features = ["resource", "sched", "hostname"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+mach2 = "=0.6.0"
+
 [features]
 # WER scoring in ultra-engine-eval uses ultra-eval's normaliser/aligner (Linux-only crate).
 # Build with --no-default-features on other hosts: transcripts and tokens are still written

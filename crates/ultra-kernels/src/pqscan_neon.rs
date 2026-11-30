@@ -42,6 +42,8 @@ fn scan_neon(m: &CodebookMatrix, t: &CodebookTables, sparse: bool, out: &mut [i3
 }
 
 #[target_feature(enable = "neon")]
+// Explicit indices describe the fixed SIMD accumulator/register layout.
+#[allow(clippy::needless_range_loop)]
 fn scan_blocks_neon<const F: usize>(
     m: &CodebookMatrix,
     t: &CodebookTables,

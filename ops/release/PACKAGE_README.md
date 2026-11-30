@@ -16,10 +16,13 @@ To install by hand, copy `bin/isosyll` onto your `PATH`. Unpack the release's
 
 ## Use
 
+    isosyll tui                                  # live microphone TUI (macOS) with smart sleep & energy monitor
+    isosyll tui recording.wav                    # interactive real-time TUI replay with waveform & telemetry
     isosyll transcribe recording.wav             # final text
     isosyll transcribe --mode live recording.wav # 160 ms live text
     isosyll stream recording.wav                 # live partials, then final text, in real time
     isosyll model verify                         # check the model files' sha256
+    isosyll build-info                           # embedded compiler, target, LTO/PGO, and binary sha256
     isosyll --help
 
 Input is WAV (16-bit PCM, any sample rate, mono or stereo) or raw 16 kHz

@@ -1,0 +1,218 @@
+//! Bounded acquisition/refinement workers and reliable ordered final-text delivery.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::File;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Instant;
+
+use crossbeam_channel::{bounded, Receiver, Sender};
+use ultra_engine::commit::CommitSnapshot;
+
+mod source;
+pub(super) use source::source_worker;
+
+use super::app::{SourceState, UiEvent};
+use crate::audio::{AudioFormat, NativeLevels};
+use crate::sleep::SleepStats;
+use crate::stream::SegAction;
+
+pub(super) enum Wire {
+    Ui(UiEvent),
+    Ready(AudioFormat, Instant),
+    ModelPartial {
+        id: u64,
+        source_end_sample: u64,
+        observed_at: Instant,
+    },
+    InputDone,
+    RefinerDone,
+    Failure(String),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Control {
+    Pause(bool),
+    Stop,
+    Cancel,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Visual {
+    pub(super) samples: Vec<f32>,
+    pub(super) published_at: Option<Instant>,
+    pub(super) native: NativeLevels,
+    pub(super) backlog: usize,
+    pub(super) max_backlog: usize,
+    pub(super) endpoint_ms: Option<u64>,
+    pub(super) chunk_ms: VecDeque<f64>,
+    pub(super) packets: u64,
+    pub(super) live_decode_calls: u64,
+    pub(super) samples_16k: u64,
+    pub(super) input_frames: u64,
+    pub(super) meaningful: bool,
+    pub(super) current_id: u64,
+    pub(super) range: (u64, u64),
+    pub(super) sleep: SleepStats,
+}
+
+/// At most two accepted unresolved endpoints, independent of channel scheduling races.
+pub(super) struct Refinements {
+    pub(super) sender: Sender<(u64, CommitSnapshot)>,
+    pub(super) outstanding: Arc<AtomicUsize>,
+}
+
+impl Refinements {
+    fn submit(&self, id: u64, snapshot: CommitSnapshot) -> Result<(), String> {
+        self.outstanding
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < 2).then_some(n + 1)
+            })
+            .map_err(|_| {
+                "refinement overloaded (one running and one queued); input stopped".to_owned()
+            })?;
+        if self.sender.try_send((id, snapshot)).is_err() {
+            self.outstanding.fetch_sub(1, Ordering::AcqRel);
+            return Err("refinement worker unavailable; input stopped".into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn final_worker(
+    events: Sender<Wire>,
+    cancel: Arc<AtomicBool>,
+    mut refine: impl FnMut(&CommitSnapshot) -> Result<(String, f64), String> + Send + 'static,
+) -> (Refinements, thread::JoinHandle<()>) {
+    let (sender, jobs) = bounded::<(u64, CommitSnapshot)>(2);
+    let outstanding = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&outstanding);
+    let handle = thread::spawn(move || {
+        let mut poisoned = false;
+        for (id, snapshot) in jobs {
+            let mut result = if cancel.load(Ordering::Acquire) || poisoned {
+                Err("refinement cancelled or worker failed".to_owned())
+            } else {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| refine(&snapshot))) {
+                    Ok(result) => result,
+                    Err(_) => {
+                        poisoned = true;
+                        Err("refinement worker panicked".into())
+                    }
+                }
+            };
+            if cancel.load(Ordering::Acquire) {
+                result = Err("refinement cancelled".into());
+            }
+            let event = match result {
+                Ok((text, wall_ms)) => UiEvent::Final {
+                    id,
+                    text: text.trim().to_owned(),
+                    wall_ms,
+                },
+                Err(reason) => {
+                    let _ = events.send(Wire::Failure(reason.clone()));
+                    UiEvent::Incomplete { id, reason }
+                }
+            };
+            let sent = events.send(Wire::Ui(event)).is_ok();
+            count.fetch_sub(1, Ordering::AcqRel);
+            if !sent {
+                return;
+            }
+        }
+        let _ = events.send(Wire::RefinerDone);
+    });
+    (
+        Refinements {
+            sender,
+            outstanding,
+        },
+        handle,
+    )
+}
+
+fn actions(
+    actions: Vec<SegAction>,
+    finals: &Refinements,
+    events: &Sender<Wire>,
+) -> Result<(), String> {
+    for action in actions {
+        match action {
+            SegAction::Partial { id, text } => {
+                events
+                    .send(Wire::Ui(UiEvent::Partial { id, text }))
+                    .map_err(|_| "UI closed")?;
+            }
+            SegAction::Endpoint { id, snapshot } => {
+                let truncated = snapshot.pcm_truncated;
+                events
+                    .send(Wire::Ui(UiEvent::Endpoint {
+                        id,
+                        start_sample: snapshot.start_sample,
+                        end_sample: snapshot.end_sample,
+                        provisional: snapshot.provisional.clone(),
+                        truncated,
+                    }))
+                    .map_err(|_| "UI closed")?;
+                let reason = if truncated {
+                    Some("PCM window truncated; required final text unavailable".to_owned())
+                } else {
+                    finals.submit(id, snapshot).err()
+                };
+                if let Some(reason) = reason {
+                    let _ = events.send(Wire::Ui(UiEvent::Incomplete {
+                        id,
+                        reason: reason.clone(),
+                    }));
+                    return Err(reason);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct OrderedFinals {
+    pub(super) next: u64,
+    pub(super) waiting: BTreeMap<u64, Option<String>>,
+    pub(super) segments: u64,
+    pub(super) bytes: u64,
+}
+
+impl OrderedFinals {
+    pub(super) fn complete(
+        &mut self,
+        id: u64,
+        text: Option<String>,
+        output: &mut Option<File>,
+    ) -> Result<(), String> {
+        if id < self.next || self.waiting.contains_key(&id) {
+            return Ok(());
+        }
+        if self.waiting.len() >= 3 {
+            return Err("final-result ordering bound exceeded".into());
+        }
+        self.waiting.insert(id, text);
+        while let Some(text) = self.waiting.remove(&self.next) {
+            self.next += 1;
+            if let Some(text) = text.filter(|t| !t.is_empty()) {
+                self.segments += 1;
+                self.bytes += text.len() as u64 + 1;
+                if let Some(file) = output {
+                    writeln!(file, "{text}")
+                        .and_then(|()| file.flush())
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

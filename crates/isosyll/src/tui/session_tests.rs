@@ -1,0 +1,138 @@
+//! Worker lifecycle, queue-bound, and final-text ordering witnesses.
+
+use super::*;
+use crate::tui::create;
+use std::time::Duration;
+
+fn snapshot() -> CommitSnapshot {
+    CommitSnapshot {
+        provisional: String::new(),
+        pcm: vec![0],
+        pcm_truncated: false,
+        start_sample: 0,
+        end_sample: 1,
+        forced_advances: 0,
+    }
+}
+
+#[test]
+fn delayed_refinement_accepts_two_then_reports_overload_and_orders_empty_finals() {
+    let (events_tx, events) = bounded(16);
+    let (release_tx, release) = bounded(2);
+    let (queue, handle) = final_worker(events_tx, Arc::new(AtomicBool::new(false)), move |_| {
+        release.recv().expect("release");
+        Ok((String::new(), 1.0))
+    });
+    queue.submit(0, snapshot()).expect("first");
+    queue.submit(1, snapshot()).expect("second");
+    assert!(queue
+        .submit(2, snapshot())
+        .expect_err("overload")
+        .contains("overloaded"));
+    release_tx.send(()).expect("release0");
+    release_tx.send(()).expect("release1");
+    drop(queue);
+    let mut ids = Vec::new();
+    while let Ok(message) = events.recv_timeout(Duration::from_secs(2)) {
+        match message {
+            Wire::Ui(UiEvent::Final { id, text, .. }) => {
+                assert!(text.is_empty());
+                ids.push(id);
+            }
+            Wire::RefinerDone => break,
+            _ => {}
+        }
+    }
+    handle.join().expect("worker");
+    assert_eq!(ids, [0, 1]);
+}
+
+#[test]
+fn errors_and_cancel_close_each_accepted_job_once() {
+    for cancelled in [false, true] {
+        let (tx, rx) = bounded(16);
+        let (queue, handle) = final_worker(tx, Arc::new(AtomicBool::new(cancelled)), |_| {
+            Err("fake delayed error".into())
+        });
+        queue.submit(0, snapshot()).expect("accepted");
+        drop(queue);
+        handle.join().expect("worker");
+        assert_eq!(
+            rx.try_iter()
+                .filter(|event| matches!(event, Wire::Ui(UiEvent::Incomplete { id: 0, .. })))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn ordered_output_skips_empty_and_incomplete_without_losing_later_finals() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("transcript.txt");
+    let mut output = create(Some(&path)).expect("output");
+    let mut ordered = OrderedFinals::default();
+    ordered
+        .complete(2, Some("LAST".into()), &mut output)
+        .expect("later");
+    ordered
+        .complete(0, Some(String::new()), &mut output)
+        .expect("empty");
+    ordered.complete(1, None, &mut output).expect("incomplete");
+    ordered
+        .complete(2, Some("DUPLICATE".into()), &mut output)
+        .expect("duplicate");
+    assert_eq!(std::fs::read_to_string(path).expect("read"), "LAST\n");
+    assert_eq!(ordered.next, 3);
+}
+
+#[test]
+fn cancellation_during_refinement_cannot_publish_late_text() {
+    let (tx, rx) = bounded(16);
+    let (started_tx, started) = bounded(1);
+    let (release_tx, release) = bounded(1);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (queue, handle) = final_worker(tx, Arc::clone(&cancel), move |_| {
+        started_tx.send(()).expect("started");
+        release.recv().expect("release");
+        Ok(("LATE".into(), 1.0))
+    });
+    queue.submit(0, snapshot()).expect("accepted");
+    started.recv().expect("running");
+    cancel.store(true, Ordering::Release);
+    release_tx.send(()).expect("release");
+    drop(queue);
+    handle.join().expect("worker");
+    let messages: Vec<_> = rx.try_iter().collect();
+    assert!(!messages
+        .iter()
+        .any(|m| matches!(m, Wire::Ui(UiEvent::Final { .. }))));
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| matches!(m, Wire::Ui(UiEvent::Incomplete { id: 0, .. })))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn panicked_refiner_closes_accepted_jobs_instead_of_hanging() {
+    let (tx, rx) = bounded(16);
+    let (queue, handle) = final_worker(tx, Arc::new(AtomicBool::new(false)), |_| {
+        panic!("fake refiner panic")
+    });
+    queue.submit(0, snapshot()).expect("first");
+    queue.submit(1, snapshot()).expect("second");
+    drop(queue);
+    handle.join().expect("caught panic");
+    let messages: Vec<_> = rx.try_iter().collect();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| matches!(m, Wire::Ui(UiEvent::Incomplete { .. })))
+            .count(),
+        2
+    );
+    assert!(messages.iter().any(|m| matches!(m, Wire::RefinerDone)));
+}

@@ -1,0 +1,609 @@
+//! Bounded display state. Complete final-text persistence belongs to the session orchestrator.
+
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::cadence::UiTimingSnapshot;
+use super::scheduler::PowerMode;
+use super::telemetry::SignalSnapshot;
+use crate::monitor::{ResourceView, SavedSession};
+use crate::sleep::SleepStats;
+
+pub const MAX_SEGMENTS: usize = 2_000;
+pub const MAX_HISTORY_BYTES: usize = 4 * 1_024 * 1_024;
+pub const MAX_SPECTRUM_ROWS: usize = 24;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceState {
+    Listening,
+    Paused,
+    Draining,
+    Finished,
+    Cancelled,
+    Failed,
+}
+
+impl SourceState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Listening => "LISTENING",
+            Self::Paused => "PAUSED",
+            Self::Draining => "DRAINING",
+            Self::Finished => "FINISHED",
+            Self::Cancelled => "CANCELLED",
+            Self::Failed => "FAILED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TuiPhase {
+    Provisional,
+    Pending,
+    Final,
+    Incomplete,
+}
+
+#[derive(Debug, Clone)]
+pub struct Segment {
+    pub id: u64,
+    pub start_sample: u64,
+    pub end_sample: u64,
+    pub text: String,
+    pub stable_prefix_bytes: usize,
+    pub revisions: u64,
+    pub phase: TuiPhase,
+    pub note: String,
+}
+
+impl Segment {
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            start_sample: 0,
+            end_sample: 0,
+            text: String::new(),
+            stable_prefix_bytes: 0,
+            revisions: 0,
+            phase: TuiPhase::Provisional,
+            note: String::new(),
+        }
+    }
+
+    fn update_text(&mut self, text: String) {
+        let text = bounded_text(text, MAX_HISTORY_BYTES / 2);
+        if text != self.text {
+            if !self.text.is_empty() {
+                self.revisions += 1;
+            }
+            self.stable_prefix_bytes = common_prefix_bytes(&self.text, &text);
+            self.text = text;
+        }
+    }
+}
+
+/// Lexical stability is a display comparison, not an acoustic probability.
+pub fn common_prefix_bytes(a: &str, b: &str) -> usize {
+    a.graphemes(true)
+        .zip(b.graphemes(true))
+        .take_while(|(a, b)| a == b)
+        .map(|(_, b)| b.len())
+        .sum()
+}
+
+fn bounded_text(value: String, maximum: usize) -> String {
+    if value.len() <= maximum {
+        return value;
+    }
+    let mut end = maximum.saturating_sub(" … [display clipped]".len());
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{} … [display clipped]", &value[..end])
+}
+
+pub enum UiEvent {
+    Partial {
+        id: u64,
+        text: String,
+    },
+    Endpoint {
+        id: u64,
+        start_sample: u64,
+        end_sample: u64,
+        provisional: String,
+        truncated: bool,
+    },
+    Final {
+        id: u64,
+        text: String,
+        wall_ms: f64,
+    },
+    Incomplete {
+        id: u64,
+        reason: String,
+    },
+    State(SourceState),
+    Warning(String),
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Metrics {
+    pub process_cpu_percent: Option<f64>,
+    pub rss_bytes: Option<u64>,
+    pub package_idle_wakeups: Option<u64>,
+    pub interrupt_wakeups: Option<u64>,
+    pub chunk_p50_ms: f64,
+    pub chunk_p95_ms: f64,
+    pub live_decode_calls: u64,
+    pub refinement_ms: f64,
+    /// Input frames awaiting ingestion; the input format supplies their sample rate.
+    pub backlog: usize,
+    pub endpoint_remaining_ms: Option<u64>,
+    pub queued_refinements: usize,
+    pub draws: u64,
+    /// Normalized source sample clock, independent of pause time and wall time.
+    pub audio_samples: u64,
+    /// Age since publication by the live worker; not capture-to-text latency.
+    pub source_age_ms: Option<f64>,
+    pub ui_timing: UiTimingSnapshot,
+}
+
+pub struct App {
+    pub source: String,
+    pub input_format: String,
+    pub model: String,
+    pub build: String,
+    pub power: PowerMode,
+    pub no_color: bool,
+    pub true_color: bool,
+    pub state: SourceState,
+    /// Source IDs stay ascending; rendering reads newest first independently of delivery order.
+    pub history: VecDeque<Segment>,
+    pub evicted: u64,
+    pub frozen: bool,
+    pub spectrum: bool,
+    pub help: bool,
+    pub follow: bool,
+    /// Visual-line offset from the newest transcript entry toward older entries.
+    pub scroll: usize,
+    pub warning: String,
+    pub signal: SignalSnapshot,
+    pub spectrum_rows: VecDeque<Vec<f32>>,
+    pub metrics: Metrics,
+    pub refresh_fps: u64,
+    pub transcript_epoch: u64,
+    pub resources: ResourceView,
+    pub resource_history: bool,
+    pub saved_sessions: Vec<SavedSession>,
+    /// Zero is the current session; saved sessions use one-based indices.
+    pub saved_selected: usize,
+    pub saved_resources: Option<ResourceView>,
+    pub history_loading: bool,
+    pub configured_workers: usize,
+    pub sleep: SleepStats,
+    evicted_through: Option<u64>,
+    empty_resources: ResourceView,
+    transcript_scroll_limit: Cell<Option<usize>>,
+}
+
+impl App {
+    pub fn new(
+        source: String,
+        input_format: String,
+        model: String,
+        build: String,
+        power: PowerMode,
+        no_color: bool,
+    ) -> Self {
+        let true_color = std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit");
+        Self {
+            source,
+            input_format,
+            model,
+            build,
+            power,
+            no_color,
+            true_color,
+            state: SourceState::Listening,
+            history: VecDeque::new(),
+            evicted: 0,
+            frozen: false,
+            spectrum: false,
+            help: false,
+            follow: true,
+            scroll: 0,
+            warning: String::new(),
+            signal: SignalSnapshot::default(),
+            spectrum_rows: VecDeque::new(),
+            metrics: Metrics::default(),
+            refresh_fps: power.active_fps(),
+            transcript_epoch: 0,
+            resources: ResourceView::default(),
+            resource_history: false,
+            saved_sessions: Vec::new(),
+            saved_selected: 0,
+            saved_resources: None,
+            history_loading: false,
+            configured_workers: 1,
+            sleep: SleepStats::default(),
+            evicted_through: None,
+            empty_resources: ResourceView::default(),
+            transcript_scroll_limit: Cell::new(None),
+        }
+    }
+
+    pub fn toggle_resources(&mut self) {
+        self.resource_history = !self.resource_history;
+    }
+
+    /// Selection never reads the filesystem; the orchestrator submits this path to its loader.
+    pub fn select_resource_session(&mut self, delta: i32) -> Option<PathBuf> {
+        let next = if delta < 0 {
+            self.saved_selected
+                .saturating_sub(delta.unsigned_abs() as usize)
+        } else {
+            self.saved_selected.saturating_add(delta as usize)
+        }
+        .min(self.saved_sessions.len());
+        if next != self.saved_selected {
+            self.saved_selected = next;
+            self.saved_resources = None;
+            self.history_loading = next > 0;
+        }
+        self.selected_resource_path()
+    }
+
+    pub fn selected_resource_path(&self) -> Option<PathBuf> {
+        self.saved_selected
+            .checked_sub(1)
+            .and_then(|index| self.saved_sessions.get(index))
+            .map(|session| session.path.clone())
+    }
+
+    pub fn set_saved_sessions(&mut self, sessions: Vec<SavedSession>) {
+        let selected = self
+            .saved_selected
+            .checked_sub(1)
+            .and_then(|index| self.saved_sessions.get(index))
+            .map(|session| session.id.clone());
+        self.saved_sessions = sessions;
+        self.saved_selected = selected
+            .and_then(|id| {
+                self.saved_sessions
+                    .iter()
+                    .position(|session| session.id == id)
+                    .map(|index| index + 1)
+            })
+            .unwrap_or(0);
+        if self.saved_selected == 0 {
+            self.saved_resources = None;
+            self.history_loading = false;
+        }
+    }
+
+    pub fn show_resources(&self) -> &ResourceView {
+        if self.saved_selected > 0 {
+            self.saved_resources
+                .as_ref()
+                .unwrap_or(&self.empty_resources)
+        } else {
+            &self.resources
+        }
+    }
+
+    fn segment_mut(&mut self, id: u64) -> &mut Segment {
+        let index = self.history.iter().position(|row| row.id == id);
+        match index {
+            Some(index) => &mut self.history[index],
+            None => {
+                let index = self
+                    .history
+                    .iter()
+                    .position(|row| row.id > id)
+                    .unwrap_or(self.history.len());
+                self.history.insert(index, Segment::new(id));
+                &mut self.history[index]
+            }
+        }
+    }
+
+    pub fn apply(&mut self, event: UiEvent) -> bool {
+        let id = match &event {
+            UiEvent::Partial { id, .. }
+            | UiEvent::Endpoint { id, .. }
+            | UiEvent::Final { id, .. }
+            | UiEvent::Incomplete { id, .. } => Some(*id),
+            UiEvent::State(_) | UiEvent::Warning(_) => None,
+        };
+        if id.is_some_and(|id| self.evicted_through.is_some_and(|through| id <= through)) {
+            return false;
+        }
+        match event {
+            UiEvent::Partial { id, text } => {
+                if text.is_empty() && !self.history.iter().any(|row| row.id == id) {
+                    return false;
+                }
+                let row = self.segment_mut(id);
+                if row.phase != TuiPhase::Provisional || row.text == text {
+                    return false;
+                }
+                row.update_text(text);
+            }
+            UiEvent::Endpoint {
+                id,
+                start_sample,
+                end_sample,
+                provisional,
+                truncated,
+            } => {
+                let row = self.segment_mut(id);
+                if matches!(row.phase, TuiPhase::Final | TuiPhase::Incomplete) {
+                    return false;
+                }
+                row.start_sample = start_sample;
+                row.end_sample = end_sample;
+                row.update_text(provisional);
+                row.phase = if truncated {
+                    TuiPhase::Incomplete
+                } else {
+                    TuiPhase::Pending
+                };
+                if truncated {
+                    row.note = "PCM window truncated; provisional text only".into();
+                }
+            }
+            UiEvent::Final { id, text, wall_ms } => {
+                let row = self.segment_mut(id);
+                if matches!(row.phase, TuiPhase::Final | TuiPhase::Incomplete) {
+                    return false;
+                }
+                row.update_text(text);
+                row.phase = TuiPhase::Final;
+                self.metrics.refinement_ms = wall_ms;
+            }
+            UiEvent::Incomplete { id, reason } => {
+                let row = self.segment_mut(id);
+                if row.phase == TuiPhase::Final {
+                    return false;
+                }
+                row.phase = TuiPhase::Incomplete;
+                row.note = bounded_text(reason, 4_096);
+            }
+            UiEvent::State(state) => {
+                if self.state == state {
+                    return false;
+                }
+                self.state = state;
+            }
+            UiEvent::Warning(warning) => {
+                let warning = bounded_text(warning, 4_096);
+                if self.warning == warning {
+                    return false;
+                }
+                self.warning = warning;
+            }
+        }
+        if id.is_some() {
+            self.transcript_epoch = self.transcript_epoch.wrapping_add(1);
+            self.invalidate_transcript_layout();
+        }
+        self.enforce_history_limit();
+        true
+    }
+
+    pub fn history_bytes(&self) -> usize {
+        self.history
+            .iter()
+            .map(|r| r.text.len() + r.note.len())
+            .sum()
+    }
+
+    fn enforce_history_limit(&mut self) {
+        let mut bytes = self.history_bytes();
+        while self.history.len() > MAX_SEGMENTS || bytes > MAX_HISTORY_BYTES {
+            if let Some(row) = self.history.pop_front() {
+                bytes -= row.text.len() + row.note.len();
+                self.evicted_through =
+                    Some(self.evicted_through.map_or(row.id, |id| id.max(row.id)));
+                self.evicted += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub fn push_spectrum(&mut self, bins: &[f32]) {
+        if self.spectrum_rows.len() == MAX_SPECTRUM_ROWS {
+            self.spectrum_rows.pop_front();
+        }
+        self.spectrum_rows
+            .push_back(bins.iter().copied().take(128).collect());
+    }
+
+    pub fn mark_all_incomplete(&mut self, reason: &str) {
+        self.transcript_epoch = self.transcript_epoch.wrapping_add(1);
+        self.invalidate_transcript_layout();
+        for row in &mut self.history {
+            if matches!(row.phase, TuiPhase::Provisional | TuiPhase::Pending) {
+                row.phase = TuiPhase::Incomplete;
+                row.note = bounded_text(reason.to_owned(), 4_096);
+            }
+        }
+        self.enforce_history_limit();
+    }
+
+    /// Existing key routing supplies positive PageUp and negative PageDown.
+    pub fn scroll_page(&mut self, delta: i32, height: usize) {
+        let amount = height.max(1).saturating_mul(delta.unsigned_abs() as usize);
+        let limit = self.transcript_scroll_limit.get().unwrap_or(usize::MAX);
+        let current = self.scroll.min(limit);
+        self.scroll = if delta < 0 {
+            current.saturating_add(amount).min(limit)
+        } else {
+            current.saturating_sub(amount)
+        };
+        self.follow = self.scroll == 0;
+    }
+
+    fn invalidate_transcript_layout(&mut self) {
+        if let Some(limit) = self.transcript_scroll_limit.take() {
+            self.scroll = self.scroll.min(limit);
+        }
+    }
+
+    /// UI-only layout cache; discovering the end does not mutate transcript content.
+    pub(super) fn transcript_scroll_limit(&self) -> Option<usize> {
+        self.transcript_scroll_limit.get()
+    }
+
+    pub(super) fn cache_transcript_scroll_limit(&self, limit: Option<usize>) {
+        self.transcript_scroll_limit.set(limit);
+    }
+
+    pub fn follow(&mut self) {
+        self.follow = true;
+        self.scroll = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub fn example() -> App {
+        let mut app = App::new(
+            "Built-in microphone".into(),
+            "48,000 Hz · stereo · f32".into(),
+            "v4.2.0 · live c4 / commit c16 B16".into(),
+            "aarch64 · NEON · test-build".into(),
+            PowerMode::Auto,
+            false,
+        );
+        app.true_color = true;
+        app
+    }
+
+    #[test]
+    fn resource_selection_is_bounded_and_survives_saved_list_refresh() {
+        let mut app = example();
+        let saved = |name: &str| SavedSession {
+            id: name.into(),
+            path: format!("{name}.jsonl").into(),
+            ..Default::default()
+        };
+        app.set_saved_sessions(vec![saved("one"), saved("two")]);
+        assert_eq!(
+            app.select_resource_session(i32::MAX),
+            Some("two.jsonl".into())
+        );
+        assert!(app.history_loading);
+        app.set_saved_sessions(vec![saved("two"), saved("one")]);
+        assert_eq!(app.saved_selected, 1);
+        assert_eq!(app.selected_resource_path(), Some("two.jsonl".into()));
+        app.set_saved_sessions(vec![saved("one")]);
+        assert_eq!(app.saved_selected, 0);
+        assert!(!app.history_loading);
+        assert_eq!(app.select_resource_session(i32::MIN), None);
+        app.toggle_resources();
+        assert!(app.resource_history);
+        app.toggle_resources();
+        assert!(!app.resource_history);
+    }
+
+    #[test]
+    fn revisions_are_grapheme_safe_and_finals_are_immutable() {
+        assert_eq!(
+            common_prefix_bytes("cafe\u{301} 猫", "cafe\u{301} 犬"),
+            "cafe\u{301} ".len()
+        );
+        let mut app = example();
+        app.apply(UiEvent::Partial {
+            id: 0,
+            text: "HELLO CAT".into(),
+        });
+        app.apply(UiEvent::Partial {
+            id: 0,
+            text: "HELLO WORLD".into(),
+        });
+        assert_eq!(app.history[0].stable_prefix_bytes, 6);
+        assert_eq!(app.history[0].revisions, 1);
+        app.apply(UiEvent::Final {
+            id: 0,
+            text: "HELLO WORLD".into(),
+            wall_ms: 12.0,
+        });
+        assert!(!app.apply(UiEvent::Final {
+            id: 0,
+            text: "WRONG".into(),
+            wall_ms: 99.0
+        }));
+        assert_eq!(app.history[0].text, "HELLO WORLD");
+    }
+
+    #[test]
+    fn truncation_remains_explicitly_incomplete() {
+        let mut app = example();
+        app.apply(UiEvent::Endpoint {
+            id: 0,
+            start_sample: 0,
+            end_sample: 640_001,
+            provisional: "PROVISIONAL".into(),
+            truncated: true,
+        });
+        assert_eq!(app.history[0].phase, TuiPhase::Incomplete);
+        assert!(!app.apply(UiEvent::Final {
+            id: 0,
+            text: "CLAIMED FINAL".into(),
+            wall_ms: 0.0
+        }));
+    }
+
+    #[test]
+    fn display_clipping_keeps_the_stability_split_on_a_character_boundary() {
+        let mut row = Segment::new(0);
+        let prefix = "a".repeat(MAX_HISTORY_BYTES / 2);
+        row.update_text(format!("{prefix}猫"));
+        row.update_text(format!("{prefix}犬"));
+        assert!(row.text.is_char_boundary(row.stable_prefix_bytes));
+        assert_eq!(row.revisions, 0); // Both inputs have the same clipped display text.
+    }
+
+    #[test]
+    fn display_limits_and_scrolling_do_not_need_complete_output_in_memory() {
+        let mut app = example();
+        for id in 0..2_010 {
+            app.apply(UiEvent::Final {
+                id,
+                text: format!("segment {id}"),
+                wall_ms: 0.0,
+            });
+        }
+        assert_eq!(app.history.len(), MAX_SEGMENTS);
+        assert_eq!(app.evicted, 10);
+        assert!(!app.apply(UiEvent::Partial {
+            id: 0,
+            text: "RESURRECTED".into()
+        }));
+        assert_eq!(app.history.len(), MAX_SEGMENTS);
+        for id in 2_010..2_014 {
+            app.apply(UiEvent::Final {
+                id,
+                text: "猫".repeat(MAX_HISTORY_BYTES / 3),
+                wall_ms: 0.0,
+            });
+        }
+        assert!(app.history_bytes() <= MAX_HISTORY_BYTES);
+        app.scroll_page(-1, 20);
+        assert!(!app.follow);
+        app.follow();
+        assert_eq!(app.scroll, 0);
+        for _ in 0..100 {
+            app.push_spectrum(&[0.5; 64]);
+        }
+        assert_eq!(app.spectrum_rows.len(), MAX_SPECTRUM_ROWS);
+    }
+}

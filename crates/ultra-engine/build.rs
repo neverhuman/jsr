@@ -26,6 +26,63 @@ fn main() {
     };
     println!("cargo:rustc-env=ULTRA_ENGINE_GIT_COMMIT={commit}");
     println!("cargo:rustc-env=ULTRA_ENGINE_GIT_DIRTY={dirty}");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let compiler = Command::new(rustc)
+        .arg("-vV")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let line = |prefix: &str| {
+        compiler
+            .lines()
+            .find_map(|s| s.strip_prefix(prefix))
+            .unwrap_or("unknown")
+            .to_owned()
+    };
+    let flags = std::env::var("CARGO_ENCODED_RUSTFLAGS")
+        .map(|s| s.replace('\u{1f}', " "))
+        .or_else(|_| std::env::var("RUSTFLAGS"))
+        .unwrap_or_default();
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "unknown".into());
+    for (key, value) in [
+        (
+            "COMPILER",
+            compiler.lines().next().unwrap_or("unknown").to_owned(),
+        ),
+        ("LLVM", line("LLVM version: ")),
+        (
+            "TARGET",
+            std::env::var("TARGET").unwrap_or_else(|_| "unknown".into()),
+        ),
+        ("FLAGS", flags),
+        ("PROFILE", profile.clone()),
+        (
+            "LTO",
+            std::env::var("CARGO_PROFILE_RELEASE_LTO")
+                .unwrap_or_else(|_| if profile == "release" { "thin" } else { "off" }.into()),
+        ),
+        (
+            "PGO",
+            std::env::var("ISOSYLL_PGO_ID").unwrap_or_else(|_| "none".into()),
+        ),
+    ] {
+        println!(
+            "cargo:rustc-env=ULTRA_ENGINE_BUILD_{key}={}",
+            value.replace(['\n', '\r'], " ")
+        );
+    }
+    for key in [
+        "RUSTC",
+        "RUSTDOC",
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_PROFILE_RELEASE_LTO",
+        "ISOSYLL_PGO_ID",
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
     if let Some(gd) = git(&["rev-parse", "--absolute-git-dir"]) {
         for f in ["HEAD", "logs/HEAD", "index"] {
             println!("cargo:rerun-if-changed={gd}/{f}");
