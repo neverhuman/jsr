@@ -13,10 +13,13 @@ use std::str::FromStr;
 use super::render::EncoderMetric;
 use super::theme::{ColormapKind, ThemeKind};
 use super::tiers::{ViewMode, VisualTier, WaterfallMode, WaveGlyph};
+use super::voice_macros::{CustomMatch, VoiceMacroBank};
+use ultra_personal::RateBucket;
 
 #[path = "voice_vocab.rs"]
 mod vocab;
 
+pub(crate) use vocab::resolve_builtin_phrase;
 use vocab::{
     is_two_word_prefix, match_command_at, match_single_word_or_fuzzy, match_two_words,
     match_wake_prefix, tokenize_voice,
@@ -115,6 +118,7 @@ pub enum VoiceAction {
     NextTheme,
     SetColormap(ColormapKind),
     NextColormap,
+    CycleHeatMap,
     SetWaterfall(WaterfallMode),
     SetWaveGlyph(WaveGlyph),
     ToggleSpectrum,
@@ -152,6 +156,12 @@ pub enum VoiceAction {
     TrainKeep,
     TrainRedo,
     TrainSkip,
+    TrainSetRate(RateBucket),
+    TrainAdjustHangover(i32),
+    TrainToggleMicInfo,
+    RunPathMacro(usize),
+    StartCustomTour(usize),
+    ReloadMacros,
 }
 
 /// Recorded fired voice command for the live Voice Pilot HUD and latency telemetry.
@@ -184,6 +194,7 @@ pub struct VoiceRouter {
     last_fired_ms: BTreeMap<String, u64>,
     pub recent: VecDeque<VoiceCommandEvent>,
     pub last_heard: String,
+    pub macros: VoiceMacroBank,
 }
 
 impl VoiceRouter {
@@ -327,6 +338,15 @@ impl VoiceRouter {
                     }
                     break;
                 }
+                if let Some((action, span)) = self.match_custom_action(words, after_wake) {
+                    let spoken = words[idx..after_wake + span].join(" ");
+                    idx = after_wake + span;
+                    self.consumed_words = idx;
+                    if let Some(ev) = self.emit(spoken, action, now_ms) {
+                        out.push(ev);
+                    }
+                    continue;
+                }
                 if let Some((action, span)) =
                     match_command_at(words, after_wake, in_train, is_final)
                 {
@@ -351,7 +371,17 @@ impl VoiceRouter {
                 continue;
             }
 
-            // PILOT mode: instant single-word & 2-word streaming match.
+            // PILOT mode: custom voice_macros.toml triggers first, then instant 2-word & 1-word match.
+            if let Some((action, span)) = self.match_custom_action(words, idx) {
+                let spoken = words[idx..idx + span].join(" ");
+                self.pending_prefix = None;
+                idx += span;
+                self.consumed_words = idx;
+                if let Some(ev) = self.emit(spoken, action, now_ms) {
+                    out.push(ev);
+                }
+                continue;
+            }
             if idx + 1 < words.len() {
                 if let Some(action) = match_two_words(&words[idx], &words[idx + 1]) {
                     let spoken = format!("{} {}", words[idx], words[idx + 1]);
@@ -400,6 +430,16 @@ impl VoiceRouter {
             }
         }
         out
+    }
+
+    fn match_custom_action(&self, words: &[String], idx: usize) -> Option<(VoiceAction, usize)> {
+        let (matched, span) = self.macros.match_at(words, idx)?;
+        let action = match matched {
+            CustomMatch::Path(i) => VoiceAction::RunPathMacro(i),
+            CustomMatch::Tour(i) => VoiceAction::StartCustomTour(i),
+            CustomMatch::Alias(target) => resolve_builtin_phrase(&target)?,
+        };
+        Some((action, span))
     }
 
     fn emit(

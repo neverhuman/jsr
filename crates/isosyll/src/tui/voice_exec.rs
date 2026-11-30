@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use super::app::App;
+use super::heatmap::HeatMapMode;
 use super::render::EncoderMetric;
 use super::sanitize::osc52_sequence;
 use super::scheduler::Scheduler;
@@ -9,6 +10,7 @@ use super::terminal::TerminalGuard;
 use super::theme::{ColormapKind, ThemeKind};
 use super::tiers::{ViewMode, VisualTier, WaterfallMode, WaveGlyph};
 use super::voice::{VoiceAction, VoiceCommandEvent, VoiceMode};
+use super::voice_macros::VoiceMacroBank;
 use crate::monitor::{HistoryLoader, HistoryRequest};
 
 pub const MAX_VOICE_UNDO: usize = 16;
@@ -20,6 +22,7 @@ pub struct VoiceUndoState {
     pub requested_tier: VisualTier,
     pub theme: ThemeKind,
     pub colormap: ColormapKind,
+    pub heatmap_mode: HeatMapMode,
     pub waterfall_mode: WaterfallMode,
     pub wave_glyph: WaveGlyph,
     pub spectrum: bool,
@@ -37,6 +40,7 @@ impl VoiceUndoState {
             requested_tier: app.governor.requested,
             theme: app.theme,
             colormap: app.colormap,
+            heatmap_mode: app.heatmap_mode,
             waterfall_mode: app.waterfall_mode,
             wave_glyph: app.wave_glyph,
             spectrum: app.spectrum,
@@ -52,6 +56,7 @@ impl VoiceUndoState {
         app.governor.set_requested(self.requested_tier);
         app.theme = self.theme;
         app.colormap = self.colormap;
+        app.heatmap_mode = self.heatmap_mode;
         app.waterfall_mode = self.waterfall_mode;
         app.wave_glyph = self.wave_glyph;
         app.spectrum = self.spectrum;
@@ -69,7 +74,7 @@ impl VoiceUndoState {
 mod scenes;
 pub(super) use scenes::tick_choreography;
 pub use scenes::Choreography;
-use scenes::{apply_scene, apply_tour_step, finish_tour, TOUR_BEAT_MS};
+use scenes::{apply_macro_phrases, apply_scene, apply_tour_step, finish_tour, TOUR_BEAT_MS};
 
 fn should_push_undo(action: VoiceAction) -> bool {
     !matches!(
@@ -92,6 +97,10 @@ fn should_push_undo(action: VoiceAction) -> bool {
             | VoiceAction::TrainKeep
             | VoiceAction::TrainRedo
             | VoiceAction::TrainSkip
+            | VoiceAction::TrainSetRate(_)
+            | VoiceAction::TrainAdjustHangover(_)
+            | VoiceAction::TrainToggleMicInfo
+            | VoiceAction::ReloadMacros
     )
 }
 
@@ -147,6 +156,7 @@ pub(super) fn execute_voice_event(
         VoiceAction::NextTheme => app.theme = app.theme.next(),
         VoiceAction::SetColormap(cm) => app.colormap = cm,
         VoiceAction::NextColormap => app.colormap = app.colormap.next(),
+        VoiceAction::CycleHeatMap => app.heatmap_mode = app.heatmap_mode.next(),
         VoiceAction::SetWaterfall(mode) => app.waterfall_mode = mode,
         VoiceAction::SetWaveGlyph(glyph) => app.wave_glyph = glyph,
         VoiceAction::ToggleSpectrum => app.spectrum = !app.spectrum,
@@ -299,8 +309,7 @@ pub(super) fn execute_voice_event(
         VoiceAction::ScrollNewer => app.scroll_page(1, 10),
         VoiceAction::ScrollTop => app.follow(),
         VoiceAction::SnapshotSvg => {
-            let buf = terminal.terminal_mut().current_buffer_mut().clone();
-            match super::export::save_svg_snapshot(&buf) {
+            match super::showcase::save_snapshot(terminal, app) {
                 Ok(path) => {
                     app.snapshot_flash_until_ms = Some(app.now_ms.saturating_add(260));
                     app.set_toast(format!("◉ Snapshot SVG → {}", path.display()));
@@ -385,6 +394,75 @@ pub(super) fn execute_voice_event(
             if let Some(train) = app.train.as_mut() {
                 let _ = train.skip_top(now);
             }
+        }
+        VoiceAction::TrainSetRate(bucket) => {
+            if let Some(train) = app.train.as_mut() {
+                while train.target_rate() != bucket {
+                    if train.cycle_target_rate() == bucket {
+                        break;
+                    }
+                }
+                let ms = train.hangover_ms();
+                app.set_toast(format!(
+                    "◎ Train rate → {} (hangover {ms} ms)",
+                    bucket.display_badge()
+                ));
+                return;
+            }
+        }
+        VoiceAction::TrainAdjustHangover(delta) => {
+            if let Some(train) = app.train.as_mut() {
+                let ms = train.adjust_hangover_ms(delta);
+                app.set_toast(format!("◎ Train hangover → {ms} ms"));
+                return;
+            }
+        }
+        VoiceAction::TrainToggleMicInfo => {
+            app.train_profile_overlay = !app.train_profile_overlay;
+        }
+        VoiceAction::RunPathMacro(idx) => {
+            if let Some(path) = app.voice.macros.paths.get(idx).cloned() {
+                let n = apply_macro_phrases(app, &path.steps);
+                app.set_toast(format!("◉ {} ({n} steps)", path.label));
+                return;
+            }
+        }
+        VoiceAction::StartCustomTour(idx) => {
+            if let Some(tour) = app.voice.macros.tours.get(idx).cloned() {
+                app.spotlight = false;
+                app.voice_choreo = Choreography::CustomTour {
+                    tour_idx: idx,
+                    started_ms: app.now_ms,
+                    step: 0,
+                    beat_ms: tour.beat_ms,
+                    total_beats: tour.beats.len(),
+                    saved_theme: app.theme,
+                    saved_colormap: app.colormap,
+                    saved_tier: app.governor.requested,
+                };
+                if let Some(first) = tour.beats.first() {
+                    apply_macro_phrases(app, first);
+                }
+                app.set_toast(format!("✦ {} (1/{})", tour.label, tour.beats.len()));
+                return;
+            }
+        }
+        VoiceAction::ReloadMacros => {
+            let path = app.voice.macros.source_path.clone();
+            match VoiceMacroBank::load_optional(path.as_deref()) {
+                Ok(bank) => {
+                    let msg = format!(
+                        "◉ Reloaded macros ({} paths, {} tours, {} aliases)",
+                        bank.paths.len(),
+                        bank.tours.len(),
+                        bank.aliases.len()
+                    );
+                    app.voice.macros = bank;
+                    app.set_toast(msg);
+                }
+                Err(e) => app.set_toast(format!("◉ Macro reload error: {e}")),
+            }
+            return;
         }
     }
 

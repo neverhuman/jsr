@@ -412,6 +412,10 @@ impl TrainerLogMel {
     pub fn frames_emitted(&self) -> u64 {
         self.frames_emitted
     }
+    /// Exact accepted sample count, including the unfinished frame tail after compaction.
+    pub fn samples_received(&self) -> u64 {
+        self.frames_emitted * HOP_SAMPLES as u64 + (self.buf.len() - self.read_pos) as u64
+    }
     pub fn retained_heap_bytes(&self) -> usize {
         self.buf.capacity() * std::mem::size_of::<f32>()
     }

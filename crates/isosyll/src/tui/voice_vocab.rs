@@ -5,6 +5,7 @@ use super::super::render::EncoderMetric;
 use super::super::theme::{ColormapKind, ThemeKind};
 use super::super::tiers::{ViewMode, VisualTier, WaterfallMode, WaveGlyph};
 use super::{VoiceAction, VoiceMode, VoiceScene};
+use ultra_personal::RateBucket;
 
 pub(super) fn match_wake_prefix(words: &[String], idx: usize) -> Option<usize> {
     let w = words[idx].as_str();
@@ -35,6 +36,30 @@ pub(super) fn match_command_at(
         return Some((VoiceAction::SetVoiceMode(VoiceMode::Pilot), 1));
     }
     if in_train {
+        if pos + 1 < words.len() {
+            match (w, words[pos + 1].as_str()) {
+                ("rate", "normal") => {
+                    return Some((VoiceAction::TrainSetRate(RateBucket::Normal), 2))
+                }
+                ("rate", "fast") => return Some((VoiceAction::TrainSetRate(RateBucket::Fast), 2)),
+                ("rate", "turbo") => {
+                    return Some((VoiceAction::TrainSetRate(RateBucket::Turbo), 2))
+                }
+                ("rate", "all") => return Some((VoiceAction::TrainSetRate(RateBucket::All), 2)),
+                ("hangover", "faster" | "shorter" | "down") => {
+                    return Some((VoiceAction::TrainAdjustHangover(-50), 2));
+                }
+                ("hangover", "slower" | "longer" | "up") => {
+                    return Some((VoiceAction::TrainAdjustHangover(50), 2));
+                }
+                ("mic", "info" | "profile" | "status") => {
+                    return Some((VoiceAction::TrainToggleMicInfo, 2));
+                }
+                _ => {}
+            }
+        } else if !is_final && matches!(w, "rate" | "hangover" | "mic") {
+            return Some((VoiceAction::NextView, 0));
+        }
         match w {
             "undo" => return Some((VoiceAction::TrainUndo, 1)),
             "keep" | "save" => return Some((VoiceAction::TrainKeep, 1)),
@@ -52,6 +77,16 @@ pub(super) fn match_command_at(
         return Some((VoiceAction::NextView, 0));
     }
     match_single_word_or_fuzzy(w).map(|action| (action, 1))
+}
+
+/// Resolve a normalized 1- or 2-word built-in phrase (used by `voice_macros.toml`).
+pub(crate) fn resolve_builtin_phrase(phrase: &str) -> Option<VoiceAction> {
+    let words = tokenize_voice(phrase);
+    match words.as_slice() {
+        [a] => match_single_word_or_fuzzy(a),
+        [a, b] => match_two_words(a, b),
+        _ => None,
+    }
 }
 
 pub(super) fn tokenize_voice(text: &str) -> Vec<String> {
@@ -111,6 +146,7 @@ pub(super) fn is_two_word_prefix(w: &str) -> bool {
             | "scroll"
             | "wake"
             | "auto"
+            | "reload"
     )
 }
 
@@ -146,6 +182,7 @@ pub(super) fn match_two_words(a: &str, b: &str) -> Option<VoiceAction> {
             .map(|v| VoiceAction::ZoomAttnHead(v - 1)),
         ("stop", "tour" | "demo" | "cycle" | "disco") => Some(VoiceAction::StopChoreography),
         ("go", "back") => Some(VoiceAction::Undo),
+        ("reload", "macros" | "paths") => Some(VoiceAction::ReloadMacros),
         _ => None,
     }
 }
@@ -188,6 +225,7 @@ fn match_single_word(w: &str) -> Option<VoiceAction> {
         "ocean" => Some(VoiceAction::SetColormap(ColormapKind::Ocean)),
         "icefire" => Some(VoiceAction::SetColormap(ColormapKind::IceFire)),
         "colormap" | "palette" => Some(VoiceAction::NextColormap),
+        "heatmap" | "confidence" => Some(VoiceAction::CycleHeatMap),
 
         // Signal & Waveform Geometry
         "sweep" | "radar" => Some(VoiceAction::SetWaterfall(WaterfallMode::Sweep)),
@@ -262,6 +300,8 @@ pub(super) fn match_single_word_or_fuzzy(w: &str) -> Option<VoiceAction> {
         ("viridis", VoiceAction::SetColormap(ColormapKind::Viridis)),
         ("plasma", VoiceAction::SetColormap(ColormapKind::Plasma)),
         ("icefire", VoiceAction::SetColormap(ColormapKind::IceFire)),
+        ("heatmap", VoiceAction::CycleHeatMap),
+        ("confidence", VoiceAction::CycleHeatMap),
         ("braille", VoiceAction::SetWaveGlyph(WaveGlyph::Braille)),
         ("spectrum", VoiceAction::ToggleSpectrum),
         ("matrix", VoiceAction::ApplyScene(VoiceScene::Matrix)),
@@ -350,6 +390,7 @@ impl VoiceAction {
             Self::NextTheme => "Next Theme".into(),
             Self::SetColormap(c) => format!("Colormap: {}", c.label()),
             Self::NextColormap => "Next Colormap".into(),
+            Self::CycleHeatMap => "Cycle Confidence Heat Map".into(),
             Self::SetWaterfall(m) => format!("Waterfall: {}", m.label()),
             Self::SetWaveGlyph(g) => format!("Wave: {}", g.label()),
             Self::ToggleSpectrum => "Toggle Spectrum".into(),
@@ -390,6 +431,13 @@ impl VoiceAction {
             Self::TrainKeep => "Train: Keep Take".into(),
             Self::TrainRedo => "Train: Redo Prompt".into(),
             Self::TrainSkip => "Train: Skip Prompt".into(),
+            Self::TrainSetRate(r) => format!("Train Rate: {}", r.display_badge()),
+            Self::TrainAdjustHangover(d) if d < 0 => "Train Hangover Faster".into(),
+            Self::TrainAdjustHangover(_) => "Train Hangover Slower".into(),
+            Self::TrainToggleMicInfo => "Train: Mic Info Overlay".into(),
+            Self::RunPathMacro(i) => format!("Custom Path #{}", i + 1),
+            Self::StartCustomTour(i) => format!("Custom Tour #{}", i + 1),
+            Self::ReloadMacros => "Reload voice_macros.toml".into(),
         }
     }
 
@@ -402,6 +450,7 @@ impl VoiceAction {
             Self::SetTheme(_) | Self::NextTheme => "THEMES",
             Self::SetColormap(_)
             | Self::NextColormap
+            | Self::CycleHeatMap
             | Self::SetWaterfall(_)
             | Self::SetWaveGlyph(_)
             | Self::ToggleSpectrum => "COLORMAPS",
@@ -421,7 +470,9 @@ impl VoiceAction {
             | Self::NextTourAct
             | Self::StartThemeCycle
             | Self::StopChoreography
-            | Self::ToggleSpotlight => "SCENES",
+            | Self::ToggleSpotlight
+            | Self::RunPathMacro(_)
+            | Self::StartCustomTour(_) => "SCENES",
             _ => "STAGECRAFT",
         }
     }

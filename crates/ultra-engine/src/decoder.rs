@@ -21,6 +21,8 @@ pub struct DecState {
     pub dec: Vec<f32>,
     pub dec_ok: bool,
     pub tokens: Vec<u32>,
+    /// Opt-in per-token quantized acoustic emission probabilities (`0..=65535`); empty when off.
+    pub token_p_q16: Vec<u16>,
     pub forced: u64,
     /// `true` iff the most recent decode step emitted at least one non-blank symbol.
     pub last_non_blank_step: bool,
@@ -35,6 +37,7 @@ impl DecState {
             dec: vec![0.0; m.arch.joiner],
             dec_ok: false,
             tokens: Vec::new(),
+            token_p_q16: Vec::new(),
             forced: 0,
             last_non_blank_step: false,
             beam: None,
@@ -83,6 +86,9 @@ pub struct DecWorkspace {
     pub(crate) beam_shortlist: Vec<(f32, usize)>,
     pub(crate) beam_ub_buf: Vec<f32>,
     pub(crate) beam_refcounts: Vec<u16>,
+    /// Opt-in flag propagated from `Engine::track_confidence` (`false` = zero hot-path overhead).
+    pub(crate) track_confidence: bool,
+    pub(crate) beam_cand_p_q16: Vec<u16>,
     pub(crate) q: QuantScratch,
 }
 
@@ -236,6 +242,13 @@ pub fn greedy_chunk(
                 if k != m.arch.blank {
                     let st = &mut *states[s];
                     st.tokens.push(k as u32);
+                    if ws.track_confidence {
+                        let row = &logits[r * v..(r + 1) * v];
+                        let mx = row[k];
+                        let lse = mx + crate::kernels::sum_exp_shifted(isa, row, mx).ln();
+                        st.token_p_q16
+                            .push(crate::confidence::quantize_prob_u16((mx - lse).exp()));
+                    }
                     st.last_non_blank_step = true;
                     st.ctx.rotate_left(1);
                     let last = st.ctx.len() - 1;

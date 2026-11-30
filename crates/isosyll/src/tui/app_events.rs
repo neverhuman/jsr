@@ -29,6 +29,7 @@ impl App {
             UiEvent::Partial { id, .. }
             | UiEvent::Endpoint { id, .. }
             | UiEvent::Final { id, .. }
+            | UiEvent::WordConfidences { id, .. }
             | UiEvent::Incomplete { id, .. } => Some(*id),
             UiEvent::State(_) | UiEvent::Warning(_) | UiEvent::CommitTrace(_) => None,
         };
@@ -80,6 +81,13 @@ impl App {
                 row.update_text(text, now_ms);
                 row.phase = TuiPhase::Final;
                 self.metrics.refinement_ms = wall_ms;
+            }
+            UiEvent::WordConfidences { id, words } => {
+                let row = self.segment_mut(id);
+                if row.words == words {
+                    return false;
+                }
+                row.words = words;
             }
             UiEvent::CommitTrace(trace) => {
                 self.last_commit = Some(trace);

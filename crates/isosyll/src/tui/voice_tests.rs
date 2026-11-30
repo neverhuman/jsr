@@ -117,3 +117,73 @@ fn voice_mode_parsing_and_cycling() {
     assert_eq!(m.cycle().cycle(), VoiceMode::Wake);
     assert_eq!(m.cycle().cycle().cycle(), VoiceMode::Off);
 }
+
+#[test]
+fn off_mode_never_intercepts_commands_wake_words_or_custom_macros() {
+    let mut r = VoiceRouter::default();
+    assert_eq!(r.mode, VoiceMode::Off);
+    assert!(!r.is_enabled());
+    r.macros = super::VoiceMacroBank::parse_toml(crate::tui::voice_macros::STARTER_TEMPLATE)
+        .expect("starter");
+    for phrase in [
+        "overdrive xray spotlight tour",
+        "isosyll pilot",
+        "pilot overdrive",
+        "iso sill skip",
+        "heatmap confidence",
+        "pitch warp keynote",
+    ] {
+        assert!(
+            r.on_partial(1, phrase, 1_000).is_empty(),
+            "Off fired on {phrase}"
+        );
+        assert!(
+            r.on_endpoint(1, phrase, 1_500).is_empty(),
+            "Off endpoint fired on {phrase}"
+        );
+        assert!(r.on_tick(2_000).is_none());
+    }
+}
+
+#[test]
+fn train_wake_mode_supports_rate_hangover_and_mic_info() {
+    let mut r = VoiceRouter::new(VoiceMode::Pilot);
+    r.held_in_train = true;
+    // Plain rapid-read prompt speech never fires even if it contains rate/hangover words.
+    assert!(r
+        .on_partial(1, "rate turbo hangover faster mic info", 1_000)
+        .is_empty());
+
+    let e1 = r.on_partial(2, "isosyll rate turbo", 2_000);
+    assert_eq!(e1.len(), 1);
+    assert_eq!(
+        e1[0].action,
+        VoiceAction::TrainSetRate(ultra_personal::RateBucket::Turbo)
+    );
+
+    let e2 = r.on_partial(3, "isosyll hangover faster", 3_000);
+    assert_eq!(e2.len(), 1);
+    assert_eq!(e2[0].action, VoiceAction::TrainAdjustHangover(-50));
+
+    let e3 = r.on_partial(4, "isosyll mic info", 4_000);
+    assert_eq!(e3.len(), 1);
+    assert_eq!(e3[0].action, VoiceAction::TrainToggleMicInfo);
+}
+
+#[test]
+fn custom_voice_macros_aliases_paths_and_tours_fire_only_when_armed() {
+    let mut r = VoiceRouter::new(VoiceMode::Pilot);
+    r.macros = super::VoiceMacroBank::parse_toml(crate::tui::voice_macros::STARTER_TEMPLATE)
+        .expect("starter");
+    let evs = r.on_partial(1, "warp pitch keynote heatmap", 1_000);
+    let actions: Vec<VoiceAction> = evs.into_iter().map(|e| e.action).collect();
+    assert_eq!(
+        actions,
+        vec![
+            VoiceAction::ApplyScene(VoiceScene::Overdrive),
+            VoiceAction::RunPathMacro(0),
+            VoiceAction::StartCustomTour(0),
+            VoiceAction::CycleHeatMap,
+        ]
+    );
+}

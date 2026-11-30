@@ -3,16 +3,17 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
 use crossbeam_channel::{bounded, Receiver, Sender};
-use ultra_engine::commit::CommitSnapshot;
+use ultra_engine::commit::{CommitSnapshot, SessionLexicalMemory};
 use ultra_engine::telemetry::{
     ArchSummary, AttentionSnapshot, BeamSnapshot, CommitTrace, KvOccupancy, LayerStat, PhaseProfile,
 };
+use ultra_engine::WordConfidence;
 
 mod source;
 pub(super) use source::source_worker;
@@ -46,7 +47,7 @@ pub(super) enum Control {
     Cancel,
 }
 
-/// Lock-free UI-to-inference visual & self-training controls (zero cost when off).
+/// Lock-free UI-to-inference visual, self-training & opt-in voice controls (zero cost when off).
 pub(super) struct TapControl {
     pub(super) tier: AtomicU8,
     pub(super) layer_stride: AtomicU8,
@@ -54,6 +55,9 @@ pub(super) struct TapControl {
     pub(super) attn_layer: AtomicU8,
     pub(super) hangover_ms: AtomicU32,
     pub(super) train_active: AtomicBool,
+    pub(super) voice_armed: AtomicBool,
+    pub(super) voice_lex_epoch: AtomicU64,
+    pub(super) voice_lexicon: Mutex<Option<SessionLexicalMemory>>,
 }
 
 impl TapControl {
@@ -64,6 +68,9 @@ impl TapControl {
             attn_layer: AtomicU8::new(0),
             hangover_ms: AtomicU32::new(600),
             train_active: AtomicBool::new(false),
+            voice_armed: AtomicBool::new(false),
+            voice_lex_epoch: AtomicU64::new(0),
+            voice_lexicon: Mutex::new(None),
         }
     }
 }
@@ -71,6 +78,7 @@ impl TapControl {
 #[derive(Clone, Default)]
 pub(super) struct Visual {
     pub(super) samples: Vec<f32>,
+    pub(super) timeline: super::timeline::TimelineBatch,
     pub(super) published_at: Option<Instant>,
     pub(super) native: NativeLevels,
     pub(super) backlog: usize,
@@ -117,13 +125,41 @@ impl Refinements {
     }
 }
 
+pub(super) struct RefineOutput {
+    pub(super) text: String,
+    pub(super) wall_ms: f64,
+    pub(super) trace: Option<CommitTrace>,
+    pub(super) words: Vec<WordConfidence>,
+}
+
+pub(super) fn refine_snapshot(
+    engine: &ultra_engine::Engine,
+    cfg: ultra_engine::commit::CommitConfig,
+    snapshot: &CommitSnapshot,
+    ws: &mut ultra_engine::Workspace,
+) -> Result<RefineOutput, String> {
+    let (text, trace, words) = ultra_engine::commit::run_commit_pcm_traced_words(
+        engine,
+        cfg,
+        &snapshot.provisional,
+        &snapshot.pcm,
+        ws,
+        true,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(RefineOutput {
+        wall_ms: trace.wall_ms,
+        text,
+        trace: Some(trace),
+        words,
+    })
+}
+
 pub(super) fn final_worker(
     events: Sender<Wire>,
     cancel: Arc<AtomicBool>,
     tap_ctrl: Arc<TapControl>,
-    mut refine: impl FnMut(&CommitSnapshot) -> Result<(String, f64, Option<CommitTrace>), String>
-        + Send
-        + 'static,
+    mut refine: impl FnMut(&CommitSnapshot) -> Result<RefineOutput, String> + Send + 'static,
 ) -> (Refinements, thread::JoinHandle<()>) {
     let (sender, jobs) = bounded::<(u64, CommitSnapshot)>(2);
     let outstanding = Arc::new(AtomicUsize::new(0));
@@ -145,9 +181,9 @@ pub(super) fn final_worker(
             if cancel.load(Ordering::Acquire) {
                 result = Err("refinement cancelled".into());
             }
-            let (event, trace, train_seg) = match result {
-                Ok((text, wall_ms, trace)) => {
-                    let trimmed = text.trim().to_owned();
+            let (event, trace, words, train_seg) = match result {
+                Ok(out) => {
+                    let trimmed = out.text.trim().to_owned();
                     let train_seg = if tap_ctrl.train_active.load(Ordering::Relaxed) {
                         Some(Wire::TrainSegment {
                             text: trimmed.clone(),
@@ -160,19 +196,23 @@ pub(super) fn final_worker(
                         UiEvent::Final {
                             id,
                             text: trimmed,
-                            wall_ms,
+                            wall_ms: out.wall_ms,
                         },
-                        trace,
+                        out.trace,
+                        out.words,
                         train_seg,
                     )
                 }
                 Err(reason) => {
                     let _ = events.send(Wire::Failure(reason.clone()));
-                    (UiEvent::Incomplete { id, reason }, None, None)
+                    (UiEvent::Incomplete { id, reason }, None, Vec::new(), None)
                 }
             };
             if let Some(trace) = trace {
                 let _ = events.send(Wire::Ui(UiEvent::CommitTrace(trace)));
+            }
+            if !words.is_empty() {
+                let _ = events.send(Wire::Ui(UiEvent::WordConfidences { id, words }));
             }
             if let Some(seg) = train_seg {
                 let _ = events.send(seg);
@@ -201,7 +241,12 @@ fn actions(
 ) -> Result<(), String> {
     for action in actions {
         match action {
-            SegAction::Partial { id, text } => {
+            SegAction::Partial { id, text, words } => {
+                if !words.is_empty() {
+                    events
+                        .send(Wire::Ui(UiEvent::WordConfidences { id, words }))
+                        .map_err(|_| "UI closed")?;
+                }
                 events
                     .send(Wire::Ui(UiEvent::Partial { id, text }))
                     .map_err(|_| "UI closed")?;

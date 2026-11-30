@@ -41,6 +41,7 @@ fn context_respects_ctx_start_after_reset() {
 fn shared_prefix_stops_at_first_divergence_across_beam_hyps() {
     let mk = |tokens: Vec<u32>| Hyp {
         tokens,
+        token_p_q16: Vec::new(),
         ctx_start: 0,
         score: 0.0,
         dec: Arc::new(Vec::new()),

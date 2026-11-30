@@ -191,7 +191,19 @@ pub(super) fn handle_key(
         KeyCode::Char('3') => app.set_tier(VisualTier::V3XRay),
         KeyCode::Char('4') => app.set_tier(VisualTier::V4Lens),
         KeyCode::Char('5') => app.set_tier(VisualTier::V5Cinema),
-        KeyCode::F(1) => app.set_view(ViewMode::Cockpit),
+        KeyCode::F(1) => {
+            app.showcase = false;
+            app.set_view(ViewMode::Cockpit);
+        }
+        KeyCode::F(9) => {
+            if app.showcase && app.view == ViewMode::Cockpit {
+                app.showcase = false;
+            } else {
+                super::showcase::enable(app);
+            }
+        }
+        KeyCode::Char('+') | KeyCode::Char('=') if app.showcase => app.timeline.zoom_in(),
+        KeyCode::Char('-') if app.showcase => app.timeline.zoom_out(),
         KeyCode::F(2) => app.set_view(ViewMode::XRay),
         KeyCode::F(3) => app.set_view(ViewMode::Lens),
         KeyCode::F(4) => app.set_view(ViewMode::Beam),
@@ -242,6 +254,56 @@ pub(super) fn handle_key(
         KeyCode::Char('C') => {
             app.colormap = app.colormap.next();
             app.set_toast(format!("Colormap → {}", app.colormap.label()));
+        }
+        KeyCode::Char('h') => {
+            app.heatmap_mode = app.heatmap_mode.next();
+            app.set_toast(format!(
+                "Confidence Heat Map → {}",
+                app.heatmap_mode.label()
+            ));
+        }
+        KeyCode::Char('W') => {
+            let path = match &app.voice.macros.source_path {
+                Some(p) => p.clone(),
+                None => super::voice_macros::VoiceMacroBank::default_path(),
+            };
+            match super::voice_macros::VoiceMacroBank::write_starter_template(&path) {
+                Ok(created) => {
+                    if let Ok(bank) =
+                        super::voice_macros::VoiceMacroBank::load_optional(Some(&path))
+                    {
+                        app.voice.macros = bank;
+                    }
+                    if created {
+                        app.set_toast(format!(
+                            "Wrote starter voice_macros.toml → {}",
+                            path.display()
+                        ));
+                    } else {
+                        app.set_toast(format!(
+                            "voice_macros.toml exists → {} ([R] reload)",
+                            path.display()
+                        ));
+                    }
+                }
+                Err(e) => app.set_toast(format!("Macro template failed: {e}")),
+            }
+        }
+        KeyCode::Char('R') => {
+            let path = app.voice.macros.source_path.clone();
+            match super::voice_macros::VoiceMacroBank::load_optional(path.as_deref()) {
+                Ok(bank) => {
+                    let msg = format!(
+                        "Reloaded voice_macros.toml ({} paths, {} tours, {} aliases)",
+                        bank.paths.len(),
+                        bank.tours.len(),
+                        bank.aliases.len()
+                    );
+                    app.voice.macros = bank;
+                    app.set_toast(msg);
+                }
+                Err(e) => app.set_toast(format!("Macro reload failed: {e}")),
+            }
         }
         KeyCode::Char('w') => {
             app.waterfall_mode = app.waterfall_mode.toggle();
@@ -296,13 +358,10 @@ pub(super) fn handle_key(
                 }
             }
         }
-        KeyCode::Char('S') => {
-            let buf = terminal.terminal_mut().current_buffer_mut().clone();
-            match super::export::save_svg_snapshot(&buf) {
-                Ok(path) => app.set_toast(format!("Saved SVG → {}", path.display())),
-                Err(e) => app.set_toast(format!("SVG export failed: {e}")),
-            }
-        }
+        KeyCode::Char('S') => match super::showcase::save_snapshot(terminal, app) {
+            Ok(path) => app.set_toast(format!("Saved SVG → {}", path.display())),
+            Err(e) => app.set_toast(format!("SVG export failed: {e}")),
+        },
         KeyCode::Char('s') => app.spectrum = !app.spectrum,
         KeyCode::Char('m') => {
             app.toggle_resources();
@@ -316,6 +375,13 @@ pub(super) fn handle_key(
             } else {
                 Some(0)
             };
+        }
+        KeyCode::Up if app.view == ViewMode::XRay => {
+            app.xray_scroll = app.xray_scroll.saturating_sub(1)
+        }
+        KeyCode::Down if app.view == ViewMode::XRay => {
+            app.xray_scroll =
+                (app.xray_scroll + 1).min(app.layer_stats.len().saturating_sub(1) as u16)
         }
         KeyCode::Up if app.view == ViewMode::Lens => {
             let max_l = app.arch.n_blocks.saturating_sub(1);

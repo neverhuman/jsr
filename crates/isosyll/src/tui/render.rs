@@ -12,6 +12,7 @@ use super::tiers::{ViewMode, VisualTier};
 
 mod beam;
 mod drawer;
+mod flow;
 mod lens;
 mod panels;
 mod resources;
@@ -100,6 +101,8 @@ fn draw_frame(
         };
     if area.width < 50 || area.height < 14 {
         draw_tiny(frame, area, app, p, cache);
+    } else if app.showcase && app.view == ViewMode::Cockpit && !app.spotlight {
+        flow::draw_flow(frame, area, app, p, lut, cache);
     } else if app.spotlight {
         let parts = Layout::default()
             .direction(Direction::Vertical)
@@ -294,7 +297,10 @@ fn draw_inspector_view(
 ) {
     let split = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+        .constraints([
+            Constraint::Min(8),
+            Constraint::Length(if area.height >= 30 { 7 } else { 4 }),
+        ])
         .split(area);
     let (title, req_tier, desc) = match app.view {
         ViewMode::XRay => (
@@ -375,3 +381,7 @@ fn state_color(app: &App, p: Palette) -> Color {
 #[cfg(test)]
 #[path = "render/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "render/inspector_tests.rs"]
+mod inspector_tests;

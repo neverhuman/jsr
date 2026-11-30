@@ -15,6 +15,7 @@ use super::session::{OrderedFinals, TapControl, Visual};
 use super::terminal::TerminalGuard;
 use super::tiers::{GovernorSample, ViewMode};
 use super::voice_exec;
+use super::voice_macros::VoiceMacroBank;
 use crate::args::TuiArgs;
 use crate::audio::AudioFormat;
 use crate::monitor::{HistoryLoader, Monitor, ResourceView, ENERGY_SCOPE};
@@ -46,7 +47,16 @@ pub(super) fn build_app(args: &TuiArgs, monitor: &Monitor) -> App {
     app.waterfall_mode = args.waterfall;
     app.no_ambient = args.no_ambient;
     app.reduced_motion = args.reduced_motion;
+    if args.showcase {
+        super::showcase::enable(&mut app);
+    }
+    if args.true_color {
+        app.true_color = true;
+    }
     app.voice.set_mode(args.voice_control);
+    if let Ok(bank) = VoiceMacroBank::load_optional(args.voice_macros.as_deref()) {
+        app.voice.macros = bank;
+    }
     app.train_cfg = TrainUiConfig {
         profile: args.profile.clone(),
         rate: args.rate,
@@ -93,6 +103,8 @@ pub(super) struct LoopHousekeeping {
     pub gov_max_write_ms: f64,
     pub gov_last_cpu_ns: Option<u64>,
     pub quiet_since_ms: Option<u64>,
+    pub last_voice_armed: bool,
+    pub last_macro_fp: u64,
 }
 
 impl LoopHousekeeping {
@@ -103,6 +115,8 @@ impl LoopHousekeeping {
             gov_max_write_ms: 0.0,
             gov_last_cpu_ns: ui_thread_cpu_ns(),
             quiet_since_ms: None,
+            last_voice_armed: false,
+            last_macro_fp: 0,
         }
     }
 
@@ -183,6 +197,21 @@ impl LoopHousekeeping {
             600
         };
         tap_ctrl.hangover_ms.store(want_hangover, Ordering::Relaxed);
+        let voice_armed = app.voice.is_enabled();
+        let macro_fp = app.voice.macros.lexical_fingerprint();
+        if voice_armed != self.last_voice_armed || (voice_armed && macro_fp != self.last_macro_fp) {
+            self.last_voice_armed = voice_armed;
+            self.last_macro_fp = macro_fp;
+            tap_ctrl.voice_armed.store(voice_armed, Ordering::Relaxed);
+            if let Ok(mut slot) = tap_ctrl.voice_lexicon.lock() {
+                *slot = if voice_armed {
+                    Some(app.voice.macros.build_voice_lexical_memory())
+                } else {
+                    None
+                };
+            }
+            tap_ctrl.voice_lex_epoch.fetch_add(1, Ordering::Release);
+        }
         if let Some(train) = app.train.as_mut() {
             match train.tick_commits(now) {
                 Ok(committed) if !committed.is_empty() => schedule.mark_input_dirty(),

@@ -28,14 +28,16 @@ pub(super) fn sample_latest(
     fft_analyses: &mut u64,
 ) {
     // Release the live worker's mailbox lock before metering, sorting, FFT, or rendering.
-    let (snapshot, mel_rows, attn_snap) = match visual.lock() {
+    let (snapshot, mel_rows, attn_snap, timeline) = match visual.lock() {
         Ok(mut value) => {
             let mel = std::mem::take(&mut value.mel_rows);
             let attn = value.attention.take();
-            (value.clone(), mel, attn)
+            let timeline = std::mem::take(&mut value.timeline);
+            (value.clone(), mel, attn, timeline)
         }
         Err(_) => return,
     };
+    app.timeline.ingest(timeline, snapshot.samples_16k);
     if !snapshot.arch.isa.is_empty() {
         app.arch = snapshot.arch.clone();
     }

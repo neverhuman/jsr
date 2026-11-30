@@ -122,12 +122,15 @@ OPTIONS:
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
     --list-devices      list input devices without opening the TUI
     --train             start directly in the F7 Self-Train rapid-read pane (opt-in capture)
-    --voice-control     enable Voice Pilot TUI driving (or --voice-control=off|pilot|wake; V cycles)
+    --voice-control     enable Voice Pilot TUI driving (default: off; --voice-control=off|pilot|wake; V cycles)
+    --voice-macros PATH custom voice_macros.toml for single-word paths, tours & aliases (W init, R reload)
     --profile ID|auto   microphone training profile ID (default auto by device signature)
     --rate BUCKET       read-rate target: normal|fast|turbo|all (default normal)
     --undo-window-ms MS default-save undo grace window in ms (1000..15000, default 4000)
     --personal-dir DIR  override personal profile storage root ($ISOSYLL_PERSONAL_DIR)
     --visuals LEVEL     0..5 or stealth|crisp|studio|xray|lens|cinema (default studio)
+    --showcase          full-width FLOW timeline, Cinema tier, Ocean colors, no auto-night
+    --true-color        force RGB color for capable terminals (useful over SSH)
     --theme NAME        obsidian|ember|phosphor|paper|high-contrast (default obsidian)
     --colormap NAME     inferno|viridis|plasma|ocean|icefire (default inferno)
     --sweep             start spectral waterfall in low-bandwidth ECG sweep mode
@@ -144,7 +147,7 @@ OPTIONS:
 
 AUDIO: PCM16 WAV (mono/stereo, resampled) or raw 16kHz .pcm/.s16le.
 No AUDIO selects the default microphone. Requires a terminal on stdin/stdout.
-Keys: [/] or 0-5 visual level, v visual settings, V Voice Pilot, F1-F7/Tab views, t Self-Train pane,
+Keys: [/] or 0-5 visual level, v visual settings, V Voice Pilot, F1-F7/Tab views, F9 FLOW showcase, +/- timeline zoom, t Self-Train pane,
 T theme, C colormap, w scroll/sweep, b braille/blocks, a auto-governor, s spectrum,
 y copy, Space freeze, p pause, PgDn older/PgUp newer, g newest, m resources, n night, ? help, q finish.
 In F7 Self-Train: u/Bksp undo save, k/Enter keep, r redo, j/Right skip, f cycle rate, d mic info, +/- hangover.

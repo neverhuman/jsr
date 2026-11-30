@@ -66,6 +66,8 @@ pub struct Engine {
     /// Trailing zero-PCM silence samples appended on [`EngineStream::input_finished`] before EOF
     /// flush (`0` default = no extra silence, 0-ULP bit-identical).
     pub tail_pad_samples: usize,
+    /// Opt-in per-token acoustic confidence tracking (`false` default = zero hot-path overhead).
+    pub track_confidence: bool,
 }
 
 #[path = "engine_decode.rs"]
@@ -120,12 +122,19 @@ impl Engine {
             endpoint_replay_ms: 0,
             live_only,
             tail_pad_samples: 0,
+            track_confidence: false,
         })
     }
 
     /// Record whether this engine was loaded in live-only weight mode (skips auxiliary CTC weights).
     pub fn with_live_only(mut self, on: bool) -> Self {
         self.live_only = on;
+        self
+    }
+
+    /// Enable opt-in per-token acoustic emission confidence recording (`false` = zero hot-path cost).
+    pub fn with_token_confidence(mut self, on: bool) -> Self {
+        self.track_confidence = on;
         self
     }
 

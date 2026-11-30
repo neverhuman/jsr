@@ -291,7 +291,7 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
     let controls = if app.resource_history || app.view == ViewMode::Resources {
         " ←/→ sessions · m cockpit · [/] visuals · v settings · Space freeze · p pause · q finish"
     } else if area.width >= 110 {
-        " [/] 0-5 visuals · v settings · F1-F6 views · T theme · C map · w sweep · m resources · n night · y copy · ? help · q finish"
+        " [/] 0-5 visuals · v settings · F9 FLOW · F1-F7 views · T theme · C map · w sweep · m resources · n night · y copy · ? help · q finish"
     } else {
         " [/] visuals · v settings · m resources · ? help · q finish"
     };
@@ -369,6 +369,8 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palett
         Line::from(" [/] or 0-5       Step or jump Visual Tier (V0 Stealth .. V5 Cinema)"),
         Line::from(" v / V / /        Visual Settings Drawer / Voice Pilot (Off→Pilot→Wake) / Voice Palette"),
         Line::from(" F1-F7 / Tab      Switch view (Cockpit/X-Ray/Lens/Beam/Resources/Night/Train)"),
+        Line::from(" F9              FLOW showcase (V5/Ocean); +/- zoom 2–20s, F1 cockpit"),
+        Line::from(" ↑/↓ in X-Ray    Scroll encoder stages; inspectors enable required visual tier"),
         Line::from(" T / C            Cycle OKLab Theme / Cycle 256-entry Mel Colormap"),
         Line::from(" w / b / a        Scroll↔Sweep / Braille↔Blocks / Auto-Governor"),
         Line::from(" s / m / n        Toggle spectrum / Resource history / Night ambient"),

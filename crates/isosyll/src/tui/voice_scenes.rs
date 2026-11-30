@@ -5,7 +5,7 @@ use super::super::app::App;
 use super::super::render::EncoderMetric;
 use super::super::theme::{ColormapKind, ThemeKind};
 use super::super::tiers::{ViewMode, VisualTier, WaterfallMode, WaveGlyph};
-use super::super::voice::VoiceScene;
+use super::super::voice::{resolve_builtin_phrase, VoiceAction, VoiceScene};
 
 pub(super) const TOUR_BEAT_MS: u64 = 3_600;
 const CYCLE_BEAT_MS: u64 = 1_500;
@@ -18,6 +18,16 @@ pub enum Choreography {
     ShowcaseTour {
         started_ms: u64,
         step: usize,
+        saved_theme: ThemeKind,
+        saved_colormap: ColormapKind,
+        saved_tier: VisualTier,
+    },
+    CustomTour {
+        tour_idx: usize,
+        started_ms: u64,
+        step: usize,
+        beat_ms: u64,
+        total_beats: usize,
         saved_theme: ThemeKind,
         saved_colormap: ColormapKind,
         saved_tier: VisualTier,
@@ -36,6 +46,13 @@ impl Choreography {
         match self {
             Self::None => None,
             Self::ShowcaseTour { step, .. } => Some(format!("TOUR {}/5", (*step + 1).min(5))),
+            Self::CustomTour {
+                step, total_beats, ..
+            } => Some(format!(
+                "CUSTOM {}/{}",
+                (*step + 1).min(*total_beats),
+                (*total_beats).max(1)
+            )),
             Self::ThemeCycle { .. } => Some("CYCLE".into()),
         }
     }
@@ -150,7 +167,78 @@ pub(super) fn finish_tour(
     app.set_toast("✦ Showcase Tour complete — voice ready!");
 }
 
-/// Advance active `ShowcaseTour` or `ThemeCycle` choreography. Returns `true` if UI changed.
+/// Apply one step phrase from a user-defined `voice_macros.toml` `[[path]]` or `[[tour]]` beat.
+pub(super) fn apply_macro_phrases(app: &mut App, phrases: &[String]) -> usize {
+    let mut ran = 0usize;
+    for phrase in phrases {
+        let Some(action) = resolve_builtin_phrase(phrase) else {
+            continue;
+        };
+        match action {
+            VoiceAction::SetView(v) => {
+                app.spotlight = false;
+                app.set_view(v);
+            }
+            VoiceAction::SetTier(t) => app.governor.set_requested(t),
+            VoiceAction::SetTheme(t) => app.theme = t,
+            VoiceAction::NextTheme => app.theme = app.theme.next(),
+            VoiceAction::SetColormap(c) => app.colormap = c,
+            VoiceAction::NextColormap => app.colormap = app.colormap.next(),
+            VoiceAction::CycleHeatMap => app.heatmap_mode = app.heatmap_mode.next(),
+            VoiceAction::SetWaterfall(m) => app.waterfall_mode = m,
+            VoiceAction::SetWaveGlyph(g) => app.wave_glyph = g,
+            VoiceAction::ToggleSpectrum => app.spectrum = !app.spectrum,
+            VoiceAction::TriggerSlowMo => {
+                app.spotlight = false;
+                if app.governor.requested < VisualTier::V3XRay {
+                    app.governor.set_requested(VisualTier::V3XRay);
+                }
+                app.set_view(ViewMode::XRay);
+                app.trigger_slowmo();
+            }
+            VoiceAction::SetEncoderMetric(m) => {
+                app.spotlight = false;
+                app.encoder_metric = m;
+                app.set_view(ViewMode::XRay);
+            }
+            VoiceAction::ZoomAttnHead(h) => {
+                app.spotlight = false;
+                if app.governor.requested < VisualTier::V4Lens {
+                    app.governor.set_requested(VisualTier::V4Lens);
+                }
+                app.attn_zoom_head = Some(h % app.arch.heads.max(1));
+                app.set_view(ViewMode::Lens);
+            }
+            VoiceAction::ToggleZoomHead => {
+                app.spotlight = false;
+                app.attn_zoom_head = if app.attn_zoom_head.is_some() {
+                    None
+                } else {
+                    Some(0)
+                };
+                app.set_view(ViewMode::Lens);
+            }
+            VoiceAction::AllAttnHeads => {
+                app.spotlight = false;
+                app.attn_zoom_head = None;
+                app.set_view(ViewMode::Lens);
+            }
+            VoiceAction::ApplyScene(s) => apply_scene(app, s),
+            VoiceAction::ToggleSpotlight => app.spotlight = !app.spotlight,
+            VoiceAction::AddBookmark => app.add_bookmark(),
+            VoiceAction::StartThemeCycle => {
+                app.voice_choreo = Choreography::ThemeCycle {
+                    last_step_ms: app.now_ms,
+                };
+            }
+            _ => continue,
+        }
+        ran += 1;
+    }
+    ran
+}
+
+/// Advance active `ShowcaseTour`, `CustomTour`, or `ThemeCycle` choreography. Returns `true` if UI changed.
 pub(crate) fn tick_choreography(app: &mut App, now_ms: u64) -> bool {
     match app.voice_choreo.clone() {
         Choreography::None => false,
@@ -177,6 +265,47 @@ pub(crate) fn tick_choreography(app: &mut App, now_ms: u64) -> bool {
                 saved_tier,
             };
             apply_tour_step(app, target_step);
+            true
+        }
+        Choreography::CustomTour {
+            tour_idx,
+            started_ms,
+            step,
+            beat_ms,
+            total_beats,
+            saved_theme,
+            saved_colormap,
+            saved_tier,
+        } => {
+            let target_step = (now_ms.saturating_sub(started_ms) / beat_ms.max(800)) as usize;
+            if target_step <= step {
+                return false;
+            }
+            if target_step >= total_beats {
+                finish_tour(app, saved_theme, saved_colormap, saved_tier);
+                return true;
+            }
+            app.voice_choreo = Choreography::CustomTour {
+                tour_idx,
+                started_ms,
+                step: target_step,
+                beat_ms,
+                total_beats,
+                saved_theme,
+                saved_colormap,
+                saved_tier,
+            };
+            if let Some(tour) = app.voice.macros.tours.get(tour_idx).cloned() {
+                if let Some(beat) = tour.beats.get(target_step) {
+                    apply_macro_phrases(app, beat);
+                    app.set_toast(format!(
+                        "✦ {} ({}/{})",
+                        tour.label,
+                        target_step + 1,
+                        total_beats
+                    ));
+                }
+            }
             true
         }
         Choreography::ThemeCycle { last_step_ms } => {

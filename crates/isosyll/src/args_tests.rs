@@ -120,6 +120,8 @@ fn tui_defaults_and_all_options() {
     assert_eq!(a.threads, 1);
     assert_eq!(a.sleep, AutoOff::Auto);
     assert_eq!(a.history, AutoOff::Auto);
+    assert_eq!(a.voice_control, crate::tui::voice::VoiceMode::Off);
+    assert!(a.voice_macros.is_none());
     let Ok(Command::Tui(off)) = p("tui --sleep=off --history off") else {
         panic!("policies")
     };
@@ -175,10 +177,11 @@ fn tui_source_conflicts_and_invalid_flags() {
 #[test]
 fn tui_train_and_personal_subcommands_parse() {
     let Ok(Command::Tui(a)) = p(
-        "tui --train --voice-control --profile ben--mic --rate turbo --undo-window-ms 5000 --personal-dir /tmp/p",
+        "tui --train --voice-control --voice-macros /tmp/m.toml --profile ben--mic --rate turbo --undo-window-ms 5000 --personal-dir /tmp/p",
     ) else {
         panic!("expected tui command")
     };
+    assert_eq!(a.voice_macros, Some(PathBuf::from("/tmp/m.toml")));
     assert!(a.train);
     assert_eq!(a.voice_control, crate::tui::voice::VoiceMode::Pilot);
     assert!(matches!(
@@ -222,4 +225,20 @@ fn tui_train_and_personal_subcommands_parse() {
         ))
     ));
     assert!(p("personal bank-import --profile ben--mic").is_err());
+}
+
+#[test]
+fn showcase_flags_are_explicit_and_leave_voice_and_training_opt_in() {
+    let Ok(Command::Tui(a)) = p("tui --showcase --true-color --no-color --reduced-motion") else {
+        panic!("showcase flags")
+    };
+    assert!(a.showcase && a.true_color && a.no_color && a.reduced_motion);
+    assert!(!a.train);
+    assert_eq!(a.voice_control, crate::tui::voice::VoiceMode::Off);
+    let Ok(Command::Tui(default)) = p("tui") else {
+        panic!("defaults")
+    };
+    assert!(!default.showcase && !default.true_color);
+    assert!(p("tui --showcase=true").is_err());
+    assert!(p("tui --true-color=off").is_err());
 }

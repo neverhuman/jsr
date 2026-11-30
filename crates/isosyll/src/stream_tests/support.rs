@@ -112,7 +112,7 @@ impl Recorder {
     ) {
         for action in actions {
             match action {
-                SegAction::Partial { id, text } => epoch.signatures.push(Signature::Partial {
+                SegAction::Partial { id, text, .. } => epoch.signatures.push(Signature::Partial {
                     id: id - epoch.id_base,
                     text: text_hash(&text),
                 }),

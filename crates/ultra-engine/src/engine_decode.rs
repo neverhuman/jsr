@@ -82,6 +82,7 @@ impl Engine {
         }
         ws.enc.q.act7 = self.act7;
         ws.dec.q.act7 = self.act7;
+        ws.dec.track_confidence = self.track_confidence;
         let split = self.pool.clone().map(|p| (p, self.model.clone()));
         ws.enc.q.split = split.clone();
         ws.dec.q.split = split;
@@ -121,10 +122,14 @@ impl Engine {
                 )?;
                 for (d, changed) in decs.iter_mut().zip(&mut ws.hyp_changed) {
                     if let Some(b) = &d.beam {
-                        let best = &b.best_hyp().tokens;
+                        let best_hyp = b.best_hyp();
+                        let best = &best_hyp.tokens;
                         if d.tokens != *best {
                             d.tokens.clone_from(best);
                             *changed = true;
+                        }
+                        if self.track_confidence {
+                            d.token_p_q16.clone_from(&best_hyp.token_p_q16);
                         }
                         d.last_non_blank_step = b.last_non_blank_step;
                     }
@@ -261,6 +266,7 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let mut beam = crate::beam::BeamState::new(&self.model);
         let lm = self.lm.as_ref().map(|(lm, cfg)| (lm.as_ref(), *cfg));
+        ws.dec.track_confidence = self.track_confidence;
         let mut offset = 0;
         for &n in &cache.steps {
             let end = offset + n * self.model.arch.joiner;
@@ -280,7 +286,11 @@ impl Engine {
             offset = end;
         }
         debug_assert_eq!(offset, cache.frames.len());
-        stream.dec.tokens.clone_from(&beam.best_hyp().tokens);
+        let best_hyp = beam.best_hyp();
+        stream.dec.tokens.clone_from(&best_hyp.tokens);
+        if self.track_confidence {
+            stream.dec.token_p_q16.clone_from(&best_hyp.token_p_q16);
+        }
         stream.dec.beam = Some(beam);
         Ok(())
     }
@@ -335,6 +345,45 @@ impl Engine {
         let slice = s.dec.tokens.get(start..).unwrap_or(&[]);
         let ids: Vec<i64> = slice.iter().map(|&t| i64::from(t)).collect();
         self.model.tokens.decode_ids(&ids)
+    }
+
+    /// Compute honest per-word acoustic + N-best beam posterior confidences for `s`.
+    pub fn word_confidences(&self, s: &EngineStream) -> Vec<crate::confidence::WordConfidence> {
+        self.word_confidences_for(s, None)
+    }
+
+    /// Compute per-word confidences for a specific ranked hypothesis index (or top hypothesis if `None`).
+    pub fn word_confidences_for(
+        &self,
+        s: &EngineStream,
+        selected_hyp: Option<usize>,
+    ) -> Vec<crate::confidence::WordConfidence> {
+        if let Some(beam) = &s.dec.beam {
+            let mut ranked: Vec<&crate::beam::Hyp> = beam.hyps.iter().collect();
+            ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
+            let winner = match selected_hyp.and_then(|idx| ranked.get(idx).copied()) {
+                Some(h) => h,
+                None => match ranked.first().copied() {
+                    Some(h) => h,
+                    None => return Vec::new(),
+                },
+            };
+            let hyps: Vec<(Vec<u32>, f32)> =
+                ranked.iter().map(|h| (h.tokens.clone(), h.score)).collect();
+            crate::confidence::compute_word_confidences(
+                &self.model.tokens,
+                &winner.tokens,
+                &winner.token_p_q16,
+                Some(&hyps),
+            )
+        } else {
+            crate::confidence::compute_word_confidences(
+                &self.model.tokens,
+                &s.dec.tokens,
+                &s.dec.token_p_q16,
+                None,
+            )
+        }
     }
 
     /// Project encoder `final_norm` frames `[frames][d]` through optional `model.ctc_head` into
