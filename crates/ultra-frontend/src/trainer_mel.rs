@@ -311,8 +311,13 @@ impl TrainerMelConfig {
         }
         #[cfg(target_arch = "aarch64")]
         {
-            let mut re = self.dc_and_window_scalar_portable(frame);
+            let mut re = [0.0f64; FFT_SIZE];
             let mut im = [0.0f64; FFT_SIZE];
+            crate::trainer_mel_avx2::dc_and_window_neon_portable(
+                frame,
+                &self.portable_window,
+                &mut re,
+            );
             crate::trainer_mel_avx2::fft_in_place_neon_portable(
                 &mut re,
                 &mut im,

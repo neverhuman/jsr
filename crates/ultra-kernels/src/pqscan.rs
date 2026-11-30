@@ -436,9 +436,10 @@ pub fn fwht16_inplace(x: &mut [f32]) -> Result<(), KernelError> {
         Ok(())
     }
     #[cfg(not(target_arch = "aarch64"))]
-    fwht16_scalar(x);
-    #[cfg(not(target_arch = "aarch64"))]
-    Ok(())
+    {
+        fwht16_scalar(x);
+        Ok(())
+    }
 }
 
 /// Portable scalar reference for block-16 orthonormal Walsh-Hadamard transform.

@@ -9,7 +9,7 @@
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
-#[cfg(any(target_arch = "x86_64", test))]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64", test))]
 use crate::mel::WIN_SAMPLES;
 #[cfg(target_arch = "x86_64")]
 use crate::mel::{FFT_SIZE, MEL_BINS};
@@ -141,6 +141,55 @@ unsafe fn fft_in_place_avx2_unfused(
             start += len;
         }
         len <<= 1;
+    }
+}
+
+/// Bit-exact portable aarch64 NEON DC removal + Hann windowing (0-ULP identical to
+/// `dc_and_window_scalar_portable` and `dc_and_window_avx2_portable`).
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn dc_and_window_neon_portable(
+    frame: &[f32],
+    window: &[f32; WIN_SAMPLES],
+    re: &mut [f64; crate::mel::FFT_SIZE],
+) {
+    use std::arch::aarch64::*;
+    let win = WIN_SAMPLES;
+    assert!(frame.len() >= win);
+    // SAFETY: NEON is mandatory on aarch64; `i + 8 <= win <= frame.len()`.
+    let mean = unsafe {
+        let mut s0_lo = vdupq_n_f64(0.0);
+        let mut s0_hi = vdupq_n_f64(0.0);
+        let mut s1_lo = vdupq_n_f64(0.0);
+        let mut s1_hi = vdupq_n_f64(0.0);
+        let mut i = 0usize;
+        while i + 8 <= win {
+            let v0 = vld1q_f32(frame.as_ptr().add(i));
+            let v1 = vld1q_f32(frame.as_ptr().add(i + 4));
+            s0_lo = vaddq_f64(s0_lo, vcvt_f64_f32(vget_low_f32(v0)));
+            s0_hi = vaddq_f64(s0_hi, vcvt_high_f64_f32(v0));
+            s1_lo = vaddq_f64(s1_lo, vcvt_f64_f32(vget_low_f32(v1)));
+            s1_hi = vaddq_f64(s1_hi, vcvt_high_f64_f32(v1));
+            i += 8;
+        }
+        let tot_lo = vaddq_f64(s0_lo, s1_lo);
+        let tot_hi = vaddq_f64(s0_hi, s1_hi);
+        let sum = ((vgetq_lane_f64::<0>(tot_lo) + vgetq_lane_f64::<1>(tot_lo))
+            + vgetq_lane_f64::<0>(tot_hi))
+            + vgetq_lane_f64::<1>(tot_hi);
+        (sum / (win as f64)) as f32
+    };
+    // SAFETY: NEON is mandatory on aarch64; `j + 4 <= win <= frame.len() / window.len() / re.len()`.
+    unsafe {
+        let vmean = vdupq_n_f32(mean);
+        let mut j = 0usize;
+        while j + 4 <= win {
+            let fv = vld1q_f32(frame.as_ptr().add(j));
+            let wv = vld1q_f32(window.as_ptr().add(j));
+            let prod = vmulq_f32(vsubq_f32(fv, vmean), wv);
+            vst1q_f64(re.as_mut_ptr().add(j), vcvt_f64_f32(vget_low_f32(prod)));
+            vst1q_f64(re.as_mut_ptr().add(j + 2), vcvt_high_f64_f32(prod));
+            j += 4;
+        }
     }
 }
 

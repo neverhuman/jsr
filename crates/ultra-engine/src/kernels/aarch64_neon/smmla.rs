@@ -14,8 +14,28 @@ pub(super) const MR_SMMLA: usize = 6;
 /// packing (`PackedI8::mm`) stores each column pair's 8-k blocks contiguously.
 #[target_feature(enable = "neon,i8mm")]
 pub(super) fn acc_smmla(a: &[i8], kp: usize, mm: &[i8], m: usize) -> [[int32x4_t; 4]; MR_SMMLA] {
-    assert!(m <= MR_SMMLA && a.len() >= m * kp && mm.len() >= kp * NR && kp.is_multiple_of(8));
-    let pairs = m.div_ceil(2);
+    match m {
+        6 => acc_smmla_const::<6>(a, kp, mm),
+        5 => acc_smmla_const::<5>(a, kp, mm),
+        4 => acc_smmla_const::<4>(a, kp, mm),
+        3 => acc_smmla_const::<3>(a, kp, mm),
+        2 => acc_smmla_const::<2>(a, kp, mm),
+        1 => acc_smmla_const::<1>(a, kp, mm),
+        _ => panic!("acc_smmla: invalid m={m} (expected 1..={MR_SMMLA})"),
+    }
+}
+
+/// Const-specialized `smmla` accumulator eliminating inner-loop `r0 + 1 < m` branching
+/// (especially hot for `M = 4` live `c=4` chunks and `M = 6` commit chunks).
+#[target_feature(enable = "neon,i8mm")]
+fn acc_smmla_const<const M: usize>(a: &[i8], kp: usize, mm: &[i8]) -> [[int32x4_t; 4]; MR_SMMLA] {
+    assert!(
+        (1..=MR_SMMLA).contains(&M)
+            && a.len() >= M * kp
+            && mm.len() >= kp * NR
+            && kp.is_multiple_of(8)
+    );
+    let pairs = M.div_ceil(2);
     // acc[rp][cp] lanes: (2rp, 2cp), (2rp, 2cp+1), (2rp+1, 2cp), (2rp+1, 2cp+1).
     let mut acc = [[vdupq_n_s32(0); 8]; 3];
     let groups = kp / 8;
@@ -38,10 +58,10 @@ pub(super) fn acc_smmla(a: &[i8], kp: usize, mm: &[i8], m: usize) -> [[int32x4_t
             std::array::from_fn(|cp| unsafe { vld1q_s8(mm.as_ptr().add(g * 128 + 16 * cp)) });
         for (rp, acc_r) in acc.iter_mut().enumerate().take(pairs) {
             let r0 = 2 * rp;
-            // SAFETY: row r0 (and r0 + 1 when < m) spans 8 bytes at 8 g inside a (asserted).
+            // SAFETY: row r0 (and r0 + 1 when < M) spans 8 bytes at 8 g inside a (asserted).
             let av = unsafe {
                 let lo = vld1_s8(a.as_ptr().add(r0 * kp + 8 * g));
-                let hi = if r0 + 1 < m {
+                let hi = if r0 + 1 < M {
                     vld1_s8(a.as_ptr().add((r0 + 1) * kp + 8 * g))
                 } else {
                     vdup_n_s8(0)
@@ -72,7 +92,7 @@ pub(super) fn acc_smmla(a: &[i8], kp: usize, mm: &[i8], m: usize) -> [[int32x4_t
                 vreinterpretq_s64_s32(acc[rp][2 * cb + 1]),
             );
             out[2 * rp][cb] = vreinterpretq_s32_s64(vzip1q_s64(x, y));
-            if 2 * rp + 1 < MR_SMMLA {
+            if 2 * rp + 1 < M {
                 out[2 * rp + 1][cb] = vreinterpretq_s32_s64(vzip2q_s64(x, y));
             }
         }
