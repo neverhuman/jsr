@@ -24,12 +24,7 @@ class BundleError(Exception):
     """The bundle is incomplete, tampered with, or of another schema."""
 
 
-def _sha256(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for blk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(blk)
-    return h.hexdigest()
+from .hashing import sha256_file as _sha256
 
 
 class BundleStream:

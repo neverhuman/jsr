@@ -8,11 +8,9 @@ use super::scheduler::Scheduler;
 use super::terminal::TerminalGuard;
 use super::theme::{ColormapKind, ThemeKind};
 use super::tiers::{ViewMode, VisualTier, WaterfallMode, WaveGlyph};
-use super::voice::{VoiceAction, VoiceCommandEvent, VoiceMode, VoiceScene};
+use super::voice::{VoiceAction, VoiceCommandEvent, VoiceMode};
 use crate::monitor::{HistoryLoader, HistoryRequest};
 
-const TOUR_BEAT_MS: u64 = 3_600;
-const CYCLE_BEAT_MS: u64 = 1_500;
 pub const MAX_VOICE_UNDO: usize = 16;
 
 /// Snapshot of display state pushed before mutable voice commands so `"undo"` restores cleanly.
@@ -67,36 +65,11 @@ impl VoiceUndoState {
     }
 }
 
-/// Live hands-free visual choreography driven by `"tour"` or `"cycle"`.
-#[derive(Debug, Default, Clone)]
-pub enum Choreography {
-    #[default]
-    None,
-    ShowcaseTour {
-        started_ms: u64,
-        step: usize,
-        saved_theme: ThemeKind,
-        saved_colormap: ColormapKind,
-        saved_tier: VisualTier,
-    },
-    ThemeCycle {
-        last_step_ms: u64,
-    },
-}
-
-impl Choreography {
-    pub fn is_active(&self) -> bool {
-        !matches!(self, Self::None)
-    }
-
-    pub fn badge(&self) -> Option<String> {
-        match self {
-            Self::None => None,
-            Self::ShowcaseTour { step, .. } => Some(format!("TOUR {}/5", (*step + 1).min(5))),
-            Self::ThemeCycle { .. } => Some("CYCLE".into()),
-        }
-    }
-}
+#[path = "voice_scenes.rs"]
+mod scenes;
+pub(super) use scenes::tick_choreography;
+pub use scenes::Choreography;
+use scenes::{apply_scene, apply_tour_step, finish_tour, TOUR_BEAT_MS};
 
 fn should_push_undo(action: VoiceAction) -> bool {
     !matches!(
@@ -441,221 +414,6 @@ fn apply_view_with_auto_tier(app: &mut App, view: ViewMode, history: &HistoryLoa
     app.set_view(view);
 }
 
-fn apply_scene(app: &mut App, scene: VoiceScene) {
-    app.spotlight = false;
-    match scene {
-        VoiceScene::Cyber => {
-            app.governor.set_requested(VisualTier::V5Cinema);
-            app.theme = ThemeKind::Phosphor;
-            app.colormap = ColormapKind::Viridis;
-            app.encoder_metric = EncoderMetric::Update;
-            app.set_view(ViewMode::XRay);
-        }
-        VoiceScene::Matrix => {
-            app.governor.set_requested(VisualTier::V5Cinema);
-            app.theme = ThemeKind::Phosphor;
-            app.colormap = ColormapKind::Viridis;
-            app.waterfall_mode = WaterfallMode::Sweep;
-            app.wave_glyph = WaveGlyph::Braille;
-            app.set_view(ViewMode::XRay);
-        }
-        VoiceScene::Overdrive => {
-            app.governor.set_requested(VisualTier::V5Cinema);
-            app.theme = ThemeKind::Obsidian;
-            app.colormap = ColormapKind::Inferno;
-            app.waterfall_mode = WaterfallMode::Sweep;
-            app.wave_glyph = WaveGlyph::Braille;
-            app.set_view(ViewMode::Cockpit);
-        }
-        VoiceScene::Volcano => {
-            app.governor.set_requested(VisualTier::V5Cinema);
-            app.theme = ThemeKind::Ember;
-            app.colormap = ColormapKind::Inferno;
-            app.waterfall_mode = WaterfallMode::Scroll;
-            app.set_view(ViewMode::Cockpit);
-        }
-        VoiceScene::Arctic => {
-            app.governor.set_requested(VisualTier::V4Lens);
-            app.theme = ThemeKind::Obsidian;
-            app.colormap = ColormapKind::Ocean;
-            app.attn_zoom_head = None;
-            app.set_view(ViewMode::Lens);
-        }
-        VoiceScene::Daylight => {
-            app.governor.set_requested(VisualTier::V2Studio);
-            app.theme = ThemeKind::Paper;
-            app.colormap = ColormapKind::Viridis;
-            app.waterfall_mode = WaterfallMode::Scroll;
-            app.set_view(ViewMode::Cockpit);
-        }
-        VoiceScene::Focus => {
-            app.governor.set_requested(VisualTier::V0Stealth);
-            app.theme = ThemeKind::Obsidian;
-            app.set_view(ViewMode::Cockpit);
-        }
-    }
-}
-
-fn apply_tour_step(app: &mut App, step: usize) {
-    match step {
-        0 => {
-            app.governor.set_requested(VisualTier::V5Cinema);
-            app.theme = ThemeKind::Obsidian;
-            app.colormap = ColormapKind::Inferno;
-            app.waterfall_mode = WaterfallMode::Sweep;
-            app.set_view(ViewMode::Cockpit);
-            app.set_toast("✦ Tour 1/5 · V5 Cinema Cockpit (Obsidian + Inferno)");
-        }
-        1 => {
-            app.theme = ThemeKind::Phosphor;
-            app.colormap = ColormapKind::Plasma;
-            app.set_view(ViewMode::XRay);
-            app.trigger_slowmo();
-            app.set_toast("✦ Tour 2/5 · Conformer Neural X-Ray + 3s Slow-Mo");
-        }
-        2 => {
-            app.theme = ThemeKind::Obsidian;
-            app.colormap = ColormapKind::Ocean;
-            app.attn_zoom_head = None;
-            app.set_view(ViewMode::Lens);
-            app.set_toast("✦ Tour 3/5 · 6-Head RoPE Attention Lens Grid");
-        }
-        3 => {
-            app.attn_zoom_head = Some(0);
-            app.colormap = ColormapKind::IceFire;
-            app.set_view(ViewMode::Lens);
-            app.set_toast("✦ Tour 4/5 · RoPE Head 1 Zoom (IceFire)");
-        }
-        4 => {
-            app.theme = ThemeKind::Ember;
-            app.set_view(ViewMode::Beam);
-            app.set_toast("✦ Tour 5/5 · Beam Canopy & Commit Surgery (Ember)");
-        }
-        _ => {}
-    }
-}
-
-fn finish_tour(
-    app: &mut App,
-    saved_theme: ThemeKind,
-    saved_colormap: ColormapKind,
-    saved_tier: VisualTier,
-) {
-    app.voice_choreo = Choreography::None;
-    app.theme = saved_theme;
-    app.colormap = saved_colormap;
-    app.governor.set_requested(saved_tier);
-    app.attn_zoom_head = None;
-    app.set_view(ViewMode::Cockpit);
-    app.set_toast("✦ Showcase Tour complete — voice ready!");
-}
-
-/// Advance active `ShowcaseTour` or `ThemeCycle` choreography. Returns `true` if UI changed.
-pub(super) fn tick_choreography(app: &mut App, now_ms: u64) -> bool {
-    match app.voice_choreo.clone() {
-        Choreography::None => false,
-        Choreography::ShowcaseTour {
-            started_ms,
-            step,
-            saved_theme,
-            saved_colormap,
-            saved_tier,
-        } => {
-            let target_step = (now_ms.saturating_sub(started_ms) / TOUR_BEAT_MS) as usize;
-            if target_step <= step {
-                return false;
-            }
-            if target_step >= 5 {
-                finish_tour(app, saved_theme, saved_colormap, saved_tier);
-                return true;
-            }
-            app.voice_choreo = Choreography::ShowcaseTour {
-                started_ms,
-                step: target_step,
-                saved_theme,
-                saved_colormap,
-                saved_tier,
-            };
-            apply_tour_step(app, target_step);
-            true
-        }
-        Choreography::ThemeCycle { last_step_ms } => {
-            if now_ms.saturating_sub(last_step_ms) < CYCLE_BEAT_MS {
-                return false;
-            }
-            app.theme = app.theme.next();
-            app.voice_choreo = Choreography::ThemeCycle {
-                last_step_ms: now_ms,
-            };
-            true
-        }
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tui::scheduler::PowerMode;
-
-    fn test_app() -> App {
-        let mut app = App::new(
-            "Mic".into(),
-            "48kHz".into(),
-            "v4.2.0".into(),
-            "test".into(),
-            PowerMode::Auto,
-            false,
-        );
-        app.arch.n_blocks = 16;
-        app.arch.heads = 6;
-        app
-    }
-
-    #[test]
-    fn preset_scenes_undo_and_tour_choreography_drive_app_cleanly() {
-        let mut app = test_app();
-        let mut schedule = Scheduler::new(PowerMode::Auto, 0);
-        let snap = VoiceUndoState::capture(&app);
-        app.push_voice_undo(snap);
-
-        apply_scene(&mut app, VoiceScene::Matrix);
-        assert_eq!(app.view, ViewMode::XRay);
-        assert_eq!(app.theme, ThemeKind::Phosphor);
-        assert_eq!(app.governor.requested, VisualTier::V5Cinema);
-
-        // Undo restores exact prior multi-attribute state!
-        app.pop_voice_undo()
-            .expect("undo snapshot")
-            .restore(&mut app, &mut schedule);
-        assert_eq!(app.view, ViewMode::Cockpit);
-        assert_eq!(app.theme, ThemeKind::Obsidian);
-        assert_eq!(app.governor.requested, VisualTier::V2Studio);
-
-        apply_scene(&mut app, VoiceScene::Overdrive);
-        assert_eq!(app.waterfall_mode, WaterfallMode::Sweep);
-        apply_scene(&mut app, VoiceScene::Daylight);
-        assert_eq!(app.theme, ThemeKind::Paper);
-
-        // Start tour and advance through all 5 beats + restore.
-        app.voice_choreo = Choreography::ShowcaseTour {
-            started_ms: 0,
-            step: 0,
-            saved_theme: ThemeKind::Obsidian,
-            saved_colormap: ColormapKind::Inferno,
-            saved_tier: VisualTier::V2Studio,
-        };
-        apply_tour_step(&mut app, 0);
-        assert_eq!(app.view, ViewMode::Cockpit);
-        assert!(tick_choreography(&mut app, TOUR_BEAT_MS));
-        assert_eq!(app.view, ViewMode::XRay);
-        assert!(tick_choreography(&mut app, TOUR_BEAT_MS * 2));
-        assert_eq!(app.view, ViewMode::Lens);
-        assert!(tick_choreography(&mut app, TOUR_BEAT_MS * 3));
-        assert_eq!(app.attn_zoom_head, Some(0));
-        assert!(tick_choreography(&mut app, TOUR_BEAT_MS * 4));
-        assert_eq!(app.view, ViewMode::Beam);
-        assert!(tick_choreography(&mut app, TOUR_BEAT_MS * 5));
-        assert!(!app.voice_choreo.is_active());
-        assert_eq!(app.view, ViewMode::Cockpit);
-    }
-}
+#[path = "voice_exec_tests.rs"]
+mod tests;

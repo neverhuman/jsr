@@ -105,8 +105,10 @@ pub(super) fn sample_latest(
     app.metrics.backlog = snapshot.backlog;
     app.metrics.endpoint_remaining_ms = snapshot.endpoint_ms;
     if app.metrics.live_decode_calls != snapshot.live_decode_calls {
-        app.metrics.chunk_p50_ms = super::percentile(&snapshot.chunk_ms, 0.5).unwrap_or(0.0);
-        app.metrics.chunk_p95_ms = super::percentile(&snapshot.chunk_ms, 0.95).unwrap_or(0.0);
+        app.metrics.chunk_p50_ms =
+            super::resource_state::percentile(&snapshot.chunk_ms, 0.5).unwrap_or(0.0);
+        app.metrics.chunk_p95_ms =
+            super::resource_state::percentile(&snapshot.chunk_ms, 0.95).unwrap_or(0.0);
         app.metrics.live_decode_calls = snapshot.live_decode_calls;
     }
     if let Some(row) = app

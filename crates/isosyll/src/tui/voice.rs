@@ -100,20 +100,6 @@ pub enum VoiceScene {
     Focus,
 }
 
-impl VoiceScene {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Cyber => "Scene: Cyber X-Ray",
-            Self::Matrix => "Scene: Matrix Spine",
-            Self::Overdrive => "Scene: Cinema Overdrive",
-            Self::Volcano => "Scene: Volcano Inferno",
-            Self::Arctic => "Scene: Arctic Attention",
-            Self::Daylight => "Scene: Daylight Studio",
-            Self::Focus => "Scene: Stealth Focus",
-        }
-    }
-}
-
 /// Typed TUI command parsed from live speech.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VoiceAction {
@@ -166,98 +152,6 @@ pub enum VoiceAction {
     TrainKeep,
     TrainRedo,
     TrainSkip,
-}
-
-impl VoiceAction {
-    pub fn label(self) -> String {
-        match self {
-            Self::SetView(v) => v.short_label().to_owned(),
-            Self::NextView => "Next View".into(),
-            Self::PrevView => "Previous View".into(),
-            Self::Undo => "Undo Last Voice Action".into(),
-            Self::SetTier(t) => format!("Tier {t}"),
-            Self::StepTierUp => "Visuals Up".into(),
-            Self::StepTierDown => "Visuals Down".into(),
-            Self::ToggleGovernor => "Toggle Auto-Governor".into(),
-            Self::SetTheme(t) => format!("Theme: {}", t.label()),
-            Self::NextTheme => "Next Theme".into(),
-            Self::SetColormap(c) => format!("Colormap: {}", c.label()),
-            Self::NextColormap => "Next Colormap".into(),
-            Self::SetWaterfall(m) => format!("Waterfall: {}", m.label()),
-            Self::SetWaveGlyph(g) => format!("Wave: {}", g.label()),
-            Self::ToggleSpectrum => "Toggle Spectrum".into(),
-            Self::TriggerSlowMo => "3s Neural Slow-Mo".into(),
-            Self::SetEncoderMetric(m) => format!("X-Ray: {}", m.label()),
-            Self::NextEncoderMetric => "Next X-Ray Metric".into(),
-            Self::SetAttnLayer(n) => format!("Attention Layer {}", n + 1),
-            Self::StepAttnLayer(d) if d > 0 => "Layer Deeper".into(),
-            Self::StepAttnLayer(_) => "Layer Shallower".into(),
-            Self::TopAttnLayer => "Top Conformer Layer".into(),
-            Self::BottomAttnLayer => "Bottom Conformer Layer".into(),
-            Self::ZoomAttnHead(h) => format!("Attention Head {}", h + 1),
-            Self::NextAttnHead => "Next Attention Head".into(),
-            Self::ToggleZoomHead => "Toggle Head Zoom".into(),
-            Self::AllAttnHeads => "All Heads Grid".into(),
-            Self::ApplyScene(s) => s.label().to_owned(),
-            Self::StartShowcaseTour => "18s Observatory Tour".into(),
-            Self::NextTourAct => "Next Tour Act".into(),
-            Self::StartThemeCycle => "OKLab Theme Cycle".into(),
-            Self::StopChoreography => "Stop Tour / Cycle".into(),
-            Self::ToggleSpotlight => "Spotlight Teleprompter".into(),
-            Self::Freeze => "Display Frozen".into(),
-            Self::Resume => "Display Resumed".into(),
-            Self::ScrollOlder => "Scroll Older".into(),
-            Self::ScrollNewer => "Scroll Newer".into(),
-            Self::ScrollTop => "Jump To Latest".into(),
-            Self::SnapshotSvg => "SVG Snapshot".into(),
-            Self::CopyTranscript => "Copy (OSC-52)".into(),
-            Self::AddBookmark => "Transcript Bookmark".into(),
-            Self::ClearViewport => "Stage Cleared".into(),
-            Self::ToggleVisualDrawer => "Visual Drawer".into(),
-            Self::ToggleVoiceCheatsheet => "Voice Command Deck".into(),
-            Self::DismissOverlay => "Dismiss Overlay".into(),
-            Self::SetVoiceMode(VoiceMode::Off) => "Voice Pilot OFF".into(),
-            Self::SetVoiceMode(VoiceMode::Wake) => "Voice Mode: WAKE".into(),
-            Self::SetVoiceMode(VoiceMode::Pilot) => "Voice Mode: PILOT".into(),
-            Self::TrainUndo => "Train: Undo Take".into(),
-            Self::TrainKeep => "Train: Keep Take".into(),
-            Self::TrainRedo => "Train: Redo Prompt".into(),
-            Self::TrainSkip => "Train: Skip Prompt".into(),
-        }
-    }
-
-    pub fn category(self) -> &'static str {
-        match self {
-            Self::SetView(_) | Self::NextView | Self::PrevView | Self::Undo => "VIEWS",
-            Self::SetTier(_) | Self::StepTierUp | Self::StepTierDown | Self::ToggleGovernor => {
-                "TIERS"
-            }
-            Self::SetTheme(_) | Self::NextTheme => "THEMES",
-            Self::SetColormap(_)
-            | Self::NextColormap
-            | Self::SetWaterfall(_)
-            | Self::SetWaveGlyph(_)
-            | Self::ToggleSpectrum => "COLORMAPS",
-            Self::TriggerSlowMo
-            | Self::SetEncoderMetric(_)
-            | Self::NextEncoderMetric
-            | Self::SetAttnLayer(_)
-            | Self::StepAttnLayer(_)
-            | Self::TopAttnLayer
-            | Self::BottomAttnLayer
-            | Self::ZoomAttnHead(_)
-            | Self::NextAttnHead
-            | Self::ToggleZoomHead
-            | Self::AllAttnHeads => "NEURAL",
-            Self::ApplyScene(_)
-            | Self::StartShowcaseTour
-            | Self::NextTourAct
-            | Self::StartThemeCycle
-            | Self::StopChoreography
-            | Self::ToggleSpotlight => "SCENES",
-            _ => "STAGECRAFT",
-        }
-    }
 }
 
 /// Recorded fired voice command for the live Voice Pilot HUD and latency telemetry.

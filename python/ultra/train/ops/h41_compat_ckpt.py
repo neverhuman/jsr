@@ -21,12 +21,7 @@ def norm(v):
     return tuple(v) if isinstance(v, list) else v
 
 
-def sha(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for blk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(blk)
-    return h.hexdigest()
+from train.hashing import sha256_file as sha
 
 
 src, dst = sys.argv[1:3]
