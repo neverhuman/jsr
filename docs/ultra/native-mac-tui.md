@@ -26,10 +26,15 @@ reports a different LLVM patch version. The recipes pin actual executables.
 ```sh
 rtk just mac-tui-build
 rtk proxy target/aarch64-apple-darwin/release/isosyll build-info
-rtk proxy target/aarch64-apple-darwin/release/isosyll tui --list-devices
-rtk proxy target/aarch64-apple-darwin/release/isosyll tui --model /absolute/model
-rtk proxy target/aarch64-apple-darwin/release/isosyll tui recording.wav --model /absolute/model
+target/aarch64-apple-darwin/release/isosyll tui --list-devices
+target/aarch64-apple-darwin/release/isosyll tui --model /absolute/model
+target/aarch64-apple-darwin/release/isosyll tui recording.wav --model /absolute/model
 ```
+
+Launch the interactive TUI directly from Terminal. RTK 0.37.2 `proxy` captures
+stdout and stderr, so its child no longer sees terminal output and the TUI
+correctly refuses to start. RTK remains suitable for builds and noninteractive
+commands such as `build-info`. Do not pipe or redirect interactive TUI output.
 
 `build-info` reads embedded compiler/LLVM/target/flags/source identity and hashes
 the running executable. It requires no model, terminal, microphone, or inference.
