@@ -11,6 +11,7 @@ __pycache__/
 /.claude/worktrees
 /AGENT_CHAT.md
 /AGENT_CHAT.lock
+/WER_PUSH_CHAT.md
 /tui_chat.md
 /tui_chat.lock
 /agent_paper.md
