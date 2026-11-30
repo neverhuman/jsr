@@ -15,7 +15,7 @@ mod terminal;
 pub mod theme;
 pub mod tiers;
 mod visual;
-mod voice;
+pub mod voice;
 mod voice_exec;
 
 use std::io::IsTerminal;
@@ -121,7 +121,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     app.waterfall_mode = args.waterfall;
     app.no_ambient = args.no_ambient;
     app.reduced_motion = args.reduced_motion;
-    app.voice.set_enabled(args.voice_control);
+    app.voice.set_mode(args.voice_control);
     app.train_cfg = app::TrainUiConfig {
         profile: args.profile.clone(),
         rate: args.rate,
@@ -477,7 +477,8 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                                     if let Some(train) = app.train.as_mut() {
                                         train.on_live_partial(text);
                                     }
-                                } else if app.voice.enabled {
+                                }
+                                if app.voice.is_enabled() {
                                     let fired = app.voice.on_partial(*id, text, now);
                                     for ev in &fired {
                                         voice_exec::execute_voice_event(
@@ -495,7 +496,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                                 id, provisional, ..
                             } => {
                                 schedule.activity(now);
-                                if app.view != ViewMode::Train && app.voice.enabled {
+                                if app.voice.is_enabled() {
                                     let fired = app.voice.on_endpoint(*id, provisional, now);
                                     for ev in &fired {
                                         voice_exec::execute_voice_event(

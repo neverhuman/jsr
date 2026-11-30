@@ -122,7 +122,7 @@ OPTIONS:
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
     --list-devices      list input devices without opening the TUI
     --train             start directly in the F7 Self-Train rapid-read pane (opt-in capture)
-    --voice-control     enable real-time single-word Voice Pilot TUI driving (toggle with V)
+    --voice-control     enable Voice Pilot TUI driving (or --voice-control=off|pilot|wake; V cycles)
     --profile ID|auto   microphone training profile ID (default auto by device signature)
     --rate BUCKET       read-rate target: normal|fast|turbo|all (default normal)
     --undo-window-ms MS default-save undo grace window in ms (1000..15000, default 4000)

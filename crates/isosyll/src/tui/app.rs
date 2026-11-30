@@ -18,8 +18,8 @@ use super::scheduler::PowerMode;
 use super::telemetry::SignalSnapshot;
 use super::theme::{ColormapKind, ThemeKind};
 use super::tiers::{Governor, ViewMode, VisualTier, WaterfallMode, WaveGlyph};
-use super::voice::VoiceRouter;
-use super::voice_exec::Choreography;
+use super::voice::{VoiceMode, VoiceRouter};
+use super::voice_exec::{Choreography, VoiceUndoState, MAX_VOICE_UNDO};
 use crate::monitor::{ResourceView, SavedSession};
 use crate::sleep::SleepStats;
 use ultra_personal::{DeviceIdentity, ProfileStore, RateBucket, TrainSession};
@@ -260,6 +260,8 @@ pub struct App {
     pub voice: VoiceRouter,
     pub voice_choreo: Choreography,
     pub voice_cheatsheet: bool,
+    pub spotlight: bool,
+    pub voice_undo: VecDeque<VoiceUndoState>,
     pub snapshot_flash_until_ms: Option<u64>,
     pub bookmark_count: u64,
     evicted_through: Option<u64>,
@@ -346,9 +348,11 @@ impl App {
             train_device: None,
             train: None,
             train_profile_overlay: false,
-            voice: VoiceRouter::new(false),
+            voice: VoiceRouter::new(VoiceMode::Off),
             voice_choreo: Choreography::default(),
             voice_cheatsheet: false,
+            spotlight: false,
+            voice_undo: VecDeque::with_capacity(MAX_VOICE_UNDO),
             snapshot_flash_until_ms: None,
             bookmark_count: 0,
             evicted_through: None,
@@ -415,6 +419,17 @@ impl App {
             self.history.pop_front();
         }
         self.transcript_epoch = self.transcript_epoch.saturating_add(1);
+    }
+
+    pub fn push_voice_undo(&mut self, state: VoiceUndoState) {
+        if self.voice_undo.len() >= MAX_VOICE_UNDO {
+            self.voice_undo.pop_front();
+        }
+        self.voice_undo.push_back(state);
+    }
+
+    pub fn pop_voice_undo(&mut self) -> Option<VoiceUndoState> {
+        self.voice_undo.pop_back()
     }
 
     /// Clear the on-screen transcript viewport for a clean demo stage (non-destructive to `--output`).

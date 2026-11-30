@@ -46,6 +46,8 @@ pub(super) fn handle_key(
         } else if app.voice_choreo.is_active() {
             app.voice_choreo = super::voice_exec::Choreography::None;
             app.set_toast("Voice tour / cycle stopped");
+        } else if app.spotlight {
+            app.spotlight = false;
         } else if app.view != ViewMode::Cockpit {
             app.set_view(ViewMode::Cockpit);
         }
@@ -149,18 +151,36 @@ pub(super) fn handle_key(
             }
         }
         KeyCode::Char('V') => {
-            let on = app.voice.toggle();
+            let mode = app.voice.cycle_mode();
             app.voice.held_in_train = app.view == ViewMode::Train;
-            if !on {
-                app.voice_choreo = super::voice_exec::Choreography::None;
-                app.voice_cheatsheet = false;
-                app.set_toast("🎙 Voice Pilot OFF");
-            } else if app.voice.held_in_train {
-                app.set_toast("🎙 Voice Pilot ON (held inside F7 Train)");
-            } else {
-                app.set_toast(
-                    "🎙 Voice Pilot ON — say \"cinema\", \"xray\", \"tour\", or \"commands\"",
-                );
+            match mode {
+                super::voice::VoiceMode::Off => {
+                    app.voice_choreo = super::voice_exec::Choreography::None;
+                    app.voice_cheatsheet = false;
+                    app.set_toast("◉ Voice Pilot OFF");
+                }
+                super::voice::VoiceMode::Pilot if app.voice.held_in_train => {
+                    app.set_toast(
+                        "◎ Voice PILOT (WAKE safety inside F7 Train — say \"isosyll skip/cockpit\")",
+                    );
+                }
+                super::voice::VoiceMode::Pilot => {
+                    app.set_toast(
+                        "◉ Voice PILOT ON — say \"overdrive\", \"xray\", \"spotlight\", \"tour\", or \"commands\"",
+                    );
+                }
+                super::voice::VoiceMode::Wake => {
+                    app.set_toast(
+                        "◎ Voice WAKE ON — dictate freely; say \"isosyll <cmd>\" or \"isosyll pilot\"",
+                    );
+                }
+            }
+        }
+        KeyCode::Char('/') | KeyCode::F(8) => {
+            app.voice_cheatsheet = !app.voice_cheatsheet;
+            if app.voice_cheatsheet {
+                app.help = false;
+                app.visual_drawer = false;
             }
         }
         KeyCode::Char('[') => app.set_tier(app.governor.requested.step_down()),

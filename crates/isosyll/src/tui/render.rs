@@ -31,7 +31,7 @@ use panels::{draw_footer, draw_header, draw_help, draw_rail, draw_tiny};
 use resources::{draw_resource_band, draw_resource_history, ResourceChartCache};
 use train::draw_train_view;
 use transcript::{draw_transcript, TranscriptViewportCache};
-use voice::{draw_voice_cheatsheet, draw_voice_hud};
+use voice::{draw_spotlight_view, draw_voice_cheatsheet, draw_voice_hud};
 use waterfall::draw_waterfall;
 use waveform::draw_signal;
 use xray::draw_xray_view;
@@ -89,7 +89,7 @@ fn draw_frame(
         return;
     }
     let (area, voice_hud_area) =
-        if app.voice.enabled && full_area.width >= 50 && full_area.height >= 16 {
+        if app.voice.is_enabled() && full_area.width >= 50 && full_area.height >= 16 {
             let split = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([Constraint::Min(14), Constraint::Length(1)])
@@ -100,6 +100,18 @@ fn draw_frame(
         };
     if area.width < 50 || area.height < 14 {
         draw_tiny(frame, area, app, p, cache);
+    } else if app.spotlight {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Min(8),
+                Constraint::Length(3),
+            ])
+            .split(area);
+        draw_header(frame, parts[0], app, p);
+        draw_spotlight_view(frame, parts[1], app, p);
+        draw_footer(frame, parts[2], app, p);
     } else if app.resource_history || app.view == ViewMode::Resources {
         let parts = Layout::default()
             .direction(Direction::Vertical)
@@ -164,7 +176,7 @@ fn draw_frame(
         draw_visual_drawer(frame, full_area, app, p);
     }
     if app.voice_cheatsheet {
-        draw_voice_cheatsheet(frame, full_area, p);
+        draw_voice_cheatsheet(frame, full_area, app, p);
     }
     if app.help {
         draw_help(frame, full_area, app, p);
