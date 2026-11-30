@@ -157,6 +157,11 @@ pub struct EncState {
 }
 
 impl EncState {
+    /// Configured left-context attention window for the 25 Hz group.
+    pub fn left(&self) -> usize {
+        self.left
+    }
+
     /// Caches for steps of up to `max_chunks` chunks (fp32 K/V cache).
     pub fn new(m: &Model, max_chunks: usize) -> Self {
         Self::new_with_kv(m, max_chunks, false)
@@ -325,6 +330,7 @@ pub struct EncWorkspace {
     skip: Vec<f32>,
     pair_in: Vec<f32>,
     pub(crate) q: QuantScratch,
+    pub(crate) attn_tap: Option<crate::telemetry::AttentionTap>,
 }
 
 pub(super) fn grow(v: &mut Vec<f32>, n: usize) -> &mut [f32] {
@@ -458,6 +464,8 @@ pub fn encode_chunk(
                 prec,
                 &m.blocks[li],
                 li,
+                li,
+                1,
                 &mut single,
                 ws,
                 rows,
@@ -471,6 +479,8 @@ pub fn encode_chunk(
                 prec,
                 &m.blocks[li],
                 li,
+                li,
+                1,
                 &mut views,
                 ws,
                 rows,
@@ -510,6 +520,8 @@ pub fn encode_chunk(
                 prec,
                 &m.blocks[a.lower + li],
                 li,
+                a.lower + li,
+                2,
                 &mut views,
                 ws,
                 mrows,
@@ -539,7 +551,19 @@ pub fn encode_chunk(
         for li in 0..a.fin {
             let mut views: Vec<View<'_>> = jobs.iter_mut().map(|j| j.state.view25(j.n)).collect();
             let b = &m.blocks[a.lower + a.mid + li];
-            block::block(m, isa, prec, b, a.lower + li, &mut views, ws, rows, &rope25);
+            block::block(
+                m,
+                isa,
+                prec,
+                b,
+                a.lower + li,
+                a.lower + a.mid + li,
+                1,
+                &mut views,
+                ws,
+                rows,
+                &rope25,
+            );
             emit(&mut tap, &ws.x[..rows * d], d);
         }
     }

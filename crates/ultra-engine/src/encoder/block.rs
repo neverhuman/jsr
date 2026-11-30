@@ -65,6 +65,8 @@ pub(super) fn block(
     prec: Precision,
     b: &Block,
     li: usize,
+    global_layer: usize,
+    rate_div: u8,
     views: &mut [View<'_>],
     ws: &mut EncWorkspace,
     rows: usize,
@@ -103,12 +105,20 @@ pub(super) fn block(
         linear(isa, prec, &b.qkv, ln, rows, qkv, &mut ws.q);
         let att = grow(&mut ws.h2, rows * d);
         let t_att = ws.q.prof.start();
+        let tap_this = views.len() == 1
+            && ws
+                .attn_tap
+                .as_ref()
+                .is_some_and(|t| t.target_layer == global_layer);
         let mut r0 = 0;
         for j in views.iter_mut() {
+            let tap = if tap_this { ws.attn_tap.as_mut() } else { None };
             attend(
                 m,
                 isa,
                 li,
+                global_layer,
+                rate_div,
                 j,
                 &mut qkv[r0 * 3 * d..(r0 + j.n) * 3 * d],
                 &mut att[r0 * d..(r0 + j.n) * d],
@@ -116,6 +126,7 @@ pub(super) fn block(
                 &mut ws.scores,
                 &mut ws.kv_k,
                 &mut ws.kv_v,
+                tap,
             );
             r0 += j.n;
         }
@@ -266,6 +277,8 @@ fn attend(
     m: &Model,
     isa: Isa,
     li: usize,
+    global_layer: usize,
+    rate_div: u8,
     j: &mut View<'_>,
     qkv: &mut [f32],
     out: &mut [f32],
@@ -273,6 +286,7 @@ fn attend(
     scores: &mut Vec<f32>,
     kv_k: &mut Vec<f32>,
     kv_v: &mut Vec<f32>,
+    mut attn_tap: Option<&mut crate::telemetry::AttentionTap>,
 ) {
     let a = &m.arch;
     let (d, dh, hn, left, n) = (a.d, a.dh, a.heads, j.left, j.n);
@@ -333,6 +347,12 @@ fn attend(
         let start = (s0 - past) % ring;
         let first = nk.min(ring - start);
         let sc = grow(scores, m * nk);
+        let capture_now = attn_tap.is_some() && off + m >= n;
+        if capture_now {
+            if let Some(tap) = attn_tap.as_deref_mut() {
+                tap.begin_layer(global_layer, rate_div, nk, hn);
+            }
+        }
         if j.kv_int8 {
             let kt_ring = nk.next_multiple_of(kernels::KT_TILE);
             let kt_buf = grow(kv_k, kt_ring * dh);
@@ -372,6 +392,11 @@ fn attend(
                     &mut out[off * d + h * dh..],
                     d,
                 );
+                if capture_now {
+                    if let Some(tap) = attn_tap.as_deref_mut() {
+                        tap.record_head(h, &sc[(m - 1) * nk..m * nk], rate_div);
+                    }
+                }
             }
         } else {
             for h in 0..hn {
@@ -393,6 +418,11 @@ fn attend(
                     &mut out[off * d + h * dh..],
                     d,
                 );
+                if capture_now {
+                    if let Some(tap) = attn_tap.as_deref_mut() {
+                        tap.record_head(h, &sc[(m - 1) * nk..m * nk], rate_div);
+                    }
+                }
             }
         }
         off += m;

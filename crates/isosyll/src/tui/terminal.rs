@@ -1,41 +1,77 @@
-//! Terminal lifecycle with restoration on normal exit, errors, and unwinding.
+//! Terminal lifecycle with DEC Synchronized Output (`?2026h`), focus events, and byte counting.
 
-use std::io::{self, Stdout};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::{self, Stdout, Write};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use crossterm::cursor::{Hide, Show};
+use crossterm::event::{DisableFocusChange, EnableFocusChange};
 use crossterm::execute;
 use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode, BeginSynchronizedUpdate, EndSynchronizedUpdate,
+    EnterAlternateScreen, LeaveAlternateScreen,
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 type PanicHook = Arc<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync + 'static>;
 
+/// Counting writer around `Stdout` so the Adaptive Compute Governor measures real TTY bytes/sec.
+pub struct CountingStdout {
+    inner: Stdout,
+    bytes: Arc<AtomicU64>,
+}
+
+impl CountingStdout {
+    fn new(inner: Stdout, bytes: Arc<AtomicU64>) -> Self {
+        Self { inner, bytes }
+    }
+}
+
+impl Write for CountingStdout {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.bytes.fetch_add(written as u64, Ordering::Relaxed);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 fn restore(restored: &AtomicBool) {
     if restored.swap(true, Ordering::AcqRel) {
         return;
     }
     let _ = disable_raw_mode();
-    let _ = execute!(io::stdout(), Show, LeaveAlternateScreen);
+    let _ = execute!(
+        io::stdout(),
+        EndSynchronizedUpdate,
+        DisableFocusChange,
+        Show,
+        LeaveAlternateScreen
+    );
 }
 
 pub struct TerminalGuard {
-    terminal: Terminal<CrosstermBackend<Stdout>>,
+    terminal: Terminal<CrosstermBackend<CountingStdout>>,
     previous_hook: Option<PanicHook>,
     restored: Arc<AtomicBool>,
+    bytes_written: Arc<AtomicU64>,
 }
 
 impl TerminalGuard {
     pub fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
         let restored = Arc::new(AtomicBool::new(false));
+        let bytes_written = Arc::new(AtomicU64::new(0));
         let result = (|| {
             let mut stdout = io::stdout();
-            execute!(stdout, EnterAlternateScreen, Hide)?;
-            Terminal::new(CrosstermBackend::new(stdout))
+            execute!(stdout, EnterAlternateScreen, Hide, EnableFocusChange)?;
+            let writer = CountingStdout::new(stdout, Arc::clone(&bytes_written));
+            Terminal::new(CrosstermBackend::new(writer))
         })();
         let terminal = match result {
             Ok(terminal) => terminal,
@@ -60,11 +96,38 @@ impl TerminalGuard {
             terminal,
             previous_hook: Some(previous_hook),
             restored,
+            bytes_written,
         })
     }
 
-    pub fn terminal_mut(&mut self) -> &mut Terminal<CrosstermBackend<Stdout>> {
+    pub fn terminal_mut(&mut self) -> &mut Terminal<CrosstermBackend<CountingStdout>> {
         &mut self.terminal
+    }
+
+    /// Draw one frame atomically inside DEC Synchronized Output (`?2026h` .. `?2026l`),
+    /// returning `(bytes_written, draw_ms)`.
+    pub fn draw_synchronized(
+        &mut self,
+        f: impl FnOnce(&mut ratatui::Frame<'_>),
+    ) -> io::Result<(u64, f64)> {
+        let before = self.bytes_written.load(Ordering::Relaxed);
+        let t0 = Instant::now();
+        let _ = execute!(self.terminal.backend_mut(), BeginSynchronizedUpdate);
+        let res = self.terminal.draw(f).map(|_| ());
+        let _ = execute!(self.terminal.backend_mut(), EndSynchronizedUpdate);
+        res?;
+        let after = self.bytes_written.load(Ordering::Relaxed);
+        Ok((
+            after.saturating_sub(before),
+            t0.elapsed().as_secs_f64() * 1_000.0,
+        ))
+    }
+
+    /// Emit an OSC-52 clipboard sequence cleanly without corrupting the Ratatui buffer.
+    pub fn write_osc52(&mut self, seq: &str) -> io::Result<()> {
+        let out = self.terminal.backend_mut();
+        out.write_all(seq.as_bytes())?;
+        out.flush()
     }
 
     pub fn is_restored(&self) -> bool {

@@ -21,7 +21,7 @@ fn delayed_refinement_accepts_two_then_reports_overload_and_orders_empty_finals(
     let (release_tx, release) = bounded(2);
     let (queue, handle) = final_worker(events_tx, Arc::new(AtomicBool::new(false)), move |_| {
         release.recv().expect("release");
-        Ok((String::new(), 1.0))
+        Ok((String::new(), 1.0, None))
     });
     queue.submit(0, snapshot()).expect("first");
     queue.submit(1, snapshot()).expect("second");
@@ -95,7 +95,7 @@ fn cancellation_during_refinement_cannot_publish_late_text() {
     let (queue, handle) = final_worker(tx, Arc::clone(&cancel), move |_| {
         started_tx.send(()).expect("started");
         release.recv().expect("release");
-        Ok(("LATE".into(), 1.0))
+        Ok(("LATE".into(), 1.0, None))
     });
     queue.submit(0, snapshot()).expect("accepted");
     started.recv().expect("running");

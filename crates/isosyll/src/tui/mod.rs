@@ -1,13 +1,19 @@
 //! Interactive orchestration. Reliable results never share the replaceable visual mailbox.
 mod app;
 mod cadence;
+mod export;
+mod fx;
+mod input;
 mod output;
 mod render;
 mod resource_state;
+mod sanitize;
 pub mod scheduler;
 mod session;
 mod telemetry;
 mod terminal;
+pub mod theme;
+pub mod tiers;
 mod visual;
 
 use std::io::IsTerminal;
@@ -17,24 +23,25 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, never};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyEventKind};
 use serde_json::json;
-use ultra_engine::commit::run_commit_pcm;
+use ultra_engine::commit::run_commit_pcm_traced;
 use ultra_engine::run_info;
 use ultra_engine::Workspace;
 
 use crate::args::{AutoOff, TuiArgs};
-use crate::monitor::{HistoryLoader, HistoryRequest, Monitor, ENERGY_SCOPE};
+use crate::monitor::{HistoryLoader, Monitor, ENERGY_SCOPE};
+use crate::sleep::ModelState;
 use crate::stream::Segmenter;
 use app::{App, SourceState, UiEvent};
 use cadence::{UiTimings, VisualClock};
+use input::{control_for_outcome, handle_key, ui_thread_cpu_ns, KeyOutcome};
 use output::{create, diagnostic, startup};
-use resource_state::{
-    activity, apply_resource, history_result, percentile, select_history, sleep_detail,
-};
+use resource_state::{activity, apply_resource, history_result, percentile, sleep_detail};
 use scheduler::Scheduler;
-use session::{final_worker, source_worker, Control, OrderedFinals, Visual, Wire};
+use session::{final_worker, source_worker, Control, OrderedFinals, TapControl, Visual, Wire};
 use telemetry::{SignalMeter, Spectrum};
+use tiers::{GovernorSample, ViewMode};
 
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -106,6 +113,12 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         args.no_color || std::env::var_os("NO_COLOR").is_some(),
     );
     app.configured_workers = args.threads;
+    app.governor.set_requested(args.visuals);
+    app.theme = args.theme;
+    app.colormap = args.colormap;
+    app.waterfall_mode = args.waterfall;
+    app.no_ambient = args.no_ambient;
+    app.reduced_motion = args.reduced_motion;
     app.resources = monitor.snapshot();
     let mut terminal = startup(
         &mut diagnostics,
@@ -121,18 +134,23 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let visual = Arc::new(Mutex::new(Visual::default()));
+    let tap_ctrl = Arc::new(TapControl::new(
+        app.effective_tier().index() as u8,
+        app.governor.layer_stride() as u8,
+    ));
     let mut ws = Workspace::default();
     let (finals, final_thread) = final_worker(tx.clone(), Arc::clone(&cancel), move |snapshot| {
-        let t0 = Instant::now();
-        let text = run_commit_pcm(&engine, cfg, &snapshot.pcm, &mut ws)
-            .map_err(|e| e.to_string())?
-            .0;
-        Ok((text, t0.elapsed().as_secs_f64() * 1000.0))
+        let (text, trace) =
+            run_commit_pcm_traced(&engine, cfg, &snapshot.provisional, &snapshot.pcm, &mut ws)
+                .map_err(|e| e.to_string())?;
+        let wall_ms = trace.wall_ms;
+        Ok((text, wall_ms, Some(trace)))
     });
     let outstanding = Arc::clone(&finals.outstanding);
-    let (args_copy, visual_copy, cancel_copy, tx_copy) = (
+    let (args_copy, visual_copy, tap_copy, cancel_copy, tx_copy) = (
         args.clone(),
         Arc::clone(&visual),
+        Arc::clone(&tap_ctrl),
         Arc::clone(&cancel),
         tx.clone(),
     );
@@ -147,6 +165,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 controls,
                 tx_copy,
                 visual_copy,
+                tap_copy,
                 cancel_copy,
                 stop_copy,
             )
@@ -179,9 +198,15 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     let mut last_visual_packet = 0_u64;
     let mut visual_clock = VisualClock::default();
     let mut ui_timings = UiTimings::new();
+    let mut gov_window_ms = 0_u64;
+    let mut gov_bytes = 0_u64;
+    let mut gov_max_write_ms = 0.0_f64;
+    let mut gov_last_cpu_ns = ui_thread_cpu_ns();
+    let mut quiet_since_ms = None::<u64>;
     let result = (|| -> Result<bool, String> {
         loop {
             let now = start.elapsed().as_millis() as u64;
+            app.now_ms = now;
             if terminal.is_restored() {
                 failure = Some("worker panicked; terminal restored".into());
                 app.mark_all_incomplete("worker panicked");
@@ -205,15 +230,91 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     schedule.mark_input_dirty();
                 }
             }
+            // Adaptive governor 500 ms observation tick.
+            if now.saturating_sub(gov_window_ms) >= 500 {
+                let dt_s = (now.saturating_sub(gov_window_ms) as f64 / 1_000.0).max(0.05);
+                let cpu_now = ui_thread_cpu_ns();
+                if let (Some(prev), Some(curr)) = (gov_last_cpu_ns, cpu_now) {
+                    app.ui_cpu_pct =
+                        (curr.saturating_sub(prev) as f64 * 1e-9 / dt_s * 100.0).clamp(0.0, 100.0);
+                }
+                gov_last_cpu_ns = cpu_now;
+                app.tty_kibs = (gov_bytes as f64 / 1_024.0) / dt_s;
+                let backlog_ms = app.sleep.pending_samples as f64 / 16.0;
+                let render_ms = ui_timings.snapshot().render_p95_ms.unwrap_or(0.0);
+                if app.governor.observe(GovernorSample {
+                    now_ms: now,
+                    ui_cpu_pct: app.ui_cpu_pct,
+                    render_ms,
+                    write_ms: gov_max_write_ms,
+                    tty_kibs: app.tty_kibs,
+                    audio_backlog_ms: backlog_ms,
+                }) {
+                    let why = app.governor.reason();
+                    if why.is_empty() {
+                        app.set_toast(format!("Governor restored → {}", app.governor.badge()));
+                    } else {
+                        app.set_toast(format!("Governor → {} ({why})", app.governor.badge()));
+                    }
+                    schedule.mark_input_dirty();
+                }
+                gov_window_ms = now;
+                gov_bytes = 0;
+                gov_max_write_ms = 0.0;
+            }
+            // Auto Night Ambient after 20 s of silence in Cockpit (V2+), wakes instantly on speech.
+            if !app.no_ambient && app.effective_tier().wants_mel() {
+                if app.sleep.state == ModelState::Sleeping && schedule.quiet(now) {
+                    let since = *quiet_since_ms.get_or_insert(now);
+                    if app.view == ViewMode::Cockpit && now.saturating_sub(since) >= 20_000 {
+                        app.view = ViewMode::Night;
+                        app.auto_night_active = true;
+                        schedule.mark_input_dirty();
+                    }
+                } else {
+                    quiet_since_ms = None;
+                    if app.auto_night_active && app.view == ViewMode::Night {
+                        app.view = ViewMode::Cockpit;
+                        app.auto_night_active = false;
+                        schedule.mark_input_dirty();
+                    }
+                }
+            }
             let clock_now = start.elapsed();
+            let tier = app.effective_tier();
+            tap_ctrl.tier.store(tier.index() as u8, Ordering::Relaxed);
+            tap_ctrl
+                .layer_stride
+                .store(app.governor.layer_stride() as u8, Ordering::Relaxed);
+            tap_ctrl
+                .attn_layer
+                .store(app.attn_layer.min(255) as u8, Ordering::Relaxed);
+            let is_quiet = schedule.quiet(now) || app.sleep.state == ModelState::Sleeping;
+            let target_fps = if !app.terminal_focused {
+                2
+            } else if app.view == ViewMode::Night {
+                5
+            } else if is_quiet {
+                let quiet_tier = tier.idle_fps();
+                if quiet_tier == 0 {
+                    0
+                } else {
+                    quiet_tier.min(schedule.fps(now))
+                }
+            } else {
+                app.governor
+                    .fps_cap(app.terminal_focused)
+                    .min(schedule.fps(now).max(tier.active_fps()))
+            };
             let sampling = source_ready
                 && !input_done
                 && !app.frozen
+                && target_fps > 0
                 && !matches!(
                     app.state,
                     SourceState::Paused | SourceState::Cancelled | SourceState::Failed
                 );
-            if visual_clock.configure(sampling, schedule.fps(now), clock_now) {
+            if visual_clock.configure(sampling, target_fps.max(1), clock_now) {
                 ui_timings.reset_phase();
             }
             let periodic_frame = if let Some(tick) = visual_clock.take_due(clock_now) {
@@ -234,13 +335,14 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 false
             };
             if schedule.draw_due(now) {
-                app.refresh_fps = schedule.fps(now);
+                app.refresh_fps = target_fps;
                 app.metrics.draws += 1;
                 let render_start = start.elapsed();
-                terminal
-                    .terminal_mut()
-                    .draw(|frame| renderer.draw(frame, &app))
+                let (bytes, write_ms) = terminal
+                    .draw_synchronized(|frame| renderer.draw(frame, &app))
                     .map_err(|e| e.to_string())?;
+                gov_bytes = gov_bytes.saturating_add(bytes);
+                gov_max_write_ms = gov_max_write_ms.max(write_ms);
                 ui_timings.drawn(render_start, start.elapsed(), periodic_frame);
                 schedule.drawn(start.elapsed().as_millis() as u64);
             }
@@ -256,39 +358,36 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
             crossbeam_channel::select! {
                 recv(keys) -> key => match key.map_err(|_| "terminal input closed")? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        match key.code {
-                            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                                failure = Some("session cancelled".into()); quitting = true;
-                                cancel.store(true, Ordering::Release); let _ = control_tx.try_send(Control::Cancel);
-                                app.apply(UiEvent::State(SourceState::Cancelled));
+                        let outcome = handle_key(
+                            key, &mut app, &mut schedule, &history, &mut terminal,
+                            input_done, final_done, quitting,
+                        )?;
+                        if let Some(ctrl) = control_for_outcome(&outcome) {
+                            let _ = control_tx.try_send(ctrl);
+                        }
+                        match outcome {
+                            KeyOutcome::Break => break,
+                            KeyOutcome::Cancel => {
+                                failure = Some("session cancelled".into());
+                                quitting = true;
+                                cancel.store(true, Ordering::Release);
                                 deadline = Some(Instant::now() + DRAIN_TIMEOUT);
                             }
-                            KeyCode::Char('q') => {
-                                if input_done && final_done { break; }
-                                if !quitting { quitting = true; deadline = Some(Instant::now() + DRAIN_TIMEOUT); stop.store(true, Ordering::Release); let _ = control_tx.try_send(Control::Stop); app.apply(UiEvent::State(SourceState::Draining)); }
+                            KeyOutcome::Stop => {
+                                quitting = true;
+                                deadline = Some(Instant::now() + DRAIN_TIMEOUT);
+                                stop.store(true, Ordering::Release);
                             }
-                            KeyCode::Char('?') => app.help = !app.help,
-                            KeyCode::Char('s') => app.spectrum = !app.spectrum,
-                            KeyCode::Char('m') => {
-                                app.toggle_resources();
-                                if app.resource_history {
-                                    let _ = history.requests.try_send(HistoryRequest::List);
-                                }
-                            }
-                            KeyCode::Left | KeyCode::Right if app.resource_history => {
-                                select_history(&mut app, &history, if key.code == KeyCode::Left { -1 } else { 1 });
-                            },
-                            KeyCode::Char(' ') => { app.frozen = !app.frozen; schedule.set_frozen(app.frozen); }
-                            KeyCode::Char('p') if !input_done && !quitting => {
-                                let paused = app.state != SourceState::Paused;
-                                let _ = control_tx.try_send(Control::Pause(paused));
-                                app.apply(UiEvent::State(if paused { SourceState::Paused } else { SourceState::Listening })); schedule.set_paused(paused);
-                            }
-                            KeyCode::PageUp => app.scroll_page(1, terminal.terminal_mut().size().map_err(|e| e.to_string())?.height as usize / 2),
-                            KeyCode::PageDown => app.scroll_page(-1, terminal.terminal_mut().size().map_err(|e| e.to_string())?.height as usize / 2),
-                            KeyCode::Char('g') => app.follow(),
-                            _ => {}
+                            KeyOutcome::Continue | KeyOutcome::Pause(_) => {}
                         }
+                        schedule.mark_input_dirty();
+                    }
+                    Event::FocusGained => {
+                        app.terminal_focused = true;
+                        schedule.mark_input_dirty();
+                    }
+                    Event::FocusLost => {
+                        app.terminal_focused = false;
                         schedule.mark_input_dirty();
                     }
                     Event::Resize(_, _) => schedule.mark_input_dirty(),

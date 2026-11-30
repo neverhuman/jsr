@@ -1,5 +1,7 @@
 //! Independent acquisition and live-inference workers.
 
+use ultra_engine::telemetry::{LayerCollector, PhaseProfile};
+
 use super::super::visual::append_audio_window;
 use super::*;
 use crate::args::{AutoOff, TuiArgs};
@@ -16,8 +18,18 @@ fn live_worker(
     route: Arc<Mutex<Route>>,
     notifications: Receiver<()>,
     visual: Arc<Mutex<Visual>>,
+    tap_ctrl: Arc<TapControl>,
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
+    let arch = segmenter.arch_summary();
+    if let Ok(mut v) = visual.lock() {
+        v.arch = arch.clone();
+    }
+    let mut collector = LayerCollector::new(arch.lower, arch.mid);
+    let mut prev_profile = PhaseProfile::default();
+    let mut profiling_on = false;
+    let mut attn_target: Option<usize> = None;
+    let mut tapped_chunks = 0_u64;
     let result = (|| -> Result<(), String> {
         loop {
             if cancel.load(Ordering::Acquire) {
@@ -40,8 +52,37 @@ fn live_worker(
             if chunk.begin_epoch {
                 segmenter.begin_epoch_at(chunk.start_sample)?;
             }
+            let tier = tap_ctrl.tier.load(Ordering::Relaxed);
+            let want_prof = tier >= 3;
+            if want_prof != profiling_on {
+                segmenter.set_profiling(want_prof);
+                profiling_on = want_prof;
+                if want_prof {
+                    prev_profile = segmenter.live_profile();
+                }
+            }
+            let want_attn = if tier >= 4 {
+                let layer = usize::from(tap_ctrl.attn_layer.load(Ordering::Relaxed));
+                Some(layer.min(arch.n_blocks.saturating_sub(1)))
+            } else {
+                None
+            };
+            if want_attn != attn_target {
+                segmenter.set_attention_tap(want_attn);
+                attn_target = want_attn;
+            }
+            let stride = u64::from(tap_ctrl.layer_stride.load(Ordering::Relaxed));
+            let do_tap = tier >= 3 && stride > 0 && tapped_chunks.is_multiple_of(stride);
             let started = Instant::now();
-            let produced = segmenter.push_actions(&chunk.pcm)?;
+            let produced = if do_tap {
+                collector.begin_chunk();
+                let mut cb = |stage: usize, data: &[f32], rows: usize| {
+                    collector.record(stage, data, rows);
+                };
+                segmenter.push_actions_tapped(&chunk.pcm, Some(&mut cb))?
+            } else {
+                segmenter.push_actions(&chunk.pcm)?
+            };
             let observed_at = Instant::now();
             for action in &produced {
                 if let SegAction::Partial { id, .. } = action {
@@ -63,18 +104,85 @@ fn live_worker(
                 segmenter.model_activity(),
             )?;
             let sleep = router.stats();
+            let steps = segmenter.last_push_steps();
+            let kv = if tier >= 2 {
+                Some(segmenter.live_kv_occupancy())
+            } else {
+                None
+            };
+            let beam = if tier >= 2 && steps > 0 {
+                let max_h = if tier >= 4 { 8 } else { 4 };
+                Some(segmenter.live_beam_snapshot(max_h))
+            } else {
+                None
+            };
+            let mel_packed: Vec<Vec<f32>> = if tier >= 2 {
+                let rows = segmenter.live_mel_rows();
+                if rows.is_empty() {
+                    Vec::new()
+                } else {
+                    // Pool the packet's 10 ms mel rows into one normalized [0, 1] display column.
+                    let mut pooled = vec![0.0_f32; ultra_frontend::MEL_BINS];
+                    for row in rows {
+                        for (dst, &val) in pooled.iter_mut().zip(row) {
+                            let norm = ((val + 3.5) / 7.0).clamp(0.0, 1.0);
+                            *dst = dst.max(norm);
+                        }
+                    }
+                    vec![pooled]
+                }
+            } else {
+                Vec::new()
+            };
+            let phase_delta = if want_prof && steps > 0 {
+                let cur = segmenter.live_profile();
+                let delta = cur.delta_since(prev_profile);
+                prev_profile = cur;
+                Some(delta)
+            } else {
+                None
+            };
+            let attn_snap = if want_attn.is_some() && steps > 0 {
+                segmenter.take_attention_snapshot()
+            } else {
+                None
+            };
+            if steps > 0 {
+                tapped_chunks = tapped_chunks.wrapping_add(1);
+            }
             if let Ok(mut v) = visual.lock() {
                 v.endpoint_ms = segmenter.endpoint_remaining_ms();
-                if segmenter.last_push_steps() > 0 {
+                if steps > 0 {
                     if v.chunk_ms.len() == 256 {
                         v.chunk_ms.pop_front();
                     }
                     v.chunk_ms.push_back(elapsed_ms);
-                    v.live_decode_calls += segmenter.last_push_steps() as u64;
+                    v.live_decode_calls += steps as u64;
                 }
                 v.current_id = segmenter.current_id();
                 v.range = segmenter.open_range();
                 v.sleep = sleep;
+                if let Some(kv) = kv {
+                    v.kv = kv;
+                }
+                if let Some(beam) = beam {
+                    v.beam = beam;
+                }
+                for col in mel_packed {
+                    if v.mel_rows.len() == 32 {
+                        v.mel_rows.pop_front();
+                    }
+                    v.mel_rows.push_back(col);
+                }
+                if do_tap && !collector.stats.is_empty() {
+                    v.layer_stats.clone_from(&collector.stats);
+                }
+                if let Some(delta) = phase_delta {
+                    v.phase_delta = delta;
+                }
+                if attn_snap.is_some() {
+                    v.attention = attn_snap;
+                }
             }
         }
         // A sleeping epoch has already let the 600ms endpointer close speech.
@@ -112,6 +220,7 @@ pub(in crate::tui) fn source_worker(
     controls: Receiver<Control>,
     events: Sender<Wire>,
     visual: Arc<Mutex<Visual>>,
+    tap_ctrl: Arc<TapControl>,
     cancel: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
@@ -120,10 +229,11 @@ pub(in crate::tui) fn source_worker(
         v.sleep = router.stats();
     }
     let (notify, notifications) = bounded(1);
-    let (live_route, live_events, live_visual, live_cancel) = (
+    let (live_route, live_events, live_visual, live_tap, live_cancel) = (
         Arc::clone(&route),
         events.clone(),
         Arc::clone(&visual),
+        Arc::clone(&tap_ctrl),
         Arc::clone(&cancel),
     );
     let live = thread::spawn(move || {
@@ -135,6 +245,7 @@ pub(in crate::tui) fn source_worker(
                 live_route,
                 notifications,
                 live_visual,
+                live_tap,
                 live_cancel,
             )
         }))

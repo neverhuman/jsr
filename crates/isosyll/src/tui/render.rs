@@ -1,98 +1,68 @@
-//! Responsive transcript-first rendering with Unicode-aware display wrapping.
+//! Responsive transcript-first rendering with live-selectable Visual Tiers (`V0`–`V5`).
 
-use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::style::{Color, Style};
-use ratatui::widgets::{Block, Borders};
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui::Frame;
 
 use super::app::{App, SourceState};
+pub(super) use super::theme::{ColormapKind, Palette};
+use super::tiers::{ViewMode, VisualTier};
+
+mod beam;
+mod drawer;
+mod lens;
 mod panels;
 mod resources;
 mod transcript;
+mod waterfall;
+mod waveform;
+mod xray;
 
-use panels::{
-    draw_footer, draw_header, draw_help, draw_rail, draw_signal, draw_tiny, draw_waterfall,
-};
+pub(super) use xray::EncoderMetric;
+
+use beam::{draw_beam_compact, draw_beam_view};
+use drawer::{draw_night_view, draw_visual_drawer};
+use lens::draw_lens_view;
+use panels::{draw_footer, draw_header, draw_help, draw_rail, draw_tiny};
 use resources::{draw_resource_band, draw_resource_history, ResourceChartCache};
 use transcript::{draw_transcript, TranscriptViewportCache};
+use waterfall::draw_waterfall;
+use waveform::draw_signal;
+use xray::draw_xray_view;
 
-#[derive(Clone, Copy)]
-struct Palette {
-    background: Color,
-    foreground: Color,
-    muted: Color,
-    cyan: Color,
-    magenta: Color,
-    green: Color,
-    yellow: Color,
-    red: Color,
-    border: Color,
-}
-
-impl Palette {
-    fn for_app(app: &App) -> Self {
-        if app.no_color {
-            return Self {
-                background: Color::Reset,
-                foreground: Color::Reset,
-                muted: Color::Reset,
-                cyan: Color::Reset,
-                magenta: Color::Reset,
-                green: Color::Reset,
-                yellow: Color::Reset,
-                red: Color::Reset,
-                border: Color::Reset,
-            };
-        }
-        if app.true_color {
-            Self {
-                background: Color::Rgb(9, 15, 26),
-                foreground: Color::Rgb(227, 237, 246),
-                muted: Color::Rgb(119, 143, 166),
-                cyan: Color::Rgb(68, 224, 244),
-                magenta: Color::Rgb(218, 134, 255),
-                green: Color::Rgb(139, 230, 180),
-                yellow: Color::Rgb(249, 206, 115),
-                red: Color::Rgb(255, 121, 143),
-                border: Color::Rgb(37, 56, 78),
-            }
-        } else {
-            Self {
-                background: Color::Indexed(233),
-                foreground: Color::Indexed(255),
-                muted: Color::Indexed(245),
-                cyan: Color::Indexed(51),
-                magenta: Color::Indexed(177),
-                green: Color::Indexed(120),
-                yellow: Color::Indexed(222),
-                red: Color::Indexed(210),
-                border: Color::Indexed(238),
-            }
-        }
-    }
-
-    fn text(self) -> Style {
-        Style::default().fg(self.foreground).bg(self.background)
-    }
-
-    fn block(self, title: &str) -> Block<'_> {
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(self.border))
-            .style(self.text())
-    }
-}
-
-#[derive(Default)]
 pub struct Renderer {
     transcript: TranscriptViewportCache,
     resources: ResourceChartCache,
+    lut_kind: Option<ColormapKind>,
+    lut: [[u8; 3]; 256],
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Self {
+            transcript: TranscriptViewportCache::default(),
+            resources: ResourceChartCache::default(),
+            lut_kind: None,
+            lut: [[0; 3]; 256],
+        }
+    }
 }
 
 impl Renderer {
     pub fn draw(&mut self, frame: &mut Frame<'_>, app: &App) {
-        draw_frame(frame, app, &mut self.transcript, &mut self.resources);
+        if self.lut_kind != Some(app.colormap) {
+            self.lut = app.colormap.build_lut();
+            self.lut_kind = Some(app.colormap);
+        }
+        draw_frame(
+            frame,
+            app,
+            &self.lut,
+            &mut self.transcript,
+            &mut self.resources,
+        );
     }
 }
 
@@ -104,6 +74,7 @@ fn draw(frame: &mut Frame<'_>, app: &App) {
 fn draw_frame(
     frame: &mut Frame<'_>,
     app: &App,
+    lut: &[[u8; 3]; 256],
     cache: &mut TranscriptViewportCache,
     resource_cache: &mut ResourceChartCache,
 ) {
@@ -115,7 +86,7 @@ fn draw_frame(
     }
     if area.width < 50 || area.height < 14 {
         draw_tiny(frame, area, app, p, cache);
-    } else if app.resource_history {
+    } else if app.resource_history || app.view == ViewMode::Resources {
         let parts = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -129,44 +100,39 @@ fn draw_frame(
         draw_resource_band(frame, parts[1], app, p);
         draw_resource_history(frame, parts[2], app, p, resource_cache);
         draw_footer(frame, parts[3], app, p);
-    } else {
-        let waveform_height = if area.height >= 34 { 9 } else { 6 };
+    } else if app.view == ViewMode::Night {
         let parts = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
                 Constraint::Length(3),
                 Constraint::Length(3),
-                Constraint::Length(waveform_height),
                 Constraint::Min(5),
                 Constraint::Length(3),
             ])
             .split(area);
         draw_header(frame, parts[0], app, p);
         draw_resource_band(frame, parts[1], app, p);
-        draw_signal(frame, parts[2], app, p);
-        if area.width >= 105 {
-            let body = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Min(40),
-                    Constraint::Length(if area.width >= 150 { 35 } else { 30 }),
-                ])
-                .split(parts[3]);
-            draw_transcript(frame, body[0], app, p, cache);
-            draw_rail(frame, body[1], app, p);
-        } else {
-            if app.spectrum {
-                let body = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([Constraint::Min(5), Constraint::Length(5)])
-                    .split(parts[3]);
-                draw_transcript(frame, body[0], app, p, cache);
-                draw_waterfall(frame, body[1], app, p);
-            } else {
-                draw_transcript(frame, parts[3], app, p, cache);
-            }
-        }
-        draw_footer(frame, parts[4], app, p);
+        draw_night_view(frame, parts[2], app, p, cache);
+        draw_footer(frame, parts[3], app, p);
+    } else if matches!(app.view, ViewMode::XRay | ViewMode::Lens | ViewMode::Beam) {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Length(3),
+                Constraint::Min(5),
+                Constraint::Length(3),
+            ])
+            .split(area);
+        draw_header(frame, parts[0], app, p);
+        draw_resource_band(frame, parts[1], app, p);
+        draw_inspector_view(frame, parts[2], app, p, lut, cache);
+        draw_footer(frame, parts[3], app, p);
+    } else {
+        draw_cockpit(frame, area, app, p, lut, cache);
+    }
+    if app.visual_drawer {
+        draw_visual_drawer(frame, area, app, p);
     }
     if app.help {
         draw_help(frame, area, app, p);
@@ -177,6 +143,169 @@ fn draw_frame(
             cell.set_fg(Color::Reset).set_bg(Color::Reset);
         }
     }
+}
+
+fn draw_cockpit(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    p: Palette,
+    lut: &[[u8; 3]; 256],
+    cache: &mut TranscriptViewportCache,
+) {
+    let tier = app.effective_tier();
+    if tier == VisualTier::V0Stealth {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Length(3),
+                Constraint::Min(5),
+                Constraint::Length(3),
+            ])
+            .split(area);
+        draw_header(frame, parts[0], app, p);
+        draw_resource_band(frame, parts[1], app, p);
+        draw_transcript(frame, parts[2], app, p, cache);
+        draw_footer(frame, parts[3], app, p);
+        return;
+    }
+
+    let waveform_height = if area.height >= 34 { 9 } else { 6 };
+    let parts = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Length(waveform_height),
+            Constraint::Min(5),
+            Constraint::Length(3),
+        ])
+        .split(area);
+    draw_header(frame, parts[0], app, p);
+    draw_resource_band(frame, parts[1], app, p);
+
+    let wide_waterfall = area.width >= 105 && area.height >= 28 && tier.wants_mel();
+    if wide_waterfall {
+        let stage = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(parts[2]);
+        draw_signal(frame, stage[0], app, p);
+        draw_waterfall(frame, stage[1], app, p, lut);
+    } else {
+        draw_signal(frame, parts[2], app, p);
+    }
+
+    if area.width >= 105 {
+        let body = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Min(40),
+                Constraint::Length(if area.width >= 150 { 36 } else { 31 }),
+            ])
+            .split(parts[3]);
+        draw_transcript(frame, body[0], app, p, cache);
+        if tier.wants_beam() && !app.beam.candidates.is_empty() && body[1].height >= 20 {
+            let right = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(9), Constraint::Min(10)])
+                .split(body[1]);
+            draw_beam_compact(frame, right[0], app, p);
+            draw_rail(frame, right[1], app, p, lut, !wide_waterfall);
+        } else {
+            draw_rail(frame, body[1], app, p, lut, !wide_waterfall);
+        }
+    } else if app.spectrum {
+        let body = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(5), Constraint::Length(5)])
+            .split(parts[3]);
+        draw_transcript(frame, body[0], app, p, cache);
+        draw_waterfall(frame, body[1], app, p, lut);
+    } else {
+        draw_transcript(frame, parts[3], app, p, cache);
+    }
+    draw_footer(frame, parts[4], app, p);
+}
+
+fn draw_inspector_view(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    p: Palette,
+    lut: &[[u8; 3]; 256],
+    cache: &mut TranscriptViewportCache,
+) {
+    let split = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+        .split(area);
+    let (title, req_tier, desc) = match app.view {
+        ViewMode::XRay => (
+            " CONFORMER NEURAL X-RAY / F2 ",
+            VisualTier::V3XRay,
+            "Dynamic Model.arch Conformer spine, KV-cache ring, 9-phase profiler & 3s slow-mo.",
+        ),
+        ViewMode::Lens => (
+            " 6-HEAD RoPE ATTENTION LENS / F3 ",
+            VisualTier::V4Lens,
+            "Live sliding-window attention matrix (-5.12s..0ms) with entropy (H) & peak lag.",
+        ),
+        _ => (
+            " BEAM CANOPY & COMMIT THEATER / F4 ",
+            VisualTier::V2Studio,
+            "Live beam hypothesis competition, margin gate, trailing-blank fuse & commit diffs.",
+        ),
+    };
+    if app.effective_tier() < req_tier {
+        let msg = vec![
+            Line::styled(
+                format!(
+                    " Requires {} or higher (current: {})",
+                    req_tier,
+                    app.governor.badge()
+                ),
+                Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
+            ),
+            Line::from(""),
+            Line::styled(format!(" {desc}"), Style::default().fg(p.muted)),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" Press ", Style::default().fg(p.muted)),
+                Span::styled(
+                    format!("{}", req_tier.index()),
+                    Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" or ", Style::default().fg(p.muted)),
+                Span::styled(
+                    "]",
+                    Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" to raise Visuals, or ", Style::default().fg(p.muted)),
+                Span::styled(
+                    "F1",
+                    Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" for Cockpit.", Style::default().fg(p.muted)),
+            ]),
+        ];
+        frame.render_widget(
+            Paragraph::new(msg)
+                .block(p.block(title))
+                .style(p.text())
+                .wrap(Wrap { trim: false }),
+            split[0],
+        );
+    } else {
+        match app.view {
+            ViewMode::XRay => draw_xray_view(frame, split[0], app, p, lut),
+            ViewMode::Lens => draw_lens_view(frame, split[0], app, p, lut),
+            ViewMode::Beam => draw_beam_view(frame, split[0], app, p),
+            _ => draw_waterfall(frame, split[0], app, p, lut),
+        }
+    }
+    draw_transcript(frame, split[1], app, p, cache);
 }
 
 fn state_color(app: &App, p: Palette) -> Color {

@@ -85,6 +85,7 @@ impl Capture {
                 })?
         };
         let sample_format = config.sample_format();
+        let device_id = device.id().ok().map(|id| id.to_string());
         let format = AudioFormat {
             label: device
                 .description()
@@ -95,6 +96,7 @@ impl Capture {
             channels: config.channels(),
             sample_format: sample_format.to_string(),
             is_microphone: true,
+            device_id,
         };
         let (writer, reader) = queue::capture_queue(format.sample_rate, format.channels);
         let shared = reader.shared.clone();

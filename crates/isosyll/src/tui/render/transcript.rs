@@ -12,6 +12,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Palette;
 use crate::tui::app::{App, Segment, TuiPhase};
+use crate::tui::theme::ThemeKind;
 
 fn sample_time(samples: u64) -> String {
     let tenths = samples / 1_600;
@@ -165,6 +166,7 @@ struct ViewportKey {
     follow: bool,
     no_color: bool,
     true_color: bool,
+    theme: ThemeKind,
 }
 
 #[derive(Clone, Copy)]
@@ -197,6 +199,7 @@ impl TranscriptViewportCache {
             follow: app.follow,
             no_color: app.no_color,
             true_color: app.true_color,
+            theme: app.theme,
         };
         if self.key.as_ref() != Some(&key) || !self.refresh_headers(app, width, p) {
             if self

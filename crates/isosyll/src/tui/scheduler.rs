@@ -53,6 +53,7 @@ impl PowerMode {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn spectrum_hz(self) -> u64 {
         match self {
             Self::Auto => 10,
@@ -162,11 +163,16 @@ impl Scheduler {
     }
 
     /// Call only when new audio is available. This reserves an analysis slot when true.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn spectrum_due(&mut self, now_ms: u64, visible: bool) -> bool {
-        if !visible || self.frozen || self.paused {
+        self.spectrum_due_at(now_ms, visible, self.mode.spectrum_hz())
+    }
+
+    pub fn spectrum_due_at(&mut self, now_ms: u64, visible: bool, hz: u64) -> bool {
+        if !visible || self.frozen || self.paused || hz == 0 {
             return false;
         }
-        let interval = 1_000_u64.div_ceil(self.mode.spectrum_hz());
+        let interval = 1_000_u64.div_ceil(hz);
         if self
             .last_spectrum
             .is_some_and(|last| now_ms.saturating_sub(last) < interval)

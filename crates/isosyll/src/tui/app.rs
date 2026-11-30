@@ -6,15 +6,24 @@ use std::path::PathBuf;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use ultra_engine::telemetry::{
+    ArchSummary, AttentionSnapshot, BeamSnapshot, CommitTrace, KvOccupancy, LayerStat, PhaseProfile,
+};
+
 use super::cadence::UiTimingSnapshot;
+use super::fx::{Spring, WaveTrail};
+use super::render::EncoderMetric;
+use super::sanitize::sanitize_display;
 use super::scheduler::PowerMode;
 use super::telemetry::SignalSnapshot;
+use super::theme::{ColormapKind, ThemeKind};
+use super::tiers::{Governor, ViewMode, VisualTier, WaterfallMode, WaveGlyph};
 use crate::monitor::{ResourceView, SavedSession};
 use crate::sleep::SleepStats;
 
 pub const MAX_SEGMENTS: usize = 2_000;
 pub const MAX_HISTORY_BYTES: usize = 4 * 1_024 * 1_024;
-pub const MAX_SPECTRUM_ROWS: usize = 24;
+pub const MAX_SPECTRUM_ROWS: usize = 240;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceState {
@@ -55,6 +64,7 @@ pub struct Segment {
     pub text: String,
     pub stable_prefix_bytes: usize,
     pub revisions: u64,
+    pub last_revised_ms: u64,
     pub phase: TuiPhase,
     pub note: String,
 }
@@ -68,16 +78,18 @@ impl Segment {
             text: String::new(),
             stable_prefix_bytes: 0,
             revisions: 0,
+            last_revised_ms: 0,
             phase: TuiPhase::Provisional,
             note: String::new(),
         }
     }
 
-    fn update_text(&mut self, text: String) {
-        let text = bounded_text(text, MAX_HISTORY_BYTES / 2);
+    fn update_text(&mut self, text: String, now_ms: u64) {
+        let text = bounded_text(sanitize_display(&text).into_owned(), MAX_HISTORY_BYTES / 2);
         if text != self.text {
             if !self.text.is_empty() {
                 self.revisions += 1;
+                self.last_revised_ms = now_ms;
             }
             self.stable_prefix_bytes = common_prefix_bytes(&self.text, &text);
             self.text = text;
@@ -122,6 +134,7 @@ pub enum UiEvent {
         text: String,
         wall_ms: f64,
     },
+    CommitTrace(CommitTrace),
     Incomplete {
         id: u64,
         reason: String,
@@ -173,6 +186,9 @@ pub struct App {
     pub warning: String,
     pub signal: SignalSnapshot,
     pub spectrum_rows: VecDeque<Vec<f32>>,
+    pub spectrum_seq: u64,
+    pub mel_source_is_engine: bool,
+    pub narrowband_input: bool,
     pub metrics: Metrics,
     pub refresh_fps: u64,
     pub transcript_epoch: u64,
@@ -185,6 +201,36 @@ pub struct App {
     pub history_loading: bool,
     pub configured_workers: usize,
     pub sleep: SleepStats,
+    pub governor: Governor,
+    pub view: ViewMode,
+    pub waterfall_mode: WaterfallMode,
+    pub theme: ThemeKind,
+    pub colormap: ColormapKind,
+    pub wave_glyph: WaveGlyph,
+    pub visual_drawer: bool,
+    pub reduced_motion: bool,
+    pub no_ambient: bool,
+    pub terminal_focused: bool,
+    pub auto_night_active: bool,
+    pub ui_cpu_pct: f64,
+    pub tty_kibs: f64,
+    pub now_ms: u64,
+    pub toast: Option<(String, u64)>,
+    pub arch: ArchSummary,
+    pub kv: KvOccupancy,
+    pub beam: BeamSnapshot,
+    pub layer_stats: Vec<LayerStat>,
+    pub phase_delta: PhaseProfile,
+    pub last_commit: Option<CommitTrace>,
+    pub encoder_metric: EncoderMetric,
+    pub slowmo_started_ms: Option<u64>,
+    pub attn_layer: usize,
+    pub attn_zoom_head: Option<usize>,
+    pub attn_history: VecDeque<AttentionSnapshot>,
+    pub wave_trail: WaveTrail,
+    pub peak_spring: Spring,
+    pub rms_spring: Spring,
+    pub last_fx_ms: u64,
     evicted_through: Option<u64>,
     empty_resources: ResourceView,
     transcript_scroll_limit: Cell<Option<usize>>,
@@ -200,6 +246,8 @@ impl App {
         no_color: bool,
     ) -> Self {
         let true_color = std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit");
+        let ssh_session =
+            std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some();
         Self {
             source,
             input_format,
@@ -219,6 +267,9 @@ impl App {
             warning: String::new(),
             signal: SignalSnapshot::default(),
             spectrum_rows: VecDeque::new(),
+            spectrum_seq: 0,
+            mel_source_is_engine: false,
+            narrowband_input: false,
             metrics: Metrics::default(),
             refresh_fps: power.active_fps(),
             transcript_epoch: 0,
@@ -230,14 +281,110 @@ impl App {
             history_loading: false,
             configured_workers: 1,
             sleep: SleepStats::default(),
+            governor: Governor::new(VisualTier::default(), ssh_session),
+            view: ViewMode::Cockpit,
+            waterfall_mode: WaterfallMode::Auto,
+            theme: ThemeKind::default(),
+            colormap: ColormapKind::default(),
+            wave_glyph: WaveGlyph::default(),
+            visual_drawer: false,
+            reduced_motion: false,
+            no_ambient: false,
+            terminal_focused: true,
+            auto_night_active: false,
+            ui_cpu_pct: 0.0,
+            tty_kibs: 0.0,
+            now_ms: 0,
+            toast: None,
+            arch: ArchSummary::default(),
+            kv: KvOccupancy::default(),
+            beam: BeamSnapshot::default(),
+            layer_stats: Vec::new(),
+            phase_delta: PhaseProfile::default(),
+            last_commit: None,
+            encoder_metric: EncoderMetric::default(),
+            slowmo_started_ms: None,
+            attn_layer: 0,
+            attn_zoom_head: None,
+            attn_history: VecDeque::with_capacity(32),
+            wave_trail: WaveTrail::default(),
+            peak_spring: Spring::default(),
+            rms_spring: Spring::default(),
+            last_fx_ms: 0,
             evicted_through: None,
             empty_resources: ResourceView::default(),
             transcript_scroll_limit: Cell::new(None),
         }
     }
 
+    pub fn effective_tier(&self) -> VisualTier {
+        self.governor.effective_tier()
+    }
+
+    pub fn effective_sweep(&self) -> bool {
+        match self.waterfall_mode {
+            WaterfallMode::Sweep => true,
+            WaterfallMode::Scroll => false,
+            WaterfallMode::Auto => self.governor.force_sweep(),
+        }
+    }
+
+    pub fn set_tier(&mut self, tier: VisualTier) {
+        self.governor.set_requested(tier);
+        self.set_toast(format!("Visuals → {tier}"));
+    }
+
+    pub fn set_view(&mut self, view: ViewMode) {
+        self.view = view;
+        self.resource_history = view == ViewMode::Resources;
+        if view != ViewMode::Night {
+            self.auto_night_active = false;
+        }
+    }
+
+    pub fn set_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), self.now_ms.saturating_add(3_000)));
+    }
+
+    pub fn active_toast(&self) -> Option<&str> {
+        self.toast
+            .as_ref()
+            .filter(|(_, until)| self.now_ms <= *until)
+            .map(|(msg, _)| msg.as_str())
+    }
+
+    pub fn latest_transcript_text(&self) -> String {
+        let mut out = Vec::new();
+        for row in &self.history {
+            if !row.text.trim().is_empty() {
+                out.push(row.text.trim());
+            }
+        }
+        out.join("\n")
+    }
+
+    pub fn trigger_slowmo(&mut self) {
+        self.slowmo_started_ms = Some(self.now_ms);
+        self.set_toast("X-Ray 3.0s slow-mo chunk replay");
+    }
+
+    pub fn slowmo_progress(&self) -> Option<f64> {
+        let start = self.slowmo_started_ms?;
+        let elapsed = self.now_ms.saturating_sub(start);
+        if elapsed <= 3_000 {
+            Some(elapsed as f64 / 3_000.0)
+        } else {
+            None
+        }
+    }
+
     pub fn toggle_resources(&mut self) {
         self.resource_history = !self.resource_history;
+        self.view = if self.resource_history {
+            ViewMode::Resources
+        } else {
+            ViewMode::Cockpit
+        };
     }
 
     /// Selection never reads the filesystem; the orchestrator submits this path to its loader.
@@ -317,7 +464,7 @@ impl App {
             | UiEvent::Endpoint { id, .. }
             | UiEvent::Final { id, .. }
             | UiEvent::Incomplete { id, .. } => Some(*id),
-            UiEvent::State(_) | UiEvent::Warning(_) => None,
+            UiEvent::State(_) | UiEvent::Warning(_) | UiEvent::CommitTrace(_) => None,
         };
         if id.is_some_and(|id| self.evicted_through.is_some_and(|through| id <= through)) {
             return false;
@@ -327,11 +474,12 @@ impl App {
                 if text.is_empty() && !self.history.iter().any(|row| row.id == id) {
                     return false;
                 }
+                let now_ms = self.now_ms;
                 let row = self.segment_mut(id);
                 if row.phase != TuiPhase::Provisional || row.text == text {
                     return false;
                 }
-                row.update_text(text);
+                row.update_text(text, now_ms);
             }
             UiEvent::Endpoint {
                 id,
@@ -340,13 +488,14 @@ impl App {
                 provisional,
                 truncated,
             } => {
+                let now_ms = self.now_ms;
                 let row = self.segment_mut(id);
                 if matches!(row.phase, TuiPhase::Final | TuiPhase::Incomplete) {
                     return false;
                 }
                 row.start_sample = start_sample;
                 row.end_sample = end_sample;
-                row.update_text(provisional);
+                row.update_text(provisional, now_ms);
                 row.phase = if truncated {
                     TuiPhase::Incomplete
                 } else {
@@ -357,13 +506,17 @@ impl App {
                 }
             }
             UiEvent::Final { id, text, wall_ms } => {
+                let now_ms = self.now_ms;
                 let row = self.segment_mut(id);
                 if matches!(row.phase, TuiPhase::Final | TuiPhase::Incomplete) {
                     return false;
                 }
-                row.update_text(text);
+                row.update_text(text, now_ms);
                 row.phase = TuiPhase::Final;
                 self.metrics.refinement_ms = wall_ms;
+            }
+            UiEvent::CommitTrace(trace) => {
+                self.last_commit = Some(trace);
             }
             UiEvent::Incomplete { id, reason } => {
                 let row = self.segment_mut(id);
@@ -371,7 +524,7 @@ impl App {
                     return false;
                 }
                 row.phase = TuiPhase::Incomplete;
-                row.note = bounded_text(reason, 4_096);
+                row.note = bounded_text(sanitize_display(&reason).into_owned(), 4_096);
             }
             UiEvent::State(state) => {
                 if self.state == state {
@@ -380,7 +533,7 @@ impl App {
                 self.state = state;
             }
             UiEvent::Warning(warning) => {
-                let warning = bounded_text(warning, 4_096);
+                let warning = bounded_text(sanitize_display(&warning).into_owned(), 4_096);
                 if self.warning == warning {
                     return false;
                 }
@@ -416,12 +569,27 @@ impl App {
         }
     }
 
+    pub fn push_attention(&mut self, snap: AttentionSnapshot) {
+        if self
+            .attn_history
+            .back()
+            .is_some_and(|prev| prev.layer != snap.layer)
+        {
+            self.attn_history.clear();
+        }
+        if self.attn_history.len() == 32 {
+            self.attn_history.pop_front();
+        }
+        self.attn_history.push_back(snap);
+    }
+
     pub fn push_spectrum(&mut self, bins: &[f32]) {
         if self.spectrum_rows.len() == MAX_SPECTRUM_ROWS {
             self.spectrum_rows.pop_front();
         }
         self.spectrum_rows
             .push_back(bins.iter().copied().take(128).collect());
+        self.spectrum_seq = self.spectrum_seq.wrapping_add(1);
     }
 
     pub fn mark_all_incomplete(&mut self, reason: &str) {
@@ -566,8 +734,8 @@ mod tests {
     fn display_clipping_keeps_the_stability_split_on_a_character_boundary() {
         let mut row = Segment::new(0);
         let prefix = "a".repeat(MAX_HISTORY_BYTES / 2);
-        row.update_text(format!("{prefix}猫"));
-        row.update_text(format!("{prefix}犬"));
+        row.update_text(format!("{prefix}猫"), 0);
+        row.update_text(format!("{prefix}犬"), 10);
         assert!(row.text.is_char_boundary(row.stable_prefix_bytes));
         assert_eq!(row.revisions, 0); // Both inputs have the same clipped display text.
     }
@@ -601,7 +769,7 @@ mod tests {
         assert!(!app.follow);
         app.follow();
         assert_eq!(app.scroll, 0);
-        for _ in 0..100 {
+        for _ in 0..300 {
             app.push_spectrum(&[0.5; 64]);
         }
         assert_eq!(app.spectrum_rows.len(), MAX_SPECTRUM_ROWS);

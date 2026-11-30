@@ -50,6 +50,7 @@ impl Replay {
                 channels,
                 sample_format: "PCM16".into(),
                 is_microphone: false,
+                device_id: None,
             },
             remaining_bytes,
             frames: 0,

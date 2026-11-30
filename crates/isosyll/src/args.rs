@@ -1,6 +1,8 @@
 //! Hand-written argument parsing for the `isosyll` CLI.
 
 use crate::tui::scheduler::PowerMode;
+use crate::tui::theme::{ColormapKind, ThemeKind};
+use crate::tui::tiers::{VisualTier, WaterfallMode};
 use std::path::PathBuf;
 
 /// Decoding mode for `transcribe`.
@@ -45,6 +47,12 @@ pub struct TuiArgs {
     pub device: Option<String>,
     pub list_devices: bool,
     pub power: PowerMode,
+    pub visuals: VisualTier,
+    pub theme: ThemeKind,
+    pub colormap: ColormapKind,
+    pub waterfall: WaterfallMode,
+    pub no_ambient: bool,
+    pub reduced_motion: bool,
     pub threads: usize,
     pub no_color: bool,
     pub output: Option<PathBuf>,
@@ -156,6 +164,12 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         device: None,
         list_devices: false,
         power: PowerMode::Auto,
+        visuals: VisualTier::default(),
+        theme: ThemeKind::default(),
+        colormap: ColormapKind::default(),
+        waterfall: WaterfallMode::default(),
+        no_ambient: false,
+        reduced_motion: false,
         threads: 1,
         no_color: false,
         output: None,
@@ -181,6 +195,9 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
             "--model" => a.model = Some(PathBuf::from(val(c)?)),
             "--device" => a.device = Some(val(c)?),
             "--power" => a.power = val(c)?.parse()?,
+            "--visuals" => a.visuals = val(c)?.parse()?,
+            "--theme" => a.theme = val(c)?.parse()?,
+            "--colormap" => a.colormap = val(c)?.parse()?,
             "--sleep" => a.sleep = AutoOff::parse(&flag, &val(c)?)?,
             "--history" => a.history = AutoOff::parse(&flag, &val(c)?)?,
             "--threads" => {
@@ -193,14 +210,17 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
             }
             "--output" => a.output = Some(PathBuf::from(val(c)?)),
             "--diagnostics" => a.diagnostics = Some(PathBuf::from(val(c)?)),
-            "--no-color" | "--list-devices" => {
+            "--no-color" | "--list-devices" | "--sweep" | "--no-ambient" | "--reduced-motion" => {
                 if inline.is_some() {
                     return Err(format!("{flag} takes no value"));
                 }
-                if flag == "--no-color" {
-                    a.no_color = true;
-                } else {
-                    a.list_devices = true;
+                match flag.as_str() {
+                    "--no-color" => a.no_color = true,
+                    "--list-devices" => a.list_devices = true,
+                    "--sweep" => a.waterfall = WaterfallMode::Sweep,
+                    "--no-ambient" => a.no_ambient = true,
+                    "--reduced-motion" => a.reduced_motion = true,
+                    _ => {}
                 }
             }
             f if f.starts_with('-') => return Err(format!("unknown option '{f}'")),
