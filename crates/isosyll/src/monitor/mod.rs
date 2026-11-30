@@ -46,7 +46,11 @@ impl Monitor {
         let (notify, notifications) = bounded(1);
         let (stop, stopping) = bounded(1);
         let shared = Arc::new(Mutex::new(Accounting::default()));
-        let activity = Arc::new(Mutex::new(Activity::default()));
+        let initial_activity = Activity {
+            model_state: ModelState::Waking,
+            ..Activity::default()
+        };
+        let activity = Arc::new(Mutex::new(initial_activity.clone()));
         let (state, model) = (Arc::clone(&shared), Arc::clone(&activity));
         let complete = Arc::new(AtomicBool::new(false));
         let outcome = Arc::clone(&complete);
@@ -78,7 +82,7 @@ impl Monitor {
             let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
             state.view.persistence_enabled = persistence.is_some();
             state.view.log_path = persistence.as_ref().map(|p| p.path.clone());
-            state.sample(first_ns, first_ms, first, Activity::default())
+            state.sample(first_ns, first_ms, first, initial_activity)
         };
         persist_sample(&state, &mut persistence, initial);
         let _ = notify.try_send(());

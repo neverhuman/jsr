@@ -304,7 +304,7 @@ pub(super) fn decode(dir: &ModelDir, source: &[i16], sleeping: bool) -> Run {
     } else {
         assert!(
             final_actions.is_empty(),
-            "obsolete sleeping tail produced a final"
+            "previous sleeping tail produced a final"
         );
     }
     run.stats = route.stats();

@@ -4,20 +4,13 @@ pub(super) fn activity(
     stats: &crate::sleep::SleepStats,
     captured_samples: u64,
 ) -> crate::monitor::Activity {
-    use crate::monitor::{Activity, ModelState, WakeReason};
-    use crate::sleep::{ModelState as S, WakeReason as W};
+    use crate::monitor::Activity;
     let stats = stats.refreshed();
     let state_ns = stats
         .state_durations_ms
         .map(|ms| ms.saturating_mul(1_000_000));
     Activity {
-        model_state: match stats.state {
-            S::Sleeping => ModelState::Sleeping,
-            S::Waking => ModelState::Waking,
-            S::Active => ModelState::Active,
-            S::Draining => ModelState::Draining,
-            S::Failed => ModelState::Failed,
-        },
+        model_state: stats.state,
         captured_samples,
         unrouted_samples: captured_samples.saturating_sub(stats.captured_samples),
         forwarded_samples: stats.forwarded_samples,
@@ -32,14 +25,7 @@ pub(super) fn activity(
             .saturating_add(state_ns[3]),
         sleeping_ns: state_ns[0],
         state_ns,
-        last_wake_reason: stats.last_wake_reason.map(|reason| match reason {
-            W::Earshot => WakeReason::Earshot,
-            W::Sentinel => WakeReason::Sentinel,
-            W::Both => WakeReason::Both,
-            W::StartupAudible => WakeReason::StartupAudible,
-            W::EofAudible => WakeReason::EofAudible,
-            W::DetectorFailure => WakeReason::DetectorFailure,
-        }),
+        last_wake_reason: stats.last_wake_reason,
     }
 }
 

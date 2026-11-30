@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use ultra_engine::run_info::ProcessMetrics;
 
+pub use crate::sleep::{ModelState, WakeReason};
+
 pub const ENERGY_SCOPE: &str = "App CPU energy · OS estimate";
 pub const HISTORY_LIMIT: usize = 3_600;
 
@@ -40,27 +42,6 @@ impl From<ProcessMetrics> for RawCounters {
                 .map(|_| "macOS rusage V6 CPU nanojoules".into()),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub enum ModelState {
-    Sleeping,
-    Waking,
-    #[default]
-    Active,
-    Draining,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub enum WakeReason {
-    Earshot,
-    Sentinel,
-    Both,
-    DetectorFailure,
-    Continuous,
-    StartupAudible,
-    EofAudible,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
