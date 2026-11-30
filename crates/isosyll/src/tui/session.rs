@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -30,6 +30,10 @@ pub(super) enum Wire {
         source_end_sample: u64,
         observed_at: Instant,
     },
+    TrainSegment {
+        text: String,
+        pcm_16k: Vec<i16>,
+    },
     InputDone,
     RefinerDone,
     Failure(String),
@@ -42,12 +46,14 @@ pub(super) enum Control {
     Cancel,
 }
 
-/// Lock-free UI-to-inference visual tap controls (zero cost when `tier < 2`).
+/// Lock-free UI-to-inference visual & self-training controls (zero cost when off).
 pub(super) struct TapControl {
     pub(super) tier: AtomicU8,
     pub(super) layer_stride: AtomicU8,
     #[allow(dead_code)]
     pub(super) attn_layer: AtomicU8,
+    pub(super) hangover_ms: AtomicU32,
+    pub(super) train_active: AtomicBool,
 }
 
 impl TapControl {
@@ -56,6 +62,8 @@ impl TapControl {
             tier: AtomicU8::new(tier),
             layer_stride: AtomicU8::new(layer_stride),
             attn_layer: AtomicU8::new(0),
+            hangover_ms: AtomicU32::new(600),
+            train_active: AtomicBool::new(false),
         }
     }
 }
@@ -112,6 +120,7 @@ impl Refinements {
 pub(super) fn final_worker(
     events: Sender<Wire>,
     cancel: Arc<AtomicBool>,
+    tap_ctrl: Arc<TapControl>,
     mut refine: impl FnMut(&CommitSnapshot) -> Result<(String, f64, Option<CommitTrace>), String>
         + Send
         + 'static,
@@ -136,22 +145,37 @@ pub(super) fn final_worker(
             if cancel.load(Ordering::Acquire) {
                 result = Err("refinement cancelled".into());
             }
-            let (event, trace) = match result {
-                Ok((text, wall_ms, trace)) => (
-                    UiEvent::Final {
-                        id,
-                        text: text.trim().to_owned(),
-                        wall_ms,
-                    },
-                    trace,
-                ),
+            let (event, trace, train_seg) = match result {
+                Ok((text, wall_ms, trace)) => {
+                    let trimmed = text.trim().to_owned();
+                    let train_seg = if tap_ctrl.train_active.load(Ordering::Relaxed) {
+                        Some(Wire::TrainSegment {
+                            text: trimmed.clone(),
+                            pcm_16k: snapshot.pcm,
+                        })
+                    } else {
+                        None
+                    };
+                    (
+                        UiEvent::Final {
+                            id,
+                            text: trimmed,
+                            wall_ms,
+                        },
+                        trace,
+                        train_seg,
+                    )
+                }
                 Err(reason) => {
                     let _ = events.send(Wire::Failure(reason.clone()));
-                    (UiEvent::Incomplete { id, reason }, None)
+                    (UiEvent::Incomplete { id, reason }, None, None)
                 }
             };
             if let Some(trace) = trace {
                 let _ = events.send(Wire::Ui(UiEvent::CommitTrace(trace)));
+            }
+            if let Some(seg) = train_seg {
+                let _ = events.send(seg);
             }
             let sent = events.send(Wire::Ui(event)).is_ok();
             count.fetch_sub(1, Ordering::AcqRel);

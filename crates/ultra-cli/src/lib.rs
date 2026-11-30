@@ -332,6 +332,9 @@ mod tests {
                 reference: "the quick brown fox jumps".into(),
                 hyp: "the quick brown fox jumps".into(),
                 duration_s: Some(2.0),
+                cluster_id: None,
+                session_id: None,
+                rate_bucket: None,
             })
             .collect();
         write_score_records_jsonl(&base_j, &rows).expect("write a");

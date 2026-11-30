@@ -25,6 +25,28 @@ pub struct ScoreRecord {
     pub hyp: String,
     #[serde(default)]
     pub duration_s: Option<f64>,
+    /// Optional explicit bootstrap cluster identifier (takes precedence over `session_id` and `speaker`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster_id: Option<String>,
+    /// Optional recording session identifier used as bootstrap cluster for single-speaker personal evals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// Optional speaking-rate slice label (`normal` | `fast` | `turbo`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_bucket: Option<String>,
+}
+
+impl ScoreRecord {
+    /// Bootstrap cluster key: `cluster_id` -> `session_id` -> `speaker`.
+    pub fn effective_cluster(&self) -> &str {
+        if let Some(c) = self.cluster_id.as_deref().filter(|s| !s.is_empty()) {
+            return c;
+        }
+        if let Some(s) = self.session_id.as_deref().filter(|s| !s.is_empty()) {
+            return s;
+        }
+        &self.speaker
+    }
 }
 
 /// Parse JSONL text; blank lines are skipped; ids must be unique.
@@ -141,22 +163,26 @@ pub fn score_report(
         let rb = by_id
             .get(ra.id.as_str())
             .ok_or_else(|| EvalError::Input(format!("id {} missing from system B", ra.id)))?;
-        if rb.reference != ra.reference || rb.speaker != ra.speaker || rb.dataset != ra.dataset {
+        if rb.reference != ra.reference
+            || rb.speaker != ra.speaker
+            || rb.dataset != ra.dataset
+            || rb.effective_cluster() != ra.effective_cluster()
+        {
             return Err(EvalError::Input(format!(
-                "id {}: ref/speaker/dataset differ between systems",
+                "id {}: ref/speaker/dataset/cluster differ between systems",
                 ra.id
             )));
         }
         b_sorted.push((*rb).clone());
     }
     let ub = score_records(&b_sorted);
-    let units: Vec<PairedUnit> = ua
+    let units: Vec<PairedUnit> = a
         .iter()
-        .zip(&ub)
-        .filter(|(x, _)| x.counts.ref_words > 0)
-        .map(|(x, y)| PairedUnit {
+        .zip(ua.iter().zip(&ub))
+        .filter(|(_, (x, _))| x.counts.ref_words > 0)
+        .map(|(ra, (x, y))| PairedUnit {
             dataset: x.dataset.clone(),
-            cluster: x.speaker.clone(),
+            cluster: ra.effective_cluster().to_owned(),
             num_a: x.counts.errors(),
             num_b: y.counts.errors(),
             den: x.counts.ref_words,
@@ -174,6 +200,25 @@ pub fn score_report(
     });
     report.system_b = Some(system_report(&ub, weights));
     Ok(report)
+}
+
+/// Pool utterance scores grouped by `rate_bucket` (`normal`, `fast`, `turbo`, or `"untagged"`).
+pub fn score_rate_slices(recs: &[ScoreRecord]) -> BTreeMap<String, DatasetScore> {
+    let utts: Vec<UtteranceResult> = recs
+        .iter()
+        .map(|r| UtteranceResult {
+            id: r.id.clone(),
+            dataset: r
+                .rate_bucket
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "untagged".to_owned()),
+            speaker: r.effective_cluster().to_owned(),
+            counts: align_text(&r.reference, &r.hyp).counts,
+            duration_s: r.duration_s,
+        })
+        .collect();
+    pool(&utts)
 }
 
 fn pct(x: Option<f64>) -> String {
@@ -312,5 +357,52 @@ mod tests {
         assert!((c.macro_delta.delta + 0.2).abs() < 1e-12);
         assert!(c.macro_delta.upper < 0.0);
         assert_eq!(c.per_dataset["x"].delta, c.pooled_delta.delta);
+    }
+
+    #[test]
+    fn single_speaker_session_clustering_and_rate_slices() {
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        let rates = ["normal", "fast", "turbo"];
+        for i in 0..18 {
+            let sess = format!("sess_{}", i % 12);
+            let rate = rates[i % 3];
+            let r = "one two three four five six seven eight nine ten";
+            a.push(
+                serde_json::json!({
+                    "id": format!("u{i}"),
+                    "speaker": "single_owner",
+                    "session_id": sess,
+                    "rate_bucket": rate,
+                    "dataset": "personal_dev",
+                    "ref": r,
+                    "hyp": "one two tree four fife six seven eight nine ten"
+                })
+                .to_string(),
+            );
+            b.push(
+                serde_json::json!({
+                    "id": format!("u{i}"),
+                    "speaker": "single_owner",
+                    "session_id": sess,
+                    "rate_bucket": rate,
+                    "dataset": "personal_dev",
+                    "ref": r,
+                    "hyp": "one two three four five six seven eight nine ten"
+                })
+                .to_string(),
+            );
+        }
+        let a = parse_jsonl(&a.join("\n")).unwrap();
+        let b = parse_jsonl(&b.join("\n")).unwrap();
+        let w = MacroWeights::equal(["personal_dev".to_string()]).unwrap();
+        let rep = score_report(&a, Some(&b), &w, &cfg()).unwrap();
+        let cmp = rep.comparison.unwrap();
+        assert!(!cmp.pooled_delta.limited);
+        assert!(cmp.pooled_delta.upper < 0.0);
+
+        let slices = score_rate_slices(&a);
+        assert_eq!(slices.len(), 3);
+        assert!((slices["turbo"].wer.unwrap() - 0.2).abs() < 1e-12);
     }
 }

@@ -205,6 +205,9 @@ pub fn run_silence_probe_backend(
             reference: String::new(),
             hyp: sc.final_text,
             duration_s: Some((ep_pcm.len() as f64) / 16_000.0),
+            cluster_id: None,
+            session_id: None,
+            rate_bucket: None,
         });
     }
 
@@ -259,6 +262,9 @@ mod tests {
             reference: r.into(),
             hyp: h.into(),
             duration_s: Some(d),
+            cluster_id: None,
+            session_id: None,
+            rate_bucket: None,
         };
         let recs = vec![
             mk("u1-short-slow", "s1", "hello world", "hello world", 2.0),

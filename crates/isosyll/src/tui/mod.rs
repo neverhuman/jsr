@@ -119,6 +119,12 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     app.waterfall_mode = args.waterfall;
     app.no_ambient = args.no_ambient;
     app.reduced_motion = args.reduced_motion;
+    app.train_cfg = app::TrainUiConfig {
+        profile: args.profile.clone(),
+        rate: args.rate,
+        undo_window_ms: args.undo_window_ms,
+        personal_dir: args.personal_dir.clone(),
+    };
     app.resources = monitor.snapshot();
     let mut terminal = startup(
         &mut diagnostics,
@@ -139,13 +145,18 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         app.governor.layer_stride() as u8,
     ));
     let mut ws = Workspace::default();
-    let (finals, final_thread) = final_worker(tx.clone(), Arc::clone(&cancel), move |snapshot| {
-        let (text, trace) =
-            run_commit_pcm_traced(&engine, cfg, &snapshot.provisional, &snapshot.pcm, &mut ws)
-                .map_err(|e| e.to_string())?;
-        let wall_ms = trace.wall_ms;
-        Ok((text, wall_ms, Some(trace)))
-    });
+    let (finals, final_thread) = final_worker(
+        tx.clone(),
+        Arc::clone(&cancel),
+        Arc::clone(&tap_ctrl),
+        move |snapshot| {
+            let (text, trace) =
+                run_commit_pcm_traced(&engine, cfg, &snapshot.provisional, &snapshot.pcm, &mut ws)
+                    .map_err(|e| e.to_string())?;
+            let wall_ms = trace.wall_ms;
+            Ok((text, wall_ms, Some(trace)))
+        },
+    );
     let outstanding = Arc::clone(&finals.outstanding);
     let (args_copy, visual_copy, tap_copy, cancel_copy, tx_copy) = (
         args.clone(),
@@ -289,6 +300,26 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
             tap_ctrl
                 .attn_layer
                 .store(app.attn_layer.min(255) as u8, Ordering::Relaxed);
+            let train_on = app.view == ViewMode::Train && app.train.is_some();
+            tap_ctrl.train_active.store(train_on, Ordering::Relaxed);
+            let want_hangover = if let Some(t) = app.train.as_ref().filter(|_| train_on) {
+                t.hangover_ms()
+            } else {
+                600
+            };
+            tap_ctrl.hangover_ms.store(want_hangover, Ordering::Relaxed);
+            if let Some(train) = app.train.as_mut() {
+                match train.tick_commits(now) {
+                    Ok(committed) if !committed.is_empty() => {
+                        schedule.mark_input_dirty();
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        app.set_toast(format!("Self-Train save error: {e}"));
+                        schedule.mark_input_dirty();
+                    }
+                }
+            }
             let is_quiet = schedule.quiet(now) || app.sleep.state == ModelState::Sleeping;
             let target_fps = if !app.terminal_focused {
                 2
@@ -341,6 +372,11 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 let (bytes, write_ms) = terminal
                     .draw_synchronized(|frame| renderer.draw(frame, &app))
                     .map_err(|e| e.to_string())?;
+                if app.view == ViewMode::Train {
+                    if let Some(train) = app.train.as_mut() {
+                        train.mark_presented();
+                    }
+                }
                 gov_bytes = gov_bytes.saturating_add(bytes);
                 gov_max_write_ms = gov_max_write_ms.max(write_ms);
                 ui_timings.drawn(render_start, start.elapsed(), periodic_frame);
@@ -353,6 +389,15 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
             if let Some(d) = deadline {
                 let left = d.saturating_duration_since(Instant::now());
                 wait = Some(wait.map_or(left, |v| v.min(left)));
+            }
+            // Keep smooth ~8 Hz countdown bar ticks while default-save undo items are pending.
+            if app
+                .train
+                .as_ref()
+                .is_some_and(|t| !t.pending_saves().is_empty())
+            {
+                let grace_tick = Duration::from_millis(120);
+                wait = Some(wait.map_or(grace_tick, |v| v.min(grace_tick)));
             }
             let timer = wait.map(crossbeam_channel::after).unwrap_or_else(never);
             crossbeam_channel::select! {
@@ -403,7 +448,15 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                                 diagnostic(&mut diagnostics,json!({"kind":"model_final","id":id,"text_bytes":text.len()}))?;
                             }
                             UiEvent::Incomplete { id,.. } => ordered.complete(*id, None, &mut output)?,
-                            UiEvent::Partial { .. } | UiEvent::Endpoint { .. } => schedule.activity(now),
+                            UiEvent::Partial { text, .. } => {
+                                schedule.activity(now);
+                                if app.view == ViewMode::Train {
+                                    if let Some(train) = app.train.as_mut() {
+                                        train.on_live_partial(text);
+                                    }
+                                }
+                            }
+                            UiEvent::Endpoint { .. } => schedule.activity(now),
                             UiEvent::State(state) => { schedule.set_paused(*state == SourceState::Paused); schedule.mark_input_dirty(); }
                             _ => {}
                         }
@@ -414,9 +467,33 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                             "source_end_sample":source_end_sample,
                             "resource_elapsed_s":observed_at.saturating_duration_since(resource_start).as_secs_f64()}))?;
                     }
+                    Ok(Wire::TrainSegment { text, pcm_16k }) => {
+                        if app.view == ViewMode::Train {
+                            if let Some(train) = app.train.as_mut() {
+                                if let Err(e) = train.on_segment_complete(&text, pcm_16k, now) {
+                                    app.set_toast(format!("Self-Train error: {e}"));
+                                }
+                                schedule.mark_input_dirty();
+                            }
+                        }
+                    }
                     Ok(Wire::Ready(format, opened_at)) => {
                         source_ready = true;
                         app.source = format.label.clone(); app.input_format = format!("{} Hz · {}ch · {}",format.sample_rate,format.channels,format.sample_format);
+                        app.train_device = Some(ultra_personal::DeviceIdentity {
+                            os: std::env::consts::OS.to_owned(),
+                            backend: if format.is_microphone { "mic".to_owned() } else { "file".to_owned() },
+                            device_id: format.device_id.clone(),
+                            device_name: format.label.clone(),
+                            sample_rate_hz: format.sample_rate,
+                            channels: format.channels,
+                            sample_format: format.sample_format.clone(),
+                            channel_policy: if format.channels == 1 { "mono".to_owned() } else { "downmix".to_owned() },
+                        });
+                        if args.train {
+                            app.ensure_train_session(now);
+                            app.set_view(ViewMode::Train);
+                        }
                         diagnostic(&mut diagnostics,json!({"kind":"input","resource_elapsed_s":opened_at.saturating_duration_since(resource_start).as_secs_f64(),"sample_rate":format.sample_rate,"channels":format.channels,"format":format.sample_format,"microphone":format.is_microphone}))?;
                         schedule.mark_input_dirty();
                     }
@@ -471,6 +548,11 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         }
         Ok(failure.is_none())
     })();
+    // Flush any remaining default-save pending takes cleanly before shutdown.
+    if let Some(train) = app.train.as_mut() {
+        let now = start.elapsed().as_millis() as u64;
+        let _ = train.flush_pending(now);
+    }
     // Every error path also cancels acquisition; no source survives terminal cleanup.
     cancel.store(true, Ordering::Release);
     if !result.as_ref().is_ok_and(|ok| *ok) {

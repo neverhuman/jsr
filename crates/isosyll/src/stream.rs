@@ -87,6 +87,11 @@ impl Segmenter {
         self.last_hyp.clear();
     }
 
+    pub(crate) fn set_hangover_ms(&mut self, ms: u32) {
+        let clamped = u64::from(ms.clamp(180, 1_500));
+        self.hangover_samples = (clamped * DEFAULT_SAMPLE_RATE as u64).div_ceil(1000);
+    }
+
     fn endpoint(&mut self, out: &mut Vec<SegAction>) -> Result<(), String> {
         let mut snap = self.sess.take_commit_snapshot().map_err(e2s)?;
         snap.start_sample += self.sample_origin;

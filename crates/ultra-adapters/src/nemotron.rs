@@ -333,6 +333,9 @@ pub fn run_nemotron_batch(cfg: &NemotronConfig) -> Result<NemotronRunResult, Ada
             reference: r.text.clone(),
             hyp: hyp.clone(),
             duration_s: Some(utts[i].pcm.len() as f64 / 16_000.0),
+            cluster_id: None,
+            session_id: None,
+            rate_bucket: None,
         });
     }
     let utt_results = score_records(&scored_rows);

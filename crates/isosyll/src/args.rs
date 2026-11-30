@@ -1,9 +1,11 @@
 //! Hand-written argument parsing for the `isosyll` CLI.
 
+use crate::personal::PersonalCmd;
 use crate::tui::scheduler::PowerMode;
 use crate::tui::theme::{ColormapKind, ThemeKind};
 use crate::tui::tiers::{VisualTier, WaterfallMode};
 use std::path::PathBuf;
+use ultra_personal::RateBucket;
 
 /// Decoding mode for `transcribe`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,11 @@ pub struct TuiArgs {
     pub diagnostics: Option<PathBuf>,
     pub sleep: AutoOff,
     pub history: AutoOff,
+    pub train: bool,
+    pub profile: Option<String>,
+    pub rate: RateBucket,
+    pub undo_window_ms: Option<u64>,
+    pub personal_dir: Option<PathBuf>,
 }
 
 /// Automatic subsystem policy. This does not affect the synchronous stream command.
@@ -86,6 +93,7 @@ pub enum HelpTopic {
     Stream,
     Tui,
     Model,
+    Personal,
     BuildInfo,
 }
 
@@ -98,6 +106,7 @@ pub enum Command {
     Stream(StreamArgs),
     Tui(TuiArgs),
     ModelVerify { model: Option<PathBuf> },
+    Personal(PersonalCmd),
 }
 
 struct Cursor {
@@ -153,6 +162,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Command, String>
         "stream" => parse_stream(&mut c),
         "tui" => parse_tui(&mut c),
         "model" => parse_model(&mut c),
+        "personal" => parse_personal(&mut c),
         other => Err(format!("unknown command '{other}'")),
     }
 }
@@ -176,6 +186,11 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         diagnostics: None,
         sleep: AutoOff::Auto,
         history: AutoOff::Auto,
+        train: false,
+        profile: None,
+        rate: RateBucket::Normal,
+        undo_window_ms: None,
+        personal_dir: None,
     };
     let mut files_only = false;
     while let Some(raw) = c.next() {
@@ -210,7 +225,21 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
             }
             "--output" => a.output = Some(PathBuf::from(val(c)?)),
             "--diagnostics" => a.diagnostics = Some(PathBuf::from(val(c)?)),
-            "--no-color" | "--list-devices" | "--sweep" | "--no-ambient" | "--reduced-motion" => {
+            "--profile" => a.profile = Some(val(c)?),
+            "--rate" => a.rate = val(c)?.parse()?,
+            "--personal-dir" => a.personal_dir = Some(PathBuf::from(val(c)?)),
+            "--undo-window-ms" => {
+                let v = val(c)?;
+                let ms: u64 = v
+                    .parse()
+                    .map_err(|_| format!("--undo-window-ms: invalid value '{v}'"))?;
+                if !(1_000..=15_000).contains(&ms) {
+                    return Err("--undo-window-ms must be between 1000 and 15000".into());
+                }
+                a.undo_window_ms = Some(ms);
+            }
+            "--no-color" | "--list-devices" | "--sweep" | "--no-ambient" | "--reduced-motion"
+            | "--train" => {
                 if inline.is_some() {
                     return Err(format!("{flag} takes no value"));
                 }
@@ -220,6 +249,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                     "--sweep" => a.waterfall = WaterfallMode::Sweep,
                     "--no-ambient" => a.no_ambient = true,
                     "--reduced-motion" => a.reduced_motion = true,
+                    "--train" => a.train = true,
                     _ => {}
                 }
             }
@@ -370,6 +400,14 @@ fn parse_model(c: &mut Cursor) -> Result<Command, String> {
         }
     }
     Ok(Command::ModelVerify { model })
+}
+
+fn parse_personal(c: &mut Cursor) -> Result<Command, String> {
+    let rest: Vec<String> = std::iter::from_fn(|| c.next()).collect();
+    match crate::personal::parse_args(&rest)? {
+        Some(cmd) => Ok(Command::Personal(cmd)),
+        None => Ok(Command::Help(HelpTopic::Personal)),
+    }
 }
 
 #[cfg(test)]

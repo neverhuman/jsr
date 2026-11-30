@@ -429,6 +429,18 @@
       "command": "cargo test -p ultra-alwayson",
       "purpose": "3 s PCM16 ring conservation, 5-state sleep ladder, one-pass wake replay, and isolated-segment identity tests"
     },
+    "crates/ultra-personal/": {
+      "command": "cargo test -p ultra-personal",
+      "purpose": "mic-locked profiles, 6-group acoustic signature, WPM/SPS/BPE read-rate bucketing, 3-zone fuzzy matcher, default-save undo grace queue, 4-tier prompt bank, and event-sourced ledger"
+    },
+    "python/ultra/personal/": {
+      "command": "cd python/ultra && ../../.venv/bin/python -m pytest -q tests/test_personal_finetune.py",
+      "purpose": "multi-rate CTC-safe RNN-T fine-tuning, duration-aware replay sampling, frozen-layer invariance, LoRA merge parity, and native EMA export"
+    },
+    "python/ultra/tests/test_personal_finetune.py": {
+      "command": "cd python/ultra && ../../.venv/bin/python -m pytest -q tests/test_personal_finetune.py",
+      "purpose": "unit and end-to-end smoke tests for personal multi-rate fine-tuning and export"
+    },
     "research/H47_always_on_sleep_gate/GATE_IMPLEMENTATION.md": {
       "command": "just score",
       "purpose": "H47 Rust sleep gate & ladder implementation contract stays visible to the audit"

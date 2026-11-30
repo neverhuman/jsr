@@ -188,7 +188,7 @@ impl FromStr for VisualTier {
     }
 }
 
-/// Primary workspace view (`F1`–`F6` / `Tab`).
+/// Primary workspace view (`F1`–`F7` / `Tab`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ViewMode {
     #[default]
@@ -198,16 +198,18 @@ pub enum ViewMode {
     Beam,
     Resources,
     Night,
+    Train,
 }
 
 impl ViewMode {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Cockpit,
         Self::XRay,
         Self::Lens,
         Self::Beam,
         Self::Resources,
         Self::Night,
+        Self::Train,
     ];
 
     pub fn next(self) -> Self {
@@ -228,6 +230,7 @@ impl ViewMode {
             Self::Beam => "F4 Beam",
             Self::Resources => "F5 Resources",
             Self::Night => "F6 Night",
+            Self::Train => "F7 Train",
         }
     }
 }

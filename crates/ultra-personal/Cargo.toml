@@ -1,0 +1,21 @@
+[package]
+name = "ultra-personal"
+description = "Personal rapid-read ASR self-training core: mic-locked profiles, read-rate telemetry, 3-zone fuzzy matcher, default-save undo grace queue, 4-tier prompt bank, and event-sourced dataset store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.89"
+
+[dependencies]
+ultra-frontend = { path = "../ultra-frontend" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
