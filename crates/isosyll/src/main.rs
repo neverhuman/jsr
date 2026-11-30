@@ -107,6 +107,12 @@ OPTIONS:
     --model DIR         verified v4.2.0 model directory
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
     --list-devices      list macOS input devices without opening the TUI
+    --visuals LEVEL     0..5 or stealth|crisp|studio|xray|lens|cinema (default studio)
+    --theme NAME        obsidian|ember|phosphor|paper|high-contrast (default obsidian)
+    --colormap NAME     inferno|viridis|plasma|ocean|icefire (default inferno)
+    --sweep             start spectral waterfall in low-bandwidth ECG sweep mode
+    --no-ambient        disable automatic Night Ambient mode after 20s of silence
+    --reduced-motion    disable animations and Cinema cell FX
     --power MODE        auto (50ms, default), eco, or performance; display only
     --sleep auto|off    speech-triggered ASR sleep (default auto)
     --history auto|off  automatic resource metrics history (default auto)
@@ -118,10 +124,9 @@ OPTIONS:
 
 AUDIO: PCM16 WAV (mono/stereo, resampled) or raw 16kHz .pcm/.s16le.
 No AUDIO selects the default macOS microphone. Requires a terminal on stdin/stdout.
-Auto refreshes every 50ms while capturing, including quiet audio. Eco saves power;
-freeze stops presentation; pause and EOF retain 1Hz resource updates. Text follows the model's 160ms c4 cadence.
-Keys: ? help, s spectrum, Space freeze visuals, p pause input, PgDn older/PgUp newer,
-g follow, m resource history, q stop and drain (5s deadline), Ctrl-C cancel.
+Keys: [/] or 0-5 visual level, v visual settings, F1-F6/Tab views, T theme, C colormap,
+w scroll/sweep, b braille/blocks, a auto-governor, s spectrum, y copy, Space freeze,
+p pause, PgDn older/PgUp newer, g newest, m resources, n night, ? help, q finish.
 Resource metrics save automatically; --history off disables disk history. No audio/text is saved.
 TUI final refinement follows `stream` (root live model, c16/B16), distinct from
 `transcribe --mode final` (separate final acoustic model, c32/B48 + reranking).

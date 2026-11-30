@@ -65,6 +65,35 @@ pub fn run_commit_pcm(
     Ok((raw, idx, timing.wall_ms()))
 }
 
+/// Run a standalone endpoint commit pass returning `(text, CommitTrace)` for TUI Commit Surgery.
+pub fn run_commit_pcm_traced(
+    commit_engine: &Engine,
+    cfg: CommitConfig,
+    provisional: &str,
+    pcm: &[i16],
+    ws: &mut Workspace,
+) -> Result<(String, crate::telemetry::CommitTrace), EngineError> {
+    let cpu0 = crate::run_info::thread_cpu_s_or_zero();
+    let t0 = Instant::now();
+    let (raw, idx, width) =
+        ctc_head::decode_commit_segment(commit_engine, pcm, cfg, ws, None, None, None, None)?;
+    let wall_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+    let cpu_ms = (crate::run_info::thread_cpu_s_or_zero() - cpu0).max(0.0) * 1_000.0;
+    let committed = raw.trim().to_owned();
+    let revised = committed != provisional.trim();
+    let trace = crate::telemetry::CommitTrace {
+        provisional: provisional.trim().to_owned(),
+        committed: committed.clone(),
+        revised,
+        first_width: cfg.beam_size,
+        final_width: width,
+        selected_hyp: idx,
+        wall_ms,
+        cpu_ms,
+    };
+    Ok((committed, trace))
+}
+
 impl CommitPassSession {
     /// Flush provisional text, take bounded PCM for an async commit worker, and immediately reset
     /// the live provisional stream so subsequent audio ingestion never stalls.

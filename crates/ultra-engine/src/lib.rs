@@ -36,6 +36,7 @@ pub mod quant;
 pub mod run_info;
 pub mod safetensors;
 pub mod sealed;
+pub mod telemetry;
 pub mod workload;
 
 pub use agc::{WarmAgc, WarmAgcConfig};

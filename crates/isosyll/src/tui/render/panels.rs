@@ -1,21 +1,26 @@
-//! Signal, telemetry, compact-state, and help panels.
+//! Header, telemetry rail, footer, compact-state, and help panels.
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::canvas::{Canvas, Line as CanvasLine};
-use ratatui::widgets::{Clear, Gauge, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 use super::transcript::{draw_transcript, TranscriptViewportCache};
+use super::waterfall::draw_waterfall;
 use super::{state_color, Palette};
 use crate::tui::app::App;
-use crate::tui::telemetry::dbfs;
+use crate::tui::sanitize::sanitize_display;
+use crate::tui::tiers::ViewMode;
 use crate::tui::visual::source_time;
 
 pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
-    let line = Line::from(vec![
+    let badge_color = if app.governor.is_degraded() {
+        p.yellow
+    } else {
+        p.cyan
+    };
+    let mut line_spans = vec![
         Span::styled(
             " ISOSYLL ",
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
@@ -27,6 +32,14 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
                 .fg(state_color(app, p))
                 .add_modifier(Modifier::BOLD),
         ),
+        Span::styled("  [", Style::default().fg(p.border)),
+        Span::styled(
+            app.governor.badge(),
+            Style::default()
+                .fg(badge_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("]", Style::default().fg(p.border)),
         Span::styled(
             if app.frozen {
                 "  • DISPLAY FROZEN"
@@ -35,94 +48,42 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
             },
             Style::default().fg(p.magenta),
         ),
-    ]);
+    ];
+    if area.width >= 120 {
+        line_spans.push(Span::styled("   ", p.text()));
+        for mode in ViewMode::ALL {
+            let active = mode == app.view;
+            line_spans.push(Span::styled(
+                format!(" {} ", mode.short_label()),
+                if active {
+                    Style::default()
+                        .fg(p.cyan)
+                        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                } else {
+                    Style::default().fg(p.muted)
+                },
+            ));
+        }
+    }
     let source = Line::from(vec![
         Span::styled("  ", p.text()),
-        Span::styled(app.source.as_str(), p.text()),
+        Span::styled(sanitize_display(&app.source).into_owned(), p.text()),
         Span::styled(
-            format!("   {}", app.input_format),
+            format!("   {}", sanitize_display(&app.input_format)),
             Style::default().fg(p.muted),
         ),
+        Span::styled(
+            if app.governor.reason().is_empty() {
+                String::new()
+            } else {
+                format!("   · gov: {}", app.governor.reason())
+            },
+            Style::default().fg(p.yellow),
+        ),
     ]);
-    frame.render_widget(Paragraph::new(vec![line, source]).style(p.text()), area);
-}
-
-pub(super) fn draw_signal(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
-    let parts = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(20), Constraint::Length(22)])
-        .split(area);
-    let waveform = &app.signal.waveform;
-    let title = format!(
-        " WAVE / 16 kHz · {} · view age {} ",
-        source_time(app.metrics.audio_samples),
-        app.metrics
-            .source_age_ms
-            .map_or_else(|| "—".into(), |age| format!("{age:.0} ms"))
-    );
-    let canvas = Canvas::default()
-        .block(p.block(&title))
-        .marker(Marker::Braille)
-        .x_bounds([0.0, waveform.len().max(2) as f64 - 1.0])
-        .y_bounds([-1.05, 1.05])
-        .background_color(p.background)
-        .paint(|ctx| {
-            ctx.draw(&CanvasLine {
-                x1: 0.0,
-                y1: 0.0,
-                x2: waveform.len() as f64,
-                y2: 0.0,
-                color: p.border,
-            });
-            for (i, pair) in waveform.windows(2).enumerate() {
-                ctx.draw(&CanvasLine {
-                    x1: i as f64,
-                    y1: f64::from(pair[0]),
-                    x2: (i + 1) as f64,
-                    y2: f64::from(pair[1]),
-                    color: if pair[1] >= 0.0 { p.cyan } else { p.magenta },
-                });
-            }
-        });
-    frame.render_widget(canvas, parts[0]);
-    let meter_block = p.block(" NATIVE LEVEL / dBFS ");
-    let inner = meter_block.inner(parts[1]);
-    frame.render_widget(meter_block, parts[1]);
-    if inner.height == 0 {
-        return;
-    }
-    let meter_parts = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),
-            Constraint::Length(2),
-            Constraint::Min(0),
-        ])
-        .split(inner);
-    let peak = app.signal.peak.clamp(0.0, 1.0);
-    let rms = app.signal.rms.clamp(0.0, 1.0);
     frame.render_widget(
-        Gauge::default()
-            .ratio(f64::from(peak))
-            .gauge_style(Style::default().fg(p.cyan).bg(p.background))
-            .label(format!("PEAK {}", dbfs(peak))),
-        meter_parts[0],
-    );
-    frame.render_widget(
-        Gauge::default()
-            .ratio(f64::from(rms))
-            .gauge_style(Style::default().fg(p.magenta).bg(p.background))
-            .label(format!("RMS  {}", dbfs(rms))),
-        meter_parts[1],
-    );
-    frame.render_widget(
-        Paragraph::new(if app.signal.clipped {
-            "● CLIPPING"
-        } else {
-            "○ no clipping"
-        })
-        .style(Style::default().fg(if app.signal.clipped { p.red } else { p.muted })),
-        meter_parts[2],
+        Paragraph::new(vec![Line::from(line_spans), source]).style(p.text()),
+        area,
     );
 }
 
@@ -138,7 +99,14 @@ fn short_ms(value: Option<f64>) -> String {
     value.map_or_else(|| "—".into(), |value| format!("{value:.1}"))
 }
 
-pub(super) fn draw_rail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
+pub(super) fn draw_rail(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    p: Palette,
+    lut: &[[u8; 3]; 256],
+    allow_rail_waterfall: bool,
+) {
     let block = p.block(" SESSION / TELEMETRY ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -152,13 +120,19 @@ pub(super) fn draw_rail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
         Line::from(app.model.clone()),
         Line::from(app.build.clone()),
         Line::from(format!(
+            " visuals      {} ({})",
+            app.governor.badge(),
+            app.theme.label()
+        )),
+        Line::from(format!(
             " UI p50/p95   {} / {} ms",
             short_ms(m.ui_timing.frame_p50_ms),
             short_ms(m.ui_timing.frame_p95_ms)
         )),
         Line::from(format!(
-            " render p95   {} ms",
-            short_ms(m.ui_timing.render_p95_ms)
+            " render p95   {} ms · {:.1} KiB/s",
+            short_ms(m.ui_timing.render_p95_ms),
+            app.tty_kibs
         )),
         Line::from(format!(" missed ticks {}", m.ui_timing.missed_ticks)),
         Line::from(""),
@@ -205,9 +179,11 @@ pub(super) fn draw_rail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
         )),
     ];
     for line in &mut lines {
-        line.style = label;
+        if line.style == Style::default() {
+            line.style = label;
+        }
     }
-    if app.spectrum && inner.height >= 12 {
+    if allow_rail_waterfall && app.spectrum && inner.height >= 12 {
         let top_height = (lines.len() as u16).min(inner.height.saturating_sub(6));
         let parts = Layout::default()
             .direction(Direction::Vertical)
@@ -219,7 +195,7 @@ pub(super) fn draw_rail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
                 .wrap(Wrap { trim: false }),
             parts[0],
         );
-        draw_waterfall(frame, parts[1], app, p);
+        draw_waterfall(frame, parts[1], app, p, lut);
     } else {
         frame.render_widget(
             Paragraph::new(lines)
@@ -228,44 +204,6 @@ pub(super) fn draw_rail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
             inner,
         );
     }
-}
-
-pub(super) fn draw_waterfall(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
-    let block = p.block(" SPECTRUM / 16 kHz / RELATIVE dBFS ");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let shades = [' ', '░', '▒', '▓', '█'];
-    let lines: Vec<_> = app
-        .spectrum_rows
-        .iter()
-        .rev()
-        .take(usize::from(inner.height))
-        .rev()
-        .map(|row| {
-            let spans = (0..usize::from(inner.width))
-                .map(|column| {
-                    let value = if row.is_empty() {
-                        0.0
-                    } else {
-                        row[column * row.len() / usize::from(inner.width).max(1)].clamp(0.0, 1.0)
-                    };
-                    let color = if value > 0.75 {
-                        p.magenta
-                    } else if value > 0.3 {
-                        p.cyan
-                    } else {
-                        p.border
-                    };
-                    Span::styled(
-                        shades[(value * 4.0).round() as usize].to_string(),
-                        Style::default().fg(color),
-                    )
-                })
-                .collect::<Vec<_>>();
-            Line::from(spans)
-        })
-        .collect();
-    frame.render_widget(Paragraph::new(lines).style(p.text()), inner);
 }
 
 pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
@@ -277,7 +215,12 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
             .as_deref()
             .or(app.sleep.warning.as_deref())
     };
-    let first = if warning.is_none() {
+    let first = if let Some(toast) = app.active_toast() {
+        Line::styled(
+            format!(" ★ {toast}"),
+            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+        )
+    } else if warning.is_none() {
         Line::from(vec![
             Span::styled(
                 format!(" {} ", app.state.label()),
@@ -286,19 +229,20 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
             Span::styled(
                 if area.width >= 110 {
                     format!(
-                        "· {} · {} · target {} Hz · UI {} ms · render {} ms · {} draws",
+                        "· {} · {} · {} Hz · UI {} ms · render {} ms · {:.1} KiB/s · {} draws",
                         source_time(app.metrics.audio_samples),
-                        app.power,
+                        app.governor.badge(),
                         app.refresh_fps,
                         short_ms(app.metrics.ui_timing.frame_p50_ms),
                         short_ms(app.metrics.ui_timing.render_p95_ms),
+                        app.tty_kibs,
                         app.metrics.draws
                     )
                 } else {
                     format!(
-                        "· {} · {} {} Hz · UI {} ms",
+                        "· {} · {} · {} Hz · UI {} ms",
                         source_time(app.metrics.audio_samples),
-                        app.power,
+                        app.governor.badge(),
                         app.refresh_fps,
                         short_ms(app.metrics.ui_timing.frame_p50_ms)
                     )
@@ -306,8 +250,12 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
                 Style::default().fg(p.muted),
             ),
             Span::styled(
-                if app.spectrum {
-                    " · spectrum on"
+                if app.spectrum || app.effective_tier().wants_mel() {
+                    if app.effective_sweep() {
+                        " · sweep"
+                    } else {
+                        " · scroll"
+                    }
                 } else {
                     " · spectrum off"
                 },
@@ -320,12 +268,12 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
             Style::default().fg(p.red),
         )
     };
-    let controls = if app.resource_history {
-        " ←/→ sessions · m transcript · Space freeze · p pause · q finish"
+    let controls = if app.resource_history || app.view == ViewMode::Resources {
+        " ←/→ sessions · m cockpit · [/] visuals · v settings · Space freeze · p pause · q finish"
     } else if area.width >= 110 {
-        " PgDn older · PgUp newer · g newest · ? help · m resources · s spectrum · Space freeze · p pause · q finish"
+        " [/] 0-5 visuals · v settings · F1-F6 views · T theme · C map · w sweep · m resources · n night · y copy · ? help · q finish"
     } else {
-        " PgDn older · PgUp newer · g newest · ? help · m resources · q finish"
+        " [/] visuals · v settings · m resources · ? help · q finish"
     };
     frame.render_widget(
         Paragraph::new(vec![
@@ -353,8 +301,12 @@ pub(super) fn draw_tiny(
         ])
         .split(area);
     frame.render_widget(
-        Paragraph::new(format!(" ISOSYLL · {}", app.state.label()))
-            .style(Style::default().fg(p.cyan).add_modifier(Modifier::BOLD)),
+        Paragraph::new(format!(
+            " ISOSYLL · {} · {}",
+            app.state.label(),
+            app.governor.badge()
+        ))
+        .style(Style::default().fg(p.cyan).add_modifier(Modifier::BOLD)),
         parts[0],
     );
     draw_transcript(frame, parts[1], app, p, cache);
@@ -371,7 +323,7 @@ pub(super) fn draw_tiny(
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(warning),
-            Line::from(" ? help · p pause · q finish"),
+            Line::from(" [/] visuals · ? help · p pause · q finish"),
         ])
         .style(Style::default().fg(p.muted)),
         parts[2],
@@ -379,8 +331,8 @@ pub(super) fn draw_tiny(
 }
 
 pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palette) {
-    let width = area.width.min(76);
-    let height = area.height.min(23);
+    let width = area.width.min(78);
+    let height = area.height.min(25);
     let popup = Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
         area.y + area.height.saturating_sub(height) / 2,
@@ -390,28 +342,27 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palett
     frame.render_widget(Clear, popup);
     let help = vec![
         Line::styled(
-            " Controls",
+            " Isosyll Observatory Controls",
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
         ),
         Line::from(""),
-        Line::from(" ?                Toggle help"),
-        Line::from(" m                Toggle resource history"),
-        Line::from(" Left/Right       Select live or saved resource session"),
-        Line::from(" s                Toggle spectral waterfall"),
-        Line::from(" Space            Freeze / unfreeze the visual display"),
-        Line::from(" p                Pause / resume capture or file replay"),
-        Line::from(" PageDown         Scroll toward older transcripts"),
-        Line::from(" PageUp           Return toward newer transcripts"),
-        Line::from(" g                Put the newest transcript at the top"),
-        Line::from(" q                Stop source and drain accepted refinement (5 s)"),
-        Line::from(" Ctrl-C           Cancel; unfinished segments stay incomplete"),
+        Line::from(" [/] or 0-5       Step or jump Visual Tier (V0 Stealth .. V5 Cinema)"),
+        Line::from(" v                Open Visual Settings Drawer (tier, theme, governor)"),
+        Line::from(" F1-F6 / Tab      Switch view (Cockpit/X-Ray/Lens/Beam/Resources/Night)"),
+        Line::from(" T / C            Cycle OKLab Theme / Cycle 256-entry Mel Colormap"),
+        Line::from(" w / b / a        Scroll↔Sweep / Braille↔Blocks / Auto-Governor"),
+        Line::from(" s / m / n        Toggle spectrum / Resource history / Night ambient"),
+        Line::from(" y                Copy retained transcript to clipboard (OSC-52)"),
+        Line::from(" Space / p        Freeze visual display / Pause capture or replay"),
+        Line::from(" PgDn / PgUp / g  Scroll older / newer / newest at top"),
+        Line::from(" ? / Esc          Toggle help / Close overlay"),
+        Line::from(" q / Ctrl-C       Stop & drain (5s) / Cancel & restore TTY"),
         Line::from(""),
-        Line::from(" LIVE is provisional. FINAL has completed the stream commit pass."),
+        Line::from(" Visual levels never alter ASR accuracy or transcript output."),
+        Line::from(" LIVE is provisional; FINAL completed the stream commit pass."),
         Line::from(" Highlighted words changed in the latest lexical revision."),
-        Line::from(" Stability compares text revisions; it is not confidence."),
         Line::from(" CPU energy is an OS estimate for this app; unavailable on Linux."),
         Line::from(" Metrics save automatically; --history off disables saving."),
-        Line::from(" No audio is saved; transcript requires --output."),
     ];
     frame.render_widget(
         Paragraph::new(help)

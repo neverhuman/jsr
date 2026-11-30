@@ -380,5 +380,133 @@ fn preview_export_preserves_wide_symbols_display_columns_and_true_color() {
     assert!(ansi.contains("👩‍💻"));
 }
 
+#[test]
+fn all_visual_tiers_views_and_sizes_render_deterministically_without_panics() {
+    use crate::tui::theme::{ColormapKind, ThemeKind};
+    use crate::tui::tiers::{ViewMode, VisualTier, WaterfallMode, WaveGlyph};
+    use ultra_engine::telemetry::{
+        ArchSummary, AttentionHeadView, AttentionSnapshot, BeamCandidateView, BeamSnapshot,
+        CommitTrace, KvOccupancy, LayerStat, PhaseProfile,
+    };
+
+    let mut app = resource_fixture(false);
+    app.arch = ArchSummary {
+        n_blocks: 16,
+        lower: 4,
+        mid: 8,
+        fin: 4,
+        d: 384,
+        heads: 6,
+        left: 128,
+        chunk: 4,
+        isa: "AVX2+FMA".into(),
+        precision: "int8".into(),
+    };
+    app.kv = KvOccupancy {
+        kv_len: 96,
+        capacity: 128,
+        kv_int8: true,
+        encoder_frame: 240,
+        mid_kv_len: 48,
+        mid_capacity: 64,
+    };
+    app.beam = BeamSnapshot {
+        shared_prefix: "HELLO".into(),
+        candidates: vec![
+            BeamCandidateView {
+                token_ids: vec![1, 2],
+                text: "HELLO WORLD".into(),
+                score: -1.2,
+                relative_mass: 0.78,
+            },
+            BeamCandidateView {
+                token_ids: vec![1, 3],
+                text: "HELLO WORD".into(),
+                score: -2.4,
+                relative_mass: 0.22,
+            },
+        ],
+        top2_margin: Some(1.2),
+        configured_width: 12,
+        active_width: 2,
+        non_blank_step: true,
+    };
+    app.layer_stats = (0..18)
+        .map(|stage_id| LayerStat {
+            stage_id,
+            rate_div: if (5..=12).contains(&stage_id) { 2 } else { 1 },
+            rms: 0.85,
+            peak_abs: 2.1,
+            update_ratio: 0.42,
+            novelty: 0.31,
+            sparsity: 0.14,
+            bands: [0.5; 16],
+            block_ns: 280_000,
+        })
+        .collect();
+    app.phase_delta = PhaseProfile {
+        ns: [
+            100_000, 50_000, 80_000, 420_000, 40_000, 30_000, 150_000, 60_000, 70_000,
+        ],
+    };
+    app.last_commit = Some(CommitTrace {
+        provisional: "HELLO CAT".into(),
+        committed: "HELLO WORLD".into(),
+        revised: true,
+        first_width: 16,
+        final_width: 48,
+        selected_hyp: 0,
+        wall_ms: 21.4,
+        cpu_ms: 19.8,
+    });
+    app.push_attention(AttentionSnapshot {
+        layer: 3,
+        rate_div: 1,
+        nk: 64,
+        heads: (0..6)
+            .map(|head| AttentionHeadView {
+                head,
+                weights: vec![1.0 / 64.0; 64],
+                entropy_bits: 4.0,
+                peak_lag_ms: head as f32 * 80.0,
+            })
+            .collect(),
+    });
+    for _ in 0..16 {
+        app.push_spectrum(&[0.65; 80]);
+    }
+
+    for tier in VisualTier::ALL {
+        app.set_tier(tier);
+        for view in ViewMode::ALL {
+            app.set_view(view);
+            for &(w, h) in &[(40, 12), (80, 24), (120, 36), (160, 50)] {
+                let (text, _) = snapshot(w, h, &app);
+                assert!(!text.is_empty());
+            }
+        }
+    }
+    // Exercise Drawer, Sweep, Blocks, all Themes & Colormaps, and monochrome parity.
+    app.set_view(ViewMode::Cockpit);
+    app.set_tier(VisualTier::V5Cinema);
+    app.waterfall_mode = WaterfallMode::Sweep;
+    app.wave_glyph = WaveGlyph::Blocks;
+    app.visual_drawer = true;
+    for theme in ThemeKind::ALL {
+        app.theme = theme;
+        for cmap in ColormapKind::ALL {
+            app.colormap = cmap;
+            let (text, _) = snapshot(120, 36, &app);
+            assert!(text.contains("VISUAL SETTINGS"));
+        }
+    }
+    app.no_color = true;
+    let (_, mono_buf) = snapshot(120, 36, &app);
+    assert!(mono_buf
+        .content
+        .iter()
+        .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset));
+}
+
 #[path = "tests/order.rs"]
 mod order;

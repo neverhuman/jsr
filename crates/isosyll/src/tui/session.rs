@@ -3,13 +3,16 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
 use crossbeam_channel::{bounded, Receiver, Sender};
 use ultra_engine::commit::CommitSnapshot;
+use ultra_engine::telemetry::{
+    ArchSummary, AttentionSnapshot, BeamSnapshot, CommitTrace, KvOccupancy, LayerStat, PhaseProfile,
+};
 
 mod source;
 pub(super) use source::source_worker;
@@ -39,6 +42,24 @@ pub(super) enum Control {
     Cancel,
 }
 
+/// Lock-free UI-to-inference visual tap controls (zero cost when `tier < 2`).
+pub(super) struct TapControl {
+    pub(super) tier: AtomicU8,
+    pub(super) layer_stride: AtomicU8,
+    #[allow(dead_code)]
+    pub(super) attn_layer: AtomicU8,
+}
+
+impl TapControl {
+    pub(super) fn new(tier: u8, layer_stride: u8) -> Self {
+        Self {
+            tier: AtomicU8::new(tier),
+            layer_stride: AtomicU8::new(layer_stride),
+            attn_layer: AtomicU8::new(0),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Visual {
     pub(super) samples: Vec<f32>,
@@ -56,6 +77,13 @@ pub(super) struct Visual {
     pub(super) current_id: u64,
     pub(super) range: (u64, u64),
     pub(super) sleep: SleepStats,
+    pub(super) arch: ArchSummary,
+    pub(super) kv: KvOccupancy,
+    pub(super) beam: BeamSnapshot,
+    pub(super) mel_rows: VecDeque<Vec<f32>>,
+    pub(super) layer_stats: Vec<LayerStat>,
+    pub(super) phase_delta: PhaseProfile,
+    pub(super) attention: Option<AttentionSnapshot>,
 }
 
 /// At most two accepted unresolved endpoints, independent of channel scheduling races.
@@ -84,7 +112,9 @@ impl Refinements {
 pub(super) fn final_worker(
     events: Sender<Wire>,
     cancel: Arc<AtomicBool>,
-    mut refine: impl FnMut(&CommitSnapshot) -> Result<(String, f64), String> + Send + 'static,
+    mut refine: impl FnMut(&CommitSnapshot) -> Result<(String, f64, Option<CommitTrace>), String>
+        + Send
+        + 'static,
 ) -> (Refinements, thread::JoinHandle<()>) {
     let (sender, jobs) = bounded::<(u64, CommitSnapshot)>(2);
     let outstanding = Arc::new(AtomicUsize::new(0));
@@ -106,17 +136,23 @@ pub(super) fn final_worker(
             if cancel.load(Ordering::Acquire) {
                 result = Err("refinement cancelled".into());
             }
-            let event = match result {
-                Ok((text, wall_ms)) => UiEvent::Final {
-                    id,
-                    text: text.trim().to_owned(),
-                    wall_ms,
-                },
+            let (event, trace) = match result {
+                Ok((text, wall_ms, trace)) => (
+                    UiEvent::Final {
+                        id,
+                        text: text.trim().to_owned(),
+                        wall_ms,
+                    },
+                    trace,
+                ),
                 Err(reason) => {
                     let _ = events.send(Wire::Failure(reason.clone()));
-                    UiEvent::Incomplete { id, reason }
+                    (UiEvent::Incomplete { id, reason }, None)
                 }
             };
+            if let Some(trace) = trace {
+                let _ = events.send(Wire::Ui(UiEvent::CommitTrace(trace)));
+            }
             let sent = events.send(Wire::Ui(event)).is_ok();
             count.fetch_sub(1, Ordering::AcqRel);
             if !sent {

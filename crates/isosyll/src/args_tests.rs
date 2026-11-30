@@ -133,6 +133,17 @@ fn tui_defaults_and_all_options() {
     assert_eq!(p("tui --help"), Ok(Command::Help(HelpTopic::Tui)));
     assert!(p("tui --list-devices").is_ok());
     assert!(p("tui --device coreaudio:mic").is_ok());
+    let Ok(Command::Tui(vis)) = p("tui --visuals cinema --theme ember --colormap viridis --sweep --no-ambient --reduced-motion") else {
+        panic!("visuals flags");
+    };
+    assert_eq!(vis.visuals, crate::tui::tiers::VisualTier::V5Cinema);
+    assert_eq!(vis.theme, crate::tui::theme::ThemeKind::Ember);
+    assert_eq!(vis.colormap, crate::tui::theme::ColormapKind::Viridis);
+    assert_eq!(vis.waterfall, crate::tui::tiers::WaterfallMode::Sweep);
+    assert!(vis.no_ambient && vis.reduced_motion);
+    assert!(p("tui --visuals=bogus").is_err());
+    assert!(p("tui --theme=bogus").is_err());
+    assert!(p("tui --colormap=bogus").is_err());
 }
 
 #[test]

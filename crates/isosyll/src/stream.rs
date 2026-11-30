@@ -106,8 +106,16 @@ impl Segmenter {
     }
 
     pub(crate) fn push_actions(&mut self, pcm: &[i16]) -> Result<Vec<SegAction>, String> {
+        self.push_actions_tapped(pcm, None)
+    }
+
+    pub(crate) fn push_actions_tapped(
+        &mut self,
+        pcm: &[i16],
+        tap: Option<ultra_engine::encoder::Tap<'_>>,
+    ) -> Result<Vec<SegAction>, String> {
         let mut out = Vec::new();
-        let steps = self.sess.accept_i16_live(pcm).map_err(e2s)?;
+        let steps = self.sess.accept_i16_live_tapped(pcm, tap).map_err(e2s)?;
         self.last_push_steps = steps;
         if steps == 0 {
             return Ok(out);
@@ -232,6 +240,43 @@ impl Segmenter {
 
     pub(crate) fn last_push_steps(&self) -> usize {
         self.last_push_steps
+    }
+
+    pub(crate) fn set_profiling(&mut self, on: bool) {
+        self.sess.set_profiling(on);
+    }
+
+    pub(crate) fn set_attention_tap(&mut self, target_layer: Option<usize>) {
+        self.sess.set_attention_tap(target_layer);
+    }
+
+    pub(crate) fn take_attention_snapshot(
+        &mut self,
+    ) -> Option<ultra_engine::telemetry::AttentionSnapshot> {
+        self.sess.take_attention_snapshot()
+    }
+
+    pub(crate) fn live_profile(&self) -> ultra_engine::telemetry::PhaseProfile {
+        self.sess.live_profile()
+    }
+
+    pub(crate) fn live_mel_rows(&self) -> &[[f32; ultra_frontend::MEL_BINS]] {
+        self.sess.live_mel_rows()
+    }
+
+    pub(crate) fn live_kv_occupancy(&self) -> ultra_engine::telemetry::KvOccupancy {
+        self.sess.live_kv_occupancy()
+    }
+
+    pub(crate) fn live_beam_snapshot(
+        &self,
+        max_hyps: usize,
+    ) -> ultra_engine::telemetry::BeamSnapshot {
+        self.sess.live_beam_snapshot(max_hyps)
+    }
+
+    pub(crate) fn arch_summary(&self) -> ultra_engine::telemetry::ArchSummary {
+        self.sess.arch_summary()
     }
 }
 

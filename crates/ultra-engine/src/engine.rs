@@ -178,6 +178,28 @@ impl EngineStream {
         Ok(())
     }
 
+    /// Read-only view of the most recently extracted 80-bin post-CMVN `TrainerLogMel` rows.
+    pub fn last_mel_rows(&self) -> &[[f32; MEL_BINS]] {
+        &self.rows
+    }
+
+    /// Read-only snapshot of encoder KV-cache occupancy across 25 Hz and optional 12.5 Hz groups.
+    pub fn kv_occupancy(&self) -> crate::telemetry::KvOccupancy {
+        let (mid_kv_len, mid_capacity) = self
+            .enc
+            .gmid
+            .as_ref()
+            .map_or((0, 0), |g| (g.kv_len, g.left));
+        crate::telemetry::KvOccupancy {
+            kv_len: self.enc.kv_len,
+            capacity: self.enc.left(),
+            kv_int8: self.enc.kv_int8,
+            encoder_frame: self.enc.t,
+            mid_kv_len,
+            mid_capacity,
+        }
+    }
+
     pub fn accept_f32(&mut self, samples: &[f32]) -> Result<(), EngineError> {
         self.open()?;
         self.rows.clear();
@@ -281,6 +303,16 @@ impl Workspace {
             on,
             ..Default::default()
         };
+    }
+
+    /// Enable or disable zero-cost-when-None single-layer RoPE attention capture.
+    pub fn set_attention_tap(&mut self, target_layer: Option<usize>) {
+        self.enc.attn_tap = target_layer.map(crate::telemetry::AttentionTap::new);
+    }
+
+    /// Take the most recently captured single-layer attention snapshot, if any.
+    pub fn take_attention_snapshot(&mut self) -> Option<crate::telemetry::AttentionSnapshot> {
+        self.enc.attn_tap.as_mut().and_then(|t| t.captured.take())
     }
 
     /// `(encoder, decoder)` phase accounting since the last reset.
@@ -810,6 +842,34 @@ impl Engine {
     /// Detokenised transcript so far.
     pub fn text(&self, s: &EngineStream) -> String {
         self.text_from(s, 0)
+    }
+
+    /// Dynamic topology summary derived directly from `Model.arch`.
+    pub fn arch_summary(&self) -> crate::telemetry::ArchSummary {
+        crate::telemetry::ArchSummary::from_arch(
+            &self.model.arch,
+            self.isa.name(),
+            self.precision.as_str(),
+        )
+    }
+
+    /// Bounded read-only snapshot of active beam candidates and relative log-mass.
+    pub fn beam_snapshot(
+        &self,
+        s: &EngineStream,
+        max_hyps: usize,
+    ) -> crate::telemetry::BeamSnapshot {
+        crate::telemetry::BeamSnapshot::from_beam(
+            s.dec.beam.as_ref(),
+            &s.dec.tokens,
+            self.beam,
+            s.last_progress.non_blank_step,
+            max_hyps,
+            |ids| {
+                let wide: Vec<i64> = ids.iter().map(|&t| i64::from(t)).collect();
+                self.model.tokens.decode_ids(&wide)
+            },
+        )
     }
 
     /// In beam mode, only text shared by every continuation can be committed.

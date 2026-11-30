@@ -4,6 +4,8 @@
 //! of `AudioSource` performs resampling, pacing and metering outside the callback.
 
 mod file;
+#[cfg(target_os = "linux")]
+mod linux_pipe;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(target_os = "macos", test))]
@@ -25,6 +27,7 @@ pub struct AudioFormat {
     pub channels: u16,
     pub sample_format: String,
     pub is_microphone: bool,
+    pub device_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +147,8 @@ enum Source {
     File(file::Replay),
     #[cfg(target_os = "macos")]
     Microphone(macos::Capture),
+    #[cfg(target_os = "linux")]
+    LinuxPipe(linux_pipe::PipeCapture),
 }
 
 pub struct AudioSource {
@@ -179,11 +184,17 @@ impl AudioSource {
                 let format = capture.format.clone();
                 (Source::Microphone(capture), format)
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "linux")]
+            {
+                let capture = linux_pipe::PipeCapture::open(device)?;
+                let format = capture.format.clone();
+                (Source::LinuxPipe(capture), format)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             {
                 let _ = device;
                 return Err(AudioError::Backend(
-                    "microphone capture is available on macOS; pass a WAV/.pcm/.s16le file for portable replay".into(),
+                    "microphone capture is available on macOS and Linux; pass a WAV/.pcm/.s16le file for portable replay".into(),
                 ));
             }
         };
@@ -218,6 +229,8 @@ impl AudioSource {
             }
             #[cfg(target_os = "macos")]
             Source::Microphone(c) => c.set_paused(paused),
+            #[cfg(target_os = "linux")]
+            Source::LinuxPipe(c) => c.set_paused(paused),
         }
     }
 
@@ -230,6 +243,8 @@ impl AudioSource {
             }
             #[cfg(target_os = "macos")]
             Source::Microphone(c) => c.stop(),
+            #[cfg(target_os = "linux")]
+            Source::LinuxPipe(c) => c.stop(),
         }
     }
 
@@ -239,6 +254,8 @@ impl AudioSource {
             Source::File(_) => 0,
             #[cfg(target_os = "macos")]
             Source::Microphone(c) => c.backlog_frames(),
+            #[cfg(target_os = "linux")]
+            Source::LinuxPipe(c) => c.backlog_frames(),
         }
     }
 
@@ -275,6 +292,8 @@ impl AudioSource {
                 Source::File(f) => f.poll(now),
                 #[cfg(target_os = "macos")]
                 Source::Microphone(c) => c.poll(),
+                #[cfg(target_os = "linux")]
+                Source::LinuxPipe(c) => c.poll(),
             }?;
             match native {
                 NativePoll::Batch(b) => {
@@ -295,10 +314,14 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
     {
         macos::list_devices().map_err(|e| e.to_string())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_pipe::list_devices().map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         Err(
-            "microphone device enumeration is available on macOS; use file replay on this platform"
+            "microphone device enumeration is available on macOS and Linux; use file replay on this platform"
                 .into(),
         )
     }

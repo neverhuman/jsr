@@ -230,6 +230,15 @@ impl super::CommitPassSession {
         }
     }
     pub fn accept_i16_live(&mut self, pcm: &[i16]) -> Result<usize, EngineError> {
+        self.accept_i16_live_tapped(pcm, None)
+    }
+
+    /// Identical to [`Self::accept_i16_live`] with an optional read-only per-layer encoder tap.
+    pub fn accept_i16_live_tapped(
+        &mut self,
+        pcm: &[i16],
+        mut tap: Option<crate::encoder::Tap<'_>>,
+    ) -> Result<usize, EngineError> {
         self.stream.accept_i16(pcm)?;
         let dropped =
             super::types::push_bounded_pcm(&mut self.seg.pcm_buf, pcm, self.cfg.max_pcm_samples);
@@ -241,16 +250,59 @@ impl super::CommitPassSession {
         self.seg.total_samples += pcm.len() as u64;
         let mut steps = 0usize;
         let mut agg = crate::DecodeProgress::default();
-        while self
-            .provisional_engine
-            .decode(&mut [&mut self.stream], &mut self.ws)?
-            > 0
-        {
+        loop {
+            let n = if let Some(ref mut cb) = tap {
+                self.provisional_engine.decode_tapped(
+                    &mut [&mut self.stream],
+                    &mut self.ws,
+                    Some(&mut **cb),
+                )?
+            } else {
+                self.provisional_engine
+                    .decode(&mut [&mut self.stream], &mut self.ws)?
+            };
+            if n == 0 {
+                break;
+            }
             agg.merge(self.stream.last_progress());
             steps += 1;
         }
         self.last_live_progress = agg;
         Ok(steps)
+    }
+
+    pub fn set_profiling(&mut self, on: bool) {
+        self.ws.set_profiling(on);
+    }
+
+    pub fn set_attention_tap(&mut self, target_layer: Option<usize>) {
+        self.ws.set_attention_tap(target_layer);
+    }
+
+    pub fn take_attention_snapshot(&mut self) -> Option<crate::telemetry::AttentionSnapshot> {
+        self.ws.take_attention_snapshot()
+    }
+
+    pub fn live_profile(&self) -> crate::telemetry::PhaseProfile {
+        let (enc, dec) = self.ws.profile();
+        crate::telemetry::PhaseProfile::from_pair(&enc, &dec)
+    }
+
+    pub fn live_mel_rows(&self) -> &[[f32; ultra_frontend::MEL_BINS]] {
+        self.stream.last_mel_rows()
+    }
+
+    pub fn live_kv_occupancy(&self) -> crate::telemetry::KvOccupancy {
+        self.stream.kv_occupancy()
+    }
+
+    pub fn live_beam_snapshot(&self, max_hyps: usize) -> crate::telemetry::BeamSnapshot {
+        self.provisional_engine
+            .beam_snapshot(&self.stream, max_hyps)
+    }
+
+    pub fn arch_summary(&self) -> crate::telemetry::ArchSummary {
+        self.provisional_engine.arch_summary()
     }
 }
 

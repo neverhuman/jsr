@@ -28,29 +28,78 @@ pub(super) fn sample_latest(
     fft_analyses: &mut u64,
 ) {
     // Release the live worker's mailbox lock before metering, sorting, FFT, or rendering.
-    let snapshot = match visual.lock() {
-        Ok(value) => value.clone(),
+    let (snapshot, mel_rows, attn_snap) = match visual.lock() {
+        Ok(mut value) => {
+            let mel = std::mem::take(&mut value.mel_rows);
+            let attn = value.attention.take();
+            (value.clone(), mel, attn)
+        }
         Err(_) => return,
     };
+    if !snapshot.arch.isa.is_empty() {
+        app.arch = snapshot.arch.clone();
+    }
+    app.kv = snapshot.kv;
+    if !snapshot.beam.candidates.is_empty() || snapshot.beam.configured_width > 0 {
+        app.beam = snapshot.beam.clone();
+    }
+    if !snapshot.layer_stats.is_empty() {
+        app.layer_stats = snapshot.layer_stats.clone();
+    }
+    if snapshot.phase_delta.total_ns() > 0 {
+        app.phase_delta = snapshot.phase_delta;
+    }
+    if let Some(attn) = attn_snap {
+        app.push_attention(attn);
+    }
     app.metrics.audio_samples = snapshot.samples_16k;
     app.metrics.source_age_ms = snapshot
         .published_at
         .map(|when| when.elapsed().as_secs_f64() * 1_000.0);
+    if !mel_rows.is_empty() {
+        app.mel_source_is_engine = true;
+        for col in mel_rows {
+            app.push_spectrum(&col);
+        }
+    }
     if snapshot.packets == *last_packet {
         return;
     }
     *last_packet = snapshot.packets;
-    meter.update(&snapshot.samples);
-    app.signal = meter.snapshot();
-    app.signal.peak = snapshot.native.peak;
-    app.signal.rms = snapshot.native.rms;
-    app.signal.clipped = snapshot.native.clipped;
+    let tier = app.effective_tier();
+    if tier.wants_waveform() {
+        meter.update(&snapshot.samples);
+        app.signal = meter.snapshot();
+        app.signal.peak = snapshot.native.peak;
+        app.signal.rms = snapshot.native.rms;
+        app.signal.clipped = snapshot.native.clipped;
+        let fx_on = app.governor.fx_allowed(app.reduced_motion);
+        let dt_s = now_ms.saturating_sub(app.last_fx_ms) as f32 * 0.001;
+        app.last_fx_ms = now_ms;
+        app.peak_spring.step(app.signal.peak, dt_s, fx_on);
+        app.rms_spring.step(app.signal.rms, dt_s, fx_on);
+        if fx_on {
+            app.wave_trail.push(&app.signal.waveform);
+        } else {
+            app.wave_trail.clear();
+        }
+    }
     if snapshot.meaningful {
         scheduler.activity(now_ms);
     }
-    if scheduler.spectrum_due(now_ms, app.spectrum) {
+    let want_spec = app.spectrum || tier.wants_mel();
+    let spec_hz = tier.spectrum_hz().max(if app.spectrum { 10 } else { 0 });
+    // Skip duplicate FFT whenever the live engine already provided real 80-bin TrainerLogMel rows.
+    if !app.mel_source_is_engine && scheduler.spectrum_due_at(now_ms, want_spec, spec_hz) {
         spectrum.replace_window(&snapshot.samples);
-        app.push_spectrum(spectrum.analyze());
+        let bins = spectrum.analyze();
+        app.push_spectrum(bins);
+        // Narrowband acoustic health check: active speech energy with upper bins (>~6.5 kHz) dead.
+        if snapshot.native.rms > 0.02 && bins.len() >= 64 {
+            let low_e: f32 = bins[8..44].iter().copied().sum::<f32>() / 36.0;
+            let hi_e: f32 = bins[54..64].iter().copied().sum::<f32>() / 10.0;
+            app.narrowband_input = low_e > 0.35 && hi_e < 0.04;
+        }
         *fft_analyses += 1;
     }
     app.metrics.backlog = snapshot.backlog;
