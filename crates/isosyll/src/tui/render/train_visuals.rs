@@ -361,7 +361,12 @@ pub(super) fn draw_train_controls(frame: &mut Frame<'_>, area: Rect, hangover_ms
             "[f]",
             Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" Rate Bucket  ", Style::default().fg(p.muted)),
+        Span::styled(" Rate  ", Style::default().fg(p.muted)),
+        Span::styled(
+            "[e]",
+            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" Bank  ", Style::default().fg(p.muted)),
         Span::styled(
             "[+/-]",
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
@@ -374,7 +379,7 @@ pub(super) fn draw_train_controls(frame: &mut Frame<'_>, area: Rect, hangover_ms
             "[d]",
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" Mic Profile", Style::default().fg(p.muted)),
+        Span::styled(" Mic", Style::default().fg(p.muted)),
     ]);
     frame.render_widget(Paragraph::new(line).style(p.text()), area);
 }

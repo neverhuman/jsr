@@ -177,8 +177,8 @@ pub fn builtin_starter_prompts() -> Vec<PromptItem> {
             "Watch how smooth phrasing helps rapid voice capture.",
         ),
         (
-            "Just breath in once and read at steady pace.",
-            "Just breath in once and read at steady pace.",
+            "Just breathe in once and read at steady pace.",
+            "Just breathe in once and read at steady pace.",
         ),
         (
             "Every clear consonant counts when speaking very fast.",

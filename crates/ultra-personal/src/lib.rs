@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bank;
+pub mod bank_gen;
 pub mod ledger;
 pub mod matcher;
 pub mod profile;
@@ -16,9 +17,10 @@ pub mod session;
 pub mod text;
 
 pub use bank::{
-    assign_split, builtin_starter_prompts, extract_personal_prompts, import_text_file, DataSplit,
-    PromptItem, PromptScheduler, PromptTier, SamplingKind,
+    assign_split, builtin_starter_prompts, extract_personal_prompts, import_text_file,
+    load_personal_bank_jsonl, DataSplit, PromptItem, PromptScheduler, PromptTier, SamplingKind,
 };
+pub use bank_gen::{PromptCategory, PromptGenerator};
 pub use ledger::{
     CaptureRecord, LedgerEntry, LedgerError, LedgerPayload, MaterializedDataset, ProfileLedger,
     SnapshotSummary,

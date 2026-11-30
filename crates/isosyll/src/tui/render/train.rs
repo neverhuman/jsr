@@ -120,6 +120,11 @@ fn draw_status_ribbon(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) 
             .copied(),
     );
 
+    let left_label = if train.is_endless_prompts() {
+        "∞".to_owned()
+    } else {
+        train.remaining_prompts().to_string()
+    };
     let line = Line::from(vec![
         Span::styled(" MIC ", Style::default().fg(p.muted)),
         Span::styled(
@@ -135,6 +140,11 @@ fn draw_status_ribbon(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) 
             format!("[{}]", train.target_rate().display_badge()),
             Style::default().fg(rate_color).add_modifier(Modifier::BOLD),
         ),
+        Span::styled("  BANK ", Style::default().fg(p.muted)),
+        Span::styled(
+            format!("[{}]", train.prompt_category().display_badge()),
+            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             format!(
                 "  Saved: {} ({:.0}/hr)  N:{} F:{} T:{}  Left: {}",
@@ -143,7 +153,7 @@ fn draw_status_ribbon(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) 
                 n_norm,
                 n_fast,
                 n_turbo,
-                train.remaining_prompts()
+                left_label
             ),
             Style::default().fg(p.foreground),
         ),
@@ -164,7 +174,11 @@ fn draw_top_prompt_card(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
         return;
     };
     let title = match train.top_prompt() {
-        Some(pr) => format!(" READ TOP PROMPT ALOUD · {} ", pr.tier.label()),
+        Some(pr) => format!(
+            " READ TOP PROMPT ALOUD · {} · {} ",
+            pr.tier.label(),
+            train.prompt_category().display_badge()
+        ),
         None => " READ TOP PROMPT ALOUD · QUEUE COMPLETE ".to_owned(),
     };
     let block = p.block(&title);
