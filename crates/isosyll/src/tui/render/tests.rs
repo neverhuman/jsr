@@ -197,7 +197,7 @@ fn scroll_reveals_older_segments_and_help_fits_small_terminals() {
     }
     let (latest, _) = snapshot(80, 24, &app);
     assert!(latest.contains("SEGMENT 49"));
-    app.scroll_page(1, 100_000);
+    app.scroll_page(-1, 100_000);
     let (older, _) = snapshot(80, 24, &app);
     assert!(older.contains("HELLO WORLD"));
     assert!(older.contains("SCROLLED"));
@@ -379,3 +379,6 @@ fn preview_export_preserves_wide_symbols_display_columns_and_true_color() {
     assert!(ansi.contains("猫"));
     assert!(ansi.contains("👩‍💻"));
 }
+
+#[path = "tests/order.rs"]
+mod order;

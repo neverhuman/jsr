@@ -120,7 +120,7 @@ AUDIO: PCM16 WAV (mono/stereo, resampled) or raw 16kHz .pcm/.s16le.
 No AUDIO selects the default macOS microphone. Requires a terminal on stdin/stdout.
 Auto refreshes every 50ms while capturing, including quiet audio. Eco saves power;
 freeze stops presentation; pause and EOF retain 1Hz resource updates. Text follows the model's 160ms c4 cadence.
-Keys: ? help, s spectrum, Space freeze visuals, p pause input, PgUp/PgDn scroll,
+Keys: ? help, s spectrum, Space freeze visuals, p pause input, PgDn older/PgUp newer,
 g follow, m resource history, q stop and drain (5s deadline), Ctrl-C cancel.
 Resource metrics save automatically; --history off disables disk history. No audio/text is saved.
 TUI final refinement follows `stream` (root live model, c16/B16), distinct from

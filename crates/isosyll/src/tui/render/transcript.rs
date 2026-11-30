@@ -60,7 +60,7 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
     lines
 }
 
-fn row_lines(row: &Segment, width: usize, p: Palette) -> (Vec<Line<'static>>, usize) {
+fn row_header(row: &Segment, width: usize, p: Palette) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let (status, color) = match row.phase {
         TuiPhase::Provisional => ("LIVE", p.magenta),
@@ -101,6 +101,12 @@ fn row_lines(row: &Segment, width: usize, p: Palette) -> (Vec<Line<'static>>, us
         ],
         width,
     ));
+    lines
+}
+
+fn row_lines(row: &Segment, width: usize, p: Palette) -> (Vec<Line<'static>>, usize) {
+    let mut lines = row_header(row, width, p);
+    let stable = row.stable_prefix_bytes.min(row.text.len());
     let header_count = lines.len();
     let text_style = Style::default().fg(if row.phase == TuiPhase::Final {
         p.foreground
@@ -161,12 +167,22 @@ struct ViewportKey {
     true_color: bool,
 }
 
-/// Only the visible styled lines are cached, never a styled copy of the full history.
+#[derive(Clone, Copy)]
+struct HeaderStamp {
+    screen_line: usize,
+    row: usize,
+    header_line: usize,
+    header_count: usize,
+    start: u64,
+    end: u64,
+}
+
+/// Only visible styled lines are retained; header clocks do not rewrap text.
 #[derive(Default)]
 pub(super) struct TranscriptViewportCache {
     key: Option<ViewportKey>,
     visible: Vec<Line<'static>>,
-    headers: Vec<(usize, u64, u64)>,
+    headers: Vec<HeaderStamp>,
     #[cfg(test)]
     builds: usize,
 }
@@ -182,24 +198,28 @@ impl TranscriptViewportCache {
             no_color: app.no_color,
             true_color: app.true_color,
         };
-        let header_changed = self.headers.iter().any(|&(index, start, end)| {
-            app.history.get(index).is_none_or(|row| {
-                row.start_sample / 1_600 != start || row.end_sample / 1_600 != end
-            })
-        });
-        if self.key.as_ref() != Some(&key) || header_changed {
+        if self.key.as_ref() != Some(&key) || !self.refresh_headers(app, width, p) {
+            if self
+                .key
+                .as_ref()
+                .is_none_or(|old| old.width != width || old.height != height)
+            {
+                app.cache_transcript_scroll_limit(None);
+            }
             self.headers.clear();
             self.visible.clear();
-            for (line, header_index) in viewport(app, width, height, p) {
-                if let Some(index) = header_index {
-                    if !self.headers.iter().any(|&(stored, _, _)| stored == index) {
-                        let row = &app.history[index];
-                        self.headers.push((
-                            index,
-                            row.start_sample / 1_600,
-                            row.end_sample / 1_600,
-                        ));
-                    }
+            for (screen_line, (line, header)) in
+                viewport(app, width, height, p).into_iter().enumerate()
+            {
+                if let Some((row, header_line, header_count)) = header {
+                    self.headers.push(HeaderStamp {
+                        screen_line,
+                        row,
+                        header_line,
+                        header_count,
+                        start: app.history[row].start_sample / 1_600,
+                        end: app.history[row].end_sample / 1_600,
+                    });
                 }
                 self.visible.push(line);
             }
@@ -211,20 +231,45 @@ impl TranscriptViewportCache {
         }
         &self.visible
     }
+
+    /// Clock-only header changes update visible headers without wrapping transcript bodies.
+    fn refresh_headers(&mut self, app: &App, width: usize, p: Palette) -> bool {
+        for index in 0..self.headers.len() {
+            let stamp = self.headers[index];
+            let Some(row) = app.history.get(stamp.row) else {
+                return false;
+            };
+            if row.start_sample / 1_600 == stamp.start && row.end_sample / 1_600 == stamp.end {
+                continue;
+            }
+            let lines = row_header(row, width, p);
+            if lines.len() != stamp.header_count {
+                app.cache_transcript_scroll_limit(None);
+                return false;
+            }
+            for header in self
+                .headers
+                .iter_mut()
+                .filter(|header| header.row == stamp.row)
+            {
+                self.visible[header.screen_line] = lines[header.header_line].clone();
+                header.start = row.start_sample / 1_600;
+                header.end = row.end_sample / 1_600;
+            }
+        }
+        true
+    }
 }
 
-fn viewport(
-    app: &App,
-    width: usize,
-    height: usize,
-    p: Palette,
-) -> Vec<(Line<'static>, Option<usize>)> {
+type ViewportLine = (Line<'static>, Option<(usize, usize, usize)>);
+
+fn viewport(app: &App, width: usize, height: usize, p: Palette) -> Vec<ViewportLine> {
     if height == 0 {
         return Vec::new();
     }
     if app.history.is_empty() {
-        let lines = vec![
-            Line::from(""),
+        app.cache_transcript_scroll_limit(Some(0));
+        return vec![
             Line::styled("  Ready. Speak naturally.", Style::default().fg(p.cyan)),
             Line::styled(
                 "  Committed text appears after a pause.",
@@ -234,48 +279,56 @@ fn viewport(
                 "  Live text is provisional while refinement runs.",
                 Style::default().fg(p.muted),
             ),
-        ];
-        let bottom = lines.len().saturating_sub(height);
-        let start = if app.follow {
-            bottom
-        } else {
-            bottom.saturating_sub(app.scroll)
-        };
-        return lines
-            .into_iter()
-            .skip(start)
-            .take(height)
-            .map(|line| (line, None))
-            .collect();
+        ]
+        .into_iter()
+        .take(height)
+        .map(|line| (line, None))
+        .collect();
     }
-    let scroll = if app.follow { 0 } else { app.scroll };
-    let mut skipped = 0;
+    let scroll = if app.follow {
+        0
+    } else {
+        app.scroll
+            .min(app.transcript_scroll_limit().unwrap_or(usize::MAX))
+    };
+    let mut seen = 0_usize;
     let mut visible = Vec::with_capacity(height);
-    let mut top_fallback = VecDeque::with_capacity(height);
+    let mut tail = VecDeque::with_capacity(height);
+    let mut complete = true;
     'rows: for (index, row) in app.history.iter().enumerate().rev() {
+        if row.phase == TuiPhase::Final && row.text.trim().is_empty() {
+            continue;
+        }
         let (lines, header_count) = row_lines(row, width, p);
-        for (line_index, line) in lines.into_iter().enumerate().rev() {
-            let entry = (line, (line_index < header_count).then_some(index));
+        let count = lines.len();
+        for (line_index, line) in lines.into_iter().enumerate() {
+            let entry = (
+                line,
+                (line_index < header_count).then_some((index, line_index, header_count)),
+            );
             if scroll > 0 {
-                if top_fallback.len() == height {
-                    top_fallback.pop_front();
+                if tail.len() == height {
+                    tail.pop_front();
                 }
-                top_fallback.push_back(entry.clone());
+                tail.push_back(entry.clone());
             }
-            if skipped < scroll {
-                skipped += 1;
-                continue;
+            if seen >= scroll {
+                visible.push(entry);
             }
-            visible.push(entry);
+            seen += 1;
             if visible.len() == height {
+                complete = index == 0 && line_index + 1 == count;
                 break 'rows;
             }
         }
     }
-    if visible.len() < height && scroll > 0 {
-        visible = top_fallback.into_iter().collect();
+    if complete {
+        let limit = seen.saturating_sub(height);
+        app.cache_transcript_scroll_limit(Some(limit));
+        if visible.len() < height && scroll > limit {
+            visible = tail.into_iter().collect();
+        }
     }
-    visible.reverse();
     visible
 }
 
@@ -288,7 +341,11 @@ pub(super) fn draw_transcript(
 ) {
     let title = format!(
         " TRANSCRIPT  /  {}{} ",
-        if app.follow { "FOLLOW" } else { "SCROLLED" },
+        if app.follow {
+            "NEWEST FIRST"
+        } else {
+            "SCROLLED / OLDER"
+        },
         if app.evicted > 0 {
             format!("  /  {} older segments evicted", app.evicted)
         } else {

@@ -323,9 +323,9 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
     let controls = if app.resource_history {
         " ←/→ sessions · m transcript · Space freeze · p pause · q finish"
     } else if area.width >= 110 {
-        " ? help   m resources   s spectrum   Space freeze   p pause   PgUp/PgDn scroll   g follow   q finish"
+        " PgDn older · PgUp newer · g newest · ? help · m resources · s spectrum · Space freeze · p pause · q finish"
     } else {
-        " ? help · m resources · s FFT · Space freeze · p pause · q finish"
+        " PgDn older · PgUp newer · g newest · ? help · m resources · q finish"
     };
     frame.render_widget(
         Paragraph::new(vec![
@@ -400,8 +400,9 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palett
         Line::from(" s                Toggle spectral waterfall"),
         Line::from(" Space            Freeze / unfreeze the visual display"),
         Line::from(" p                Pause / resume capture or file replay"),
-        Line::from(" PageUp/PageDown  Scroll transcript"),
-        Line::from(" g                Follow latest text"),
+        Line::from(" PageDown         Scroll toward older transcripts"),
+        Line::from(" PageUp           Return toward newer transcripts"),
+        Line::from(" g                Put the newest transcript at the top"),
         Line::from(" q                Stop source and drain accepted refinement (5 s)"),
         Line::from(" Ctrl-C           Cancel; unfinished segments stay incomplete"),
         Line::from(""),

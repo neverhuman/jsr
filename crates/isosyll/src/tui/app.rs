@@ -1,5 +1,6 @@
 //! Bounded display state. Complete final-text persistence belongs to the session orchestrator.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
@@ -160,13 +161,14 @@ pub struct App {
     pub no_color: bool,
     pub true_color: bool,
     pub state: SourceState,
+    /// Source IDs stay ascending; rendering reads newest first independently of delivery order.
     pub history: VecDeque<Segment>,
     pub evicted: u64,
     pub frozen: bool,
     pub spectrum: bool,
     pub help: bool,
     pub follow: bool,
-    /// Visual lines above the live bottom of the transcript.
+    /// Visual-line offset from the newest transcript entry toward older entries.
     pub scroll: usize,
     pub warning: String,
     pub signal: SignalSnapshot,
@@ -185,6 +187,7 @@ pub struct App {
     pub sleep: SleepStats,
     evicted_through: Option<u64>,
     empty_resources: ResourceView,
+    transcript_scroll_limit: Cell<Option<usize>>,
 }
 
 impl App {
@@ -229,6 +232,7 @@ impl App {
             sleep: SleepStats::default(),
             evicted_through: None,
             empty_resources: ResourceView::default(),
+            transcript_scroll_limit: Cell::new(None),
         }
     }
 
@@ -296,8 +300,13 @@ impl App {
         match index {
             Some(index) => &mut self.history[index],
             None => {
-                self.history.push_back(Segment::new(id));
-                self.history.back_mut().expect("segment just inserted")
+                let index = self
+                    .history
+                    .iter()
+                    .position(|row| row.id > id)
+                    .unwrap_or(self.history.len());
+                self.history.insert(index, Segment::new(id));
+                &mut self.history[index]
             }
         }
     }
@@ -380,6 +389,7 @@ impl App {
         }
         if id.is_some() {
             self.transcript_epoch = self.transcript_epoch.wrapping_add(1);
+            self.invalidate_transcript_layout();
         }
         self.enforce_history_limit();
         true
@@ -416,6 +426,7 @@ impl App {
 
     pub fn mark_all_incomplete(&mut self, reason: &str) {
         self.transcript_epoch = self.transcript_epoch.wrapping_add(1);
+        self.invalidate_transcript_layout();
         for row in &mut self.history {
             if matches!(row.phase, TuiPhase::Provisional | TuiPhase::Pending) {
                 row.phase = TuiPhase::Incomplete;
@@ -425,15 +436,32 @@ impl App {
         self.enforce_history_limit();
     }
 
+    /// Existing key routing supplies positive PageUp and negative PageDown.
     pub fn scroll_page(&mut self, delta: i32, height: usize) {
         let amount = height.max(1).saturating_mul(delta.unsigned_abs() as usize);
-        if delta > 0 {
-            self.scroll = self.scroll.saturating_add(amount);
-            self.follow = false;
+        let limit = self.transcript_scroll_limit.get().unwrap_or(usize::MAX);
+        let current = self.scroll.min(limit);
+        self.scroll = if delta < 0 {
+            current.saturating_add(amount).min(limit)
         } else {
-            self.scroll = self.scroll.saturating_sub(amount);
-            self.follow = self.scroll == 0;
+            current.saturating_sub(amount)
+        };
+        self.follow = self.scroll == 0;
+    }
+
+    fn invalidate_transcript_layout(&mut self) {
+        if let Some(limit) = self.transcript_scroll_limit.take() {
+            self.scroll = self.scroll.min(limit);
         }
+    }
+
+    /// UI-only layout cache; discovering the end does not mutate transcript content.
+    pub(super) fn transcript_scroll_limit(&self) -> Option<usize> {
+        self.transcript_scroll_limit.get()
+    }
+
+    pub(super) fn cache_transcript_scroll_limit(&self, limit: Option<usize>) {
+        self.transcript_scroll_limit.set(limit);
     }
 
     pub fn follow(&mut self) {
@@ -569,7 +597,7 @@ mod tests {
             });
         }
         assert!(app.history_bytes() <= MAX_HISTORY_BYTES);
-        app.scroll_page(1, 20);
+        app.scroll_page(-1, 20);
         assert!(!app.follow);
         app.follow();
         assert_eq!(app.scroll, 0);

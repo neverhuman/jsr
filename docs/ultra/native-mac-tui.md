@@ -53,7 +53,10 @@ The terminal requires stdin/stdout to be TTYs. `?` shows controls: `m` resources
 Space visual freeze, `p` input pause/resume, PageUp/PageDown scroll, `g` follow,
 `q` stop and drain, Ctrl-C cancel. A five-second shutdown deadline marks unfinished
 work incomplete and exits nonzero. Raw mode, cursor and alternate screen are
-restored on normal exit, failure and panic. A finished replay stays visible until
+restored on normal exit, failure and panic. Transcript segments show newest first at the top; older entries are below.
+PageDown moves toward older entries, PageUp toward newer entries, and `g` returns
+to the newest live segment. Wrapped text within a segment keeps its reading order.
+A finished replay stays visible until
 `q`. Frozen presentation blocks on events; paused and finished sessions keep a
 one-second resource refresh without waveform or FFT work.
 
