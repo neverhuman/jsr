@@ -282,6 +282,8 @@ pub fn rope_pair(isa: Isa, v: &mut [f32], cs: &[f32]) {
     match isa {
         #[cfg(target_arch = "x86_64")]
         Isa::Avx2Fma | Isa::Avx512Vnni if isa.is_available() => x86_avx2::rope_pair(v, cs),
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => aarch64_neon::rope_pair(v, cs),
         _ => {
             for i in 0..half {
                 let (c, s) = (cs[i], cs[half + i]);
@@ -312,6 +314,10 @@ pub fn depthwise_conv_frame(
         Isa::Avx2Fma | Isa::Avx512Vnni if isa.is_available() => {
             x86_avx2::depthwise_conv_frame(out, bias, hist, cur, dw_w, frame_i, kernel, d)
         }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => {
+            aarch64_neon::depthwise_conv_frame(out, bias, hist, cur, dw_w, frame_i, kernel, d)
+        }
         _ => {
             let km1 = kernel - 1;
             out[..d].copy_from_slice(&bias[..d]);
@@ -335,6 +341,8 @@ pub fn stem_c1_pos(isa: Isa, out: &mut [f32], bias: &[f32], w: &[f32], x9: [f32;
         Isa::Avx2Fma | Isa::Avx512Vnni if isa.is_available() => {
             x86_avx2::stem_c1_pos(out, bias, w, x9, ch)
         }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => aarch64_neon::stem_c1_pos(out, bias, w, x9, ch),
         _ => {
             out[..ch].copy_from_slice(&bias[..ch]);
             for (t, &xv) in x9.iter().enumerate() {

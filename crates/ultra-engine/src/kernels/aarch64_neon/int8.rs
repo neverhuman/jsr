@@ -107,15 +107,34 @@ pub(crate) fn gemm_i8_panels(
     assert!(w.data.len() == w.panels() * kp * NR && w.scale.len() == w.panels() * NR);
     let dot = has_dotprod();
     let mm = has_i8mm() && !w.mm.is_empty();
+    // Multi-panel small-M fast paths: saturate Apple Silicon's 4-wide NEON pipes and avoid
+    // half-empty zero-row `smmla` work on `rows == 1`.
+    if rows == 1 && dot {
+        // SAFETY: dotprod availability checked by has_dotprod(); bounds asserted above.
+        unsafe {
+            super::small_m::gemm_m1_sdot(w, a, sa[0], ca[0], out, p0, p1);
+        }
+        return;
+    }
+    if rows == 2 && (mm || dot) {
+        if mm {
+            // SAFETY: i8mm availability checked by has_i8mm() and !w.mm.is_empty().
+            unsafe {
+                super::small_m::gemm_m2_smmla(w, a, sa, ca, out, p0, p1, ldo);
+            }
+        } else {
+            // SAFETY: dotprod availability checked by has_dotprod().
+            unsafe {
+                super::small_m::gemm_m2_sdot(w, a, sa, ca, out, p0, p1, ldo);
+            }
+        }
+        return;
+    }
     for p in p0..p1 {
         let panel = w.panel(p);
         let mmp = w.mm_panel(p);
         let ncols = NR.min(n - p * NR);
-        let ep = Epilogue {
-            sw: &w.scale[p * NR..(p + 1) * NR],
-            wsum: &w.wsum[p * NR..(p + 1) * NR],
-            bias: &w.bias[p * NR..(p + 1) * NR],
-        };
+        let ep = Epilogue::for_panel(w, p);
         let mut r = 0;
         if mm {
             while r < rows {
@@ -145,15 +164,25 @@ pub(crate) fn gemm_i8_panels(
     }
 }
 
-struct Epilogue<'a> {
+pub(super) struct Epilogue<'a> {
     sw: &'a [f32],
     wsum: &'a [f32],
     bias: &'a [f32],
 }
 
-impl Epilogue<'_> {
+impl<'a> Epilogue<'a> {
+    #[inline]
+    pub(super) fn for_panel(w: &'a crate::quant::PackedI8, p: usize) -> Self {
+        Self {
+            sw: &w.scale[p * NR..(p + 1) * NR],
+            wsum: &w.wsum[p * NR..(p + 1) * NR],
+            bias: &w.bias[p * NR..(p + 1) * NR],
+        }
+    }
+
     /// `f32(acc) * (sa * sw) + (ca * wsum + bias)` with the AVX2 roundings.
-    fn store(
+    /// Stores directly into `out` when `ncols == NR` (zero stack-bounce copy).
+    pub(super) fn store(
         &self,
         acc: &[[int32x4_t; 4]],
         sa: &[f32],
@@ -164,6 +193,27 @@ impl Epilogue<'_> {
     ) {
         assert!(self.sw.len() >= NR && self.wsum.len() >= NR && self.bias.len() >= NR);
         assert!(ncols <= NR && out.len() >= (acc.len() - 1) * ldo + ncols);
+        if ncols == NR {
+            for (m, am) in acc.iter().enumerate() {
+                // SAFETY: m * ldo + 16 <= (acc.len() - 1) * ldo + NR <= out.len() (asserted).
+                unsafe {
+                    let dst = out.as_mut_ptr().add(m * ldo);
+                    let vsa = vdupq_n_f32(sa[m]);
+                    let vca = vdupq_n_f32(ca[m]);
+                    for (c, &av) in am.iter().enumerate() {
+                        let s = vmulq_f32(vsa, vld1q_f32(self.sw.as_ptr().add(4 * c)));
+                        let base = vfmaq_f32(
+                            vld1q_f32(self.bias.as_ptr().add(4 * c)),
+                            vca,
+                            vld1q_f32(self.wsum.as_ptr().add(4 * c)),
+                        );
+                        let y = vfmaq_f32(base, vcvtq_f32_s32(av), s);
+                        vst1q_f32(dst.add(4 * c), y);
+                    }
+                }
+            }
+            return;
+        }
         for (m, am) in acc.iter().enumerate() {
             let mut tmp = [0.0f32; NR];
             for (c, &av) in am.iter().enumerate() {
@@ -190,7 +240,20 @@ impl Epilogue<'_> {
 pub(super) fn acc_sdot(a: &[i8], kp: usize, panel: &[i8], m: usize) -> [[int32x4_t; 4]; MR8] {
     assert!(m <= MR8 && a.len() >= m * kp && panel.len() >= kp * NR && kp.is_multiple_of(4));
     let mut acc = [[vdupq_n_s32(0); 4]; MR8];
-    for g in 0..kp / 4 {
+    let groups = kp / 4;
+    for g in 0..groups {
+        if g + 2 < groups {
+            // Best-effort L1 prefetch two k-groups ahead to hide memory latency on M1/ARMv8.2.
+            // SAFETY: (g + 2) * 64 < groups * 64 = kp * 16 <= panel.len().
+            unsafe {
+                let pf = panel.as_ptr().add((g + 2) * 64);
+                std::arch::asm!(
+                    "prfm pldl1keep, [{p}]",
+                    p = in(reg) pf,
+                    options(nostack, preserves_flags)
+                );
+            }
+        }
         // SAFETY: g * 64 + 64 <= kp * 16 <= panel.len() (asserted).
         let wv = unsafe {
             let p = panel.as_ptr().add(g * 64);

@@ -83,7 +83,7 @@ fn scan_blocks_neon<const F: usize>(
                 let il1 = vandq_u8(b1, nib);
                 let ih1 = vshrq_n_u8::<4>(b1);
 
-                for i in 0..F {
+                for (i, acc16_i) in acc16.iter_mut().enumerate().take(F) {
                     let base = (f0 + i) * mc + st * c_n + 2 * p;
                     // SAFETY: base + 1 < t.entries.len(), each entry is 16 bytes.
                     let (te, to) = unsafe {
@@ -94,10 +94,10 @@ fn scan_blocks_neon<const F: usize>(
                     };
                     let s0 = vaddq_u8(vqtbl1q_u8(te, il0), vqtbl1q_u8(to, ih0));
                     let s1 = vaddq_u8(vqtbl1q_u8(te, il1), vqtbl1q_u8(to, ih1));
-                    acc16[i][0] = vaddw_u8(acc16[i][0], vget_low_u8(s0));
-                    acc16[i][1] = vaddw_high_u8(acc16[i][1], s0);
-                    acc16[i][2] = vaddw_u8(acc16[i][2], vget_low_u8(s1));
-                    acc16[i][3] = vaddw_high_u8(acc16[i][3], s1);
+                    acc16_i[0] = vaddw_u8(acc16_i[0], vget_low_u8(s0));
+                    acc16_i[1] = vaddw_high_u8(acc16_i[1], s0);
+                    acc16_i[2] = vaddw_u8(acc16_i[2], vget_low_u8(s1));
+                    acc16_i[3] = vaddw_high_u8(acc16_i[3], s1);
                 }
                 in_flush += 1;
                 if in_flush == PQSCAN_FLUSH_PAIRS {
@@ -124,10 +124,10 @@ fn scan_blocks_neon<const F: usize>(
         let r0 = blk * PQSCAN_BLOCK;
         let r_end = (r0 + PQSCAN_BLOCK).min(rows);
         let mut tmp = [0u32; PQSCAN_BLOCK];
-        for i in 0..F {
-            for g in 0..8 {
+        for (i, acc32_i) in acc32.iter().enumerate().take(F) {
+            for (g, &vec32) in acc32_i.iter().enumerate().take(8) {
                 // SAFETY: 4 * g + 4 <= 32 = tmp.len().
-                unsafe { vst1q_u32(tmp.as_mut_ptr().add(4 * g), acc32[i][g]) };
+                unsafe { vst1q_u32(tmp.as_mut_ptr().add(4 * g), vec32) };
             }
             let sh = t.shifts[f0 + i];
             let off = t.offsets[f0 + i];

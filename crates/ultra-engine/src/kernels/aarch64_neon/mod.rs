@@ -19,6 +19,8 @@ use super::{PackedF32, NR};
 mod attention;
 mod int8;
 mod lanes8;
+mod ops_fast;
+mod small_m;
 mod smmla;
 #[cfg(test)]
 mod tests;
@@ -27,6 +29,7 @@ use lanes8::{exp8, V8};
 
 pub(crate) use attention::{attention_scores, attention_values};
 pub(crate) use int8::{gemm_i8_panels, has_i8mm, quantize_row};
+pub(crate) use ops_fast::{depthwise_conv_frame, rope_pair, stem_c1_pos};
 
 /// Rows per fp32 GEMM register tile.
 const MR: usize = 4;
@@ -103,6 +106,18 @@ fn tile_f32<const M: usize>(
                 }
             }
         }
+    }
+    if ncols == NR {
+        for (m, a) in acc.iter().enumerate() {
+            // SAFETY: m * ldo + 16 <= (M - 1) * ldo + NR <= out.len() (asserted).
+            unsafe {
+                let dst = out.as_mut_ptr().add(m * ldo);
+                for (c, av) in a.iter().enumerate() {
+                    vst1q_f32(dst.add(4 * c), *av);
+                }
+            }
+        }
+        return;
     }
     for (m, a) in acc.iter().enumerate() {
         let mut tmp = [0.0f32; NR];
