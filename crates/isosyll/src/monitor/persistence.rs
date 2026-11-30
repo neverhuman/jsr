@@ -158,8 +158,6 @@ pub(super) struct Persistence {
     started_ms: u64,
     part: u32,
     writer: BufWriter<File>,
-    /// Keep rotated files locked for the whole session, including concurrent pruning.
-    rotated: Vec<File>,
     bytes: u64,
     rotate_bytes: u64,
     last_flush_ns: u64,
@@ -185,7 +183,6 @@ impl Persistence {
             started_ms,
             part: 0,
             writer,
-            rotated: Vec::new(),
             bytes: 0,
             rotate_bytes: ROTATE_BYTES,
             last_flush_ns: 0,
@@ -237,10 +234,14 @@ impl Persistence {
                 .directory
                 .join(format!("isosyll-{}-{:04}.jsonl", self.id, self.part));
             let writer = Self::open(&path)?;
-            let old = std::mem::replace(&mut self.writer, writer)
-                .into_inner()
-                .map_err(|e| e.into_error())?;
-            self.rotated.push(old);
+            // The closed rotation is eligible for retention. Only the actively
+            // written file stays locked; long sessions must not accumulate FDs
+            // or prevent their own old history from being pruned.
+            drop(
+                std::mem::replace(&mut self.writer, writer)
+                    .into_inner()
+                    .map_err(|e| e.into_error())?,
+            );
             self.path = path;
             self.bytes = 0;
             self.write_header()?;

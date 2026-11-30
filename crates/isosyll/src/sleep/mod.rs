@@ -7,8 +7,12 @@
 
 mod detectors;
 mod journal;
+mod panic_recovery;
 mod types;
 
+pub(crate) use panic_recovery::is_recoverable as detector_panic_is_recoverable;
+#[cfg(test)]
+pub(crate) use panic_recovery::panicking_route_for_test;
 pub use types::{Chunk, ModelState, SleepStats, WakeReason, WakeRecord};
 
 use std::collections::VecDeque;

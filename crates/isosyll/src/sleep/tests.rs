@@ -365,3 +365,6 @@ fn wake_latency_records_are_bounded_and_do_not_change_audio_ranges() {
 
 #[path = "detector_tests.rs"]
 mod detector_tests;
+
+#[path = "panic_tests.rs"]
+mod panic_tests;

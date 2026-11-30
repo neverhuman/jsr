@@ -63,7 +63,8 @@ impl Detectors {
         self.earshot_frames += 1;
         // The public 1.2.2 API returns -1 for invalid input and otherwise a probability.
         // Reblocking makes the input length exact; also reject invalid detector outputs.
-        let score = self.classifier.predict(&self.frame);
+        let score = super::panic_recovery::recover(|| self.classifier.predict(&self.frame))
+            .map_err(|()| "Earshot classifier panicked".to_owned())?;
         if !score.is_finite() || !(0.0..=1.0).contains(&score) {
             return Err(format!(
                 "Earshot returned invalid speech probability {score}"
@@ -85,7 +86,9 @@ impl Detectors {
         if self.hop_len == HOP {
             self.hop_len = 0;
             self.sentinel_hops += 1;
-            result.sentinel = self.sentinel.push_hop(&self.hop).hot;
+            result.sentinel = super::panic_recovery::recover(|| self.sentinel.push_hop(&self.hop))
+                .map_err(|()| "Sentinel acoustic detector panicked".to_owned())?
+                .hot;
             // Protect initial speech while Sentinel is warming up and Earshot is
             // filling its context. This acoustic safeguard never fires on zeros.
             result.startup_audible = source_end <= STARTUP_SAMPLES && audible(&self.hop);
@@ -106,7 +109,9 @@ impl Detectors {
             self.hop[self.hop_len..].fill(0);
             self.hop_len = 0;
             self.sentinel_hops += 1;
-            result.sentinel = self.sentinel.push_hop(&self.hop).hot;
+            result.sentinel = super::panic_recovery::recover(|| self.sentinel.push_hop(&self.hop))
+                .map_err(|()| "Sentinel acoustic detector panicked".to_owned())?
+                .hot;
         }
         Ok(result)
     }

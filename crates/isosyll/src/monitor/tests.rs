@@ -256,3 +256,36 @@ fn saved_summary_records_actual_session_outcome() {
         assert_eq!(last["complete"], complete);
     }
 }
+
+#[test]
+fn closed_rotations_are_prunable_while_current_session_stays_locked() {
+    let directory = tempfile::tempdir().expect("directory");
+    let mut writer = persistence::Persistence::create(directory.path().to_owned()).expect("writer");
+    let first = writer.path.clone();
+    writer.set_rotation_limit(2_048);
+    for i in 0..12 {
+        writer
+            .sample(ResourceSnapshot {
+                elapsed_ns: i * 1_000_000_000,
+                ..Default::default()
+            })
+            .expect("sample");
+    }
+    assert_ne!(writer.path, first);
+    persistence::prune(
+        directory.path(),
+        persistence::unix_ms() + 31 * 24 * 60 * 60 * 1_000,
+    )
+    .expect("prune");
+    assert!(
+        !first.exists(),
+        "closed rotations must not stay locked for an entire long session"
+    );
+    assert!(
+        writer.path.exists(),
+        "active log must remain locked and intact"
+    );
+    writer
+        .finish(ResourceTotals::default(), true)
+        .expect("finish");
+}
