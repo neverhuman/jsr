@@ -15,7 +15,7 @@ ultra-frontend = { path = "../ultra-frontend" }
 ultra-personal = { path = "../ultra-personal" }
 rustfft = "=6.4.1"
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value", "float_roundtrip"] }
 sha2.workspace = true
 thiserror.workspace = true
 libc = "0.2"

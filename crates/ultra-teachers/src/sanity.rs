@@ -16,13 +16,13 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ultra_frontend::read_audio_16k_mono;
 use ultra_personal::{
-    CaptureRecord, ProfileLedger, SanityVerdict, TeacherCheckCache, TeacherCheckRecord,
+    CaptureRecord, DataSplit, ProfileLedger, SanityVerdict, TeacherCheckCache, TeacherCheckRecord,
     TeacherWorkerStatus,
 };
 
 use crate::infer::TeacherEngine;
+use crate::profile_input::{active_captures, checked_path, validate_native_profile, verified_pcm};
 use crate::TeacherError;
 
 /// Summary returned after one pass of the single-input teacher queue.
@@ -42,8 +42,8 @@ pub struct WorkerLock {
 
 impl WorkerLock {
     pub fn acquire(profile_dir: &Path) -> Result<Self, TeacherError> {
-        fs::create_dir_all(profile_dir)?;
-        let path = profile_dir.join("teacher_worker.lock");
+        validate_native_profile(profile_dir)?;
+        let path = checked_path(profile_dir, Path::new("teacher_worker.lock"))?;
         if path.exists() && is_lock_stale(&path) {
             let _ = fs::remove_file(&path);
         }
@@ -98,9 +98,7 @@ pub fn score_single_clip(
     engine: &mut dyn TeacherEngine,
     cache: &mut TeacherCheckCache,
 ) -> Result<TeacherCheckRecord, TeacherError> {
-    let wav_path = profile_dir.join(&cap.audio_relpath);
-    let pcm = read_audio_16k_mono(&wav_path)
-        .map_err(|e| TeacherError::Format(format!("read WAV {}: {e}", wav_path.display())))?;
+    let pcm = verified_pcm(profile_dir, cap)?;
     let out = engine.transcribe_pcm16k(&pcm)?;
     let record = TeacherCheckRecord::from_inference(
         cap.utt_id.clone(),
@@ -164,6 +162,17 @@ pub fn run_queue_watch(
     }
 }
 
+fn cached(cache: &TeacherCheckCache, cap: &CaptureRecord, engine: &dyn TeacherEngine) -> bool {
+    cache.records().iter().any(|record| {
+        record.utt_id == cap.utt_id
+            && record.audio_sha256 == cap.audio_sha256
+            && record.model_id == engine.model_id()
+            && record.model_rev == engine.model_rev()
+            && record.precision == engine.precision().as_str()
+            && record.prompt_text == cap.spoken_text
+    })
+}
+
 fn drain_queue_unlocked(
     profile_dir: &Path,
     engines: &mut [Box<dyn TeacherEngine>],
@@ -172,25 +181,31 @@ fn drain_queue_unlocked(
     let mut summary = QueuePassSummary::default();
 
     loop {
-        let ledger = ProfileLedger::open(profile_dir)
-            .map_err(|e| TeacherError::Config(format!("open profile ledger: {e}")))?;
-        let mat = ledger
-            .materialize()
-            .map_err(|e| TeacherError::Config(format!("materialize ledger: {e}")))?;
+        let captures: Vec<_> = active_captures(profile_dir)?
+            .into_iter()
+            .filter(|cap| cap.split == DataSplit::Train)
+            .collect();
         let mut cache = TeacherCheckCache::open(profile_dir)?;
-        summary.active_clips = mat.captures.len();
+        summary.active_clips = captures.len();
 
         let total_jobs: usize = engines
             .iter()
-            .map(|e| cache.unscored_count(&mat.captures, e.model_id(), e.model_rev()))
+            .map(|e| {
+                captures
+                    .iter()
+                    .filter(|cap| !cached(&cache, cap, e.as_ref()))
+                    .count()
+            })
             .sum();
-        let total_possible = mat.captures.len().saturating_mul(engines.len());
+        let total_possible = captures.len().saturating_mul(engines.len());
         let completed_now = total_possible.saturating_sub(total_jobs);
 
         // Pick strictly ONE next (engine_idx, capture) job.
         let next_job = engines.iter().enumerate().find_map(|(ei, eng)| {
-            cache
-                .next_unscored_job(&mat.captures, eng.model_id(), eng.model_rev())
+            captures
+                .iter()
+                .rev()
+                .find(|cap| !cached(&cache, cap, eng.as_ref()))
                 .cloned()
                 .map(|cap| (ei, cap))
         });
@@ -198,7 +213,7 @@ fn drain_queue_unlocked(
         let Some((engine_idx, cap)) = next_job else {
             summary.skipped_cached = completed_now.saturating_sub(summary.newly_scored);
             summary.remaining = 0;
-            let _ = TeacherWorkerStatus {
+            TeacherWorkerStatus {
                 state: "idle".to_owned(),
                 active_utt_id: None,
                 queued_count: 0,
@@ -206,11 +221,11 @@ fn drain_queue_unlocked(
                 models: model_names.clone(),
                 updated_at_ms: now_ms(),
             }
-            .save(profile_dir);
+            .save(profile_dir)?;
             return Ok(summary);
         };
 
-        let _ = TeacherWorkerStatus {
+        TeacherWorkerStatus {
             state: "scoring".to_owned(),
             active_utt_id: Some(cap.utt_id.clone()),
             queued_count: total_jobs,
@@ -218,7 +233,7 @@ fn drain_queue_unlocked(
             models: model_names.clone(),
             updated_at_ms: now_ms(),
         }
-        .save(profile_dir);
+        .save(profile_dir)?;
 
         let eng = &mut *engines[engine_idx];
         match score_single_clip(profile_dir, &cap, eng, &mut cache) {
@@ -249,13 +264,15 @@ fn drain_queue_unlocked(
 
 /// Interactive CLI audio spot-check playback for flagged clips (`[p]lay [k]eep [w]ithdraw [q]uit`).
 pub fn spot_check_cli(profile_dir: &Path, verdict_filter: &str) -> Result<(), TeacherError> {
+    let _lock = WorkerLock::acquire(profile_dir)?;
+    let captures: Vec<_> = active_captures(profile_dir)?
+        .into_iter()
+        .filter(|cap| cap.split == DataSplit::Train)
+        .collect();
     let ledger = ProfileLedger::open(profile_dir)
         .map_err(|e| TeacherError::Config(format!("open ledger: {e}")))?;
-    let mat = ledger
-        .materialize()
-        .map_err(|e| TeacherError::Config(format!("materialize ledger: {e}")))?;
     let cache = TeacherCheckCache::open(profile_dir)?;
-    let rows = cache.ranked_recordings(&mat.captures);
+    let rows = cache.ranked_recordings(&captures);
 
     let filtered: Vec<_> = rows
         .into_iter()
@@ -300,7 +317,12 @@ pub fn spot_check_cli(profile_dir: &Path, verdict_filter: &str) -> Result<(), Te
                 c.min_token_prob * 100.0
             );
         }
-        let wav = profile_dir.join(&row.audio_relpath);
+        let cap = captures
+            .iter()
+            .find(|cap| cap.utt_id == row.utt_id)
+            .ok_or_else(|| TeacherError::Config("spot-check capture disappeared".into()))?;
+        verified_pcm(profile_dir, cap)?;
+        let wav = checked_path(profile_dir, Path::new(&row.audio_relpath))?;
         play_wav_blocking(&wav);
         loop {
             print!("  Action: [p]lay again  [k]eep  [w]ithdraw  [q]uit > ");
@@ -309,15 +331,22 @@ pub fn spot_check_cli(profile_dir: &Path, verdict_filter: &str) -> Result<(), Te
                 return Ok(());
             };
             match line.trim().to_ascii_lowercase().as_str() {
-                "p" | "" => play_wav_blocking(&wav),
+                "p" | "" => {
+                    verified_pcm(profile_dir, cap)?;
+                    play_wav_blocking(&wav);
+                }
                 "k" => break,
                 "w" => {
-                    let _ = mut_ledger.append_undo(
-                        &row.utt_id,
-                        &row.prompt_id,
-                        "teacher_spot_check_withdraw",
-                        now_ms(),
-                    );
+                    mut_ledger
+                        .append_undo(
+                            &row.utt_id,
+                            &row.prompt_id,
+                            "teacher_spot_check_withdraw",
+                            now_ms(),
+                        )
+                        .map_err(|error| {
+                            TeacherError::Config(format!("withdrawal was not saved: {error}"))
+                        })?;
                     println!("  -> Withdrawn {}", row.utt_id);
                     break;
                 }
