@@ -11,7 +11,7 @@ use super::cadence::UiTimings;
 use super::input::ui_thread_cpu_ns;
 use super::resource_state::{activity, percentile, sleep_detail};
 use super::scheduler::Scheduler;
-use super::session::{OrderedFinals, TapControl, Visual};
+use super::session::{Control, OrderedFinals, TapControl, Visual};
 use super::terminal::TerminalGuard;
 use super::tiers::{GovernorSample, ViewMode};
 use super::voice_exec;
@@ -20,6 +20,19 @@ use crate::args::TuiArgs;
 use crate::audio::AudioFormat;
 use crate::monitor::{HistoryLoader, Monitor, ResourceView, ENERGY_SCOPE};
 use crate::sleep::ModelState;
+
+pub(super) fn dispatch_voice_events(
+    fired: &[super::voice::VoiceCommandEvent],
+    app: &mut App,
+    schedule: &mut Scheduler,
+    history: &HistoryLoader,
+    terminal: &mut TerminalGuard,
+) {
+    for ev in fired {
+        voice_exec::execute_voice_event(ev, app, schedule, history, terminal);
+        schedule.mark_input_dirty();
+    }
+}
 
 pub(super) fn build_app(args: &TuiArgs, monitor: &Monitor) -> App {
     let mut app = App::new(
@@ -105,6 +118,7 @@ pub(super) struct LoopHousekeeping {
     pub quiet_since_ms: Option<u64>,
     pub last_voice_armed: bool,
     pub last_macro_fp: u64,
+    pub last_mouse_capture: bool,
 }
 
 impl LoopHousekeeping {
@@ -117,6 +131,7 @@ impl LoopHousekeeping {
             quiet_since_ms: None,
             last_voice_armed: false,
             last_macro_fp: 0,
+            last_mouse_capture: false,
         }
     }
 
@@ -129,6 +144,7 @@ impl LoopHousekeeping {
         history: &HistoryLoader,
         terminal: &mut TerminalGuard,
         tap_ctrl: &TapControl,
+        control_tx: &crossbeam_channel::Sender<Control>,
         ui_timings: &UiTimings,
     ) -> u64 {
         // Adaptive governor 500 ms observation tick.
@@ -221,6 +237,22 @@ impl LoopHousekeeping {
                     schedule.mark_input_dirty();
                 }
             }
+        }
+        // Auto-close `[s]` Recordings Review if user navigated away from `F7 Train`.
+        if app.train_scores.open && app.view != ViewMode::Train {
+            app.train_scores.close_view(now, None);
+        }
+        let (scores_dirty, pause_cmd) = app.train_scores.tick(app.train.as_ref(), now);
+        if scores_dirty {
+            schedule.mark_input_dirty();
+        }
+        if let Some(paused) = pause_cmd {
+            let _ = control_tx.try_send(Control::Pause(paused));
+        }
+        let want_mouse = app.view == ViewMode::Train && app.train_scores.open;
+        if want_mouse != self.last_mouse_capture {
+            self.last_mouse_capture = want_mouse;
+            terminal.set_mouse_capture(want_mouse);
         }
         if let Some(ev) = app.voice.on_tick(now) {
             voice_exec::execute_voice_event(&ev, app, schedule, history, terminal);

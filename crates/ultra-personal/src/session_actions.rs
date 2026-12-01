@@ -337,6 +337,59 @@ impl TrainSession {
         });
     }
 
+    /// Withdraw a specific committed recording by `utt_id` (used from `F7 Train` `[s]` Review).
+    pub fn withdraw_capture(
+        &mut self,
+        utt_id: &str,
+        reason: &str,
+        now_ms: u64,
+    ) -> Result<Option<CaptureRecord>, String> {
+        let mat = self.ledger.materialize().map_err(|e| e.to_string())?;
+        let Some(rec) = mat.captures.into_iter().find(|c| c.utt_id == utt_id) else {
+            return Ok(None);
+        };
+        self.ledger
+            .append_undo(&rec.utt_id, &rec.prompt_id, reason, now_ms)
+            .map_err(|e| e.to_string())?;
+        if let Some(c) = self.counts_by_rate.get_mut(&rec.rate.measured_bucket) {
+            *c = c.saturating_sub(1);
+        }
+        self.recent_saved.retain(|r| r.utt_id != utt_id);
+        self.last_notice = Some(TrainNotice {
+            text: format!("Withdrew recording {utt_id}"),
+            is_warn: false,
+        });
+        Ok(Some(rec))
+    }
+
+    /// Re-record a committed clip by `utt_id`: tombstones the old clip in `ledger.jsonl` and
+    /// restores that exact prompt directly onto the top of the `F7 Train` queue. The new take
+    /// commits with a fresh `(utt_id, audio_sha256)`, automatically marking it `UNSCORED (queued)`.
+    pub fn rerecord_capture(&mut self, utt_id: &str, now_ms: u64) -> Result<bool, String> {
+        let Some(rec) = self.withdraw_capture(utt_id, "rerecord_from_review", now_ms)? else {
+            return Ok(false);
+        };
+        let prompt = PromptItem::new(
+            rec.tier,
+            "rerecord",
+            rec.display_text,
+            rec.spoken_text,
+            Some(&rec.family_id),
+        );
+        self.scheduler.mark_uncompleted(&rec.prompt_id);
+        self.queue.retain(|p| p.id != prompt.id);
+        self.queue.push_front(prompt.clone());
+        self.attempt_id += 1;
+        self.live_partial.clear();
+        self.last_rejected = None;
+        self.prefix_tracker.reset(&prompt);
+        self.last_notice = Some(TrainNotice {
+            text: "Re-armed prompt for re-recording (will queue as UNSCORED)".into(),
+            is_warn: false,
+        });
+        Ok(true)
+    }
+
     /// Skip (`[j]` / `Right`): marks current top prompt skipped and promotes the next prompt.
     pub fn skip_top(&mut self, now_ms: u64) -> Result<(), String> {
         if let Some(top) = self.queue.pop_front() {

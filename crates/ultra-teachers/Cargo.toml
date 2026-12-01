@@ -1,0 +1,31 @@
+[package]
+name = "ultra-teachers"
+description = "Pure-Rust SafeTensors open-weight ASR teacher downloader, inference engine, one-time training-set sanity checker, and single-speaker personal WER benchmark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.89"
+
+[dependencies]
+ultra-core = { path = "../ultra-core" }
+ultra-engine = { path = "../ultra-engine", default-features = false }
+ultra-eval = { path = "../ultra-eval" }
+ultra-frontend = { path = "../ultra-frontend" }
+ultra-personal = { path = "../ultra-personal" }
+rustfft = "=6.4.1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ultra-teacher"
+path = "src/bin/ultra_teacher.rs"

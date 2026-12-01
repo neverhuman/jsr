@@ -178,6 +178,17 @@ impl TrainSession {
         &self.profile
     }
 
+    pub fn profile_dir(&self) -> &std::path::Path {
+        self.ledger.profile_dir()
+    }
+
+    pub fn active_captures(&self) -> Result<Vec<crate::ledger::CaptureRecord>, String> {
+        self.ledger
+            .materialize()
+            .map(|m| m.captures)
+            .map_err(|e| e.to_string())
+    }
+
     pub fn match_state(&self) -> &ProfileMatchState {
         &self.match_state
     }

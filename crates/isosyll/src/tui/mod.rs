@@ -18,6 +18,7 @@ mod terminal;
 pub mod theme;
 pub mod tiers;
 mod timeline;
+mod train_scores;
 mod visual;
 pub mod voice;
 mod voice_exec;
@@ -42,8 +43,8 @@ use app::{SourceState, UiEvent};
 use cadence::{UiTimings, VisualClock};
 use input::{control_for_outcome, handle_key, KeyOutcome};
 use loop_tick::{
-    apply_source_ready, build_app, complete_diagnostic_json, sample_diagnostic_json,
-    LoopHousekeeping,
+    apply_source_ready, build_app, complete_diagnostic_json, dispatch_voice_events,
+    sample_diagnostic_json, LoopHousekeeping,
 };
 use output::{create, diagnostic, startup};
 use resource_state::{activity, apply_resource, history_result};
@@ -219,6 +220,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 &history,
                 &mut terminal,
                 &tap_ctrl,
+                &control_tx,
                 &ui_timings,
             );
             let clock_now = start.elapsed();
@@ -280,6 +282,8 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 .train
                 .as_ref()
                 .is_some_and(|t| !t.pending_saves().is_empty())
+                || app.train_scores.open
+                || app.train_scores.resume_mic_at_ms.is_some()
                 || app.voice.has_pending_prefix()
                 || app.voice_choreo.is_active()
                 || app.snapshot_flash_until_ms.is_some()
@@ -323,6 +327,12 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         app.terminal_focused = false;
                         schedule.mark_input_dirty();
                     }
+                    Event::Mouse(mouse) if app.view == ViewMode::Train && app.train_scores.open => {
+                        if let Some(p) = train_scores::dispatch_mouse(&mut app, mouse) {
+                            let _ = control_tx.try_send(Control::Pause(p));
+                        }
+                        schedule.mark_input_dirty();
+                    }
                     Event::Resize(_, _) => schedule.mark_input_dirty(),
                     _ => {}
                 },
@@ -345,34 +355,14 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                                 }
                                 if app.voice.is_enabled() {
                                     let fired = app.voice.on_partial(*id, text, now);
-                                    for ev in &fired {
-                                        voice_exec::execute_voice_event(
-                                            ev,
-                                            &mut app,
-                                            &mut schedule,
-                                            &history,
-                                            &mut terminal,
-                                        );
-                                        schedule.mark_input_dirty();
-                                    }
+                                    dispatch_voice_events(&fired, &mut app, &mut schedule, &history, &mut terminal);
                                 }
                             }
-                            UiEvent::Endpoint {
-                                id, provisional, ..
-                            } => {
+                            UiEvent::Endpoint { id, provisional, .. } => {
                                 schedule.activity(now);
                                 if app.voice.is_enabled() {
                                     let fired = app.voice.on_endpoint(*id, provisional, now);
-                                    for ev in &fired {
-                                        voice_exec::execute_voice_event(
-                                            ev,
-                                            &mut app,
-                                            &mut schedule,
-                                            &history,
-                                            &mut terminal,
-                                        );
-                                        schedule.mark_input_dirty();
-                                    }
+                                    dispatch_voice_events(&fired, &mut app, &mut schedule, &history, &mut terminal);
                                 }
                             }
                             UiEvent::State(state) => { schedule.set_paused(*state == SourceState::Paused); schedule.mark_input_dirty(); }

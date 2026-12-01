@@ -331,3 +331,113 @@ fn train_pane_shows_endless_bank_badge_and_bank_cycle_key() {
         "missing cycled Questions badge"
     );
 }
+
+#[test]
+fn train_scores_view_ranks_issues_first_shows_unscored_and_rerecords_to_top() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ultra_personal::{TeacherCheckCache, TeacherCheckRecord};
+
+    let (_tmp, mut app) = fixture(false);
+    let base_text = plain(&snapshot(&app, 140, 32));
+    assert!(base_text.contains("[s] Scores"), "missing [s] Scores hint");
+
+    // Capture 2 clips and commit them to the profile ledger.
+    let mut recorded_prompts = Vec::new();
+    for i in 0..2u64 {
+        let train = app.train.as_mut().unwrap();
+        let top = train.top_prompt().unwrap().spoken_text.clone();
+        recorded_prompts.push(top.clone());
+        let sample_count = (top.split_whitespace().count() * 16_000 / 3).max(32_000);
+        let pcm = (0..sample_count)
+            .map(|s| ((s as f32 * std::f32::consts::TAU * 260.0 / 16_000.0).sin() * 8_000.0) as i16)
+            .collect();
+        train.mark_presented();
+        train
+            .on_segment_complete(&top, pcm, 6_000 + i * 2_000)
+            .unwrap();
+        assert_eq!(train.flush_pending(7_000 + i * 2_000).unwrap(), 1);
+    }
+
+    // Score only clip #2 with a severe misread; leave clip #1 unscored (in queue).
+    let (dir, active) = {
+        let train = app.train.as_ref().unwrap();
+        (
+            train.profile_dir().to_path_buf(),
+            train.active_captures().unwrap(),
+        )
+    };
+    assert!(active.len() >= 2);
+    let bad = active.last().unwrap();
+    let mut cache = TeacherCheckCache::open(&dir).unwrap();
+    cache
+        .append(TeacherCheckRecord::from_inference(
+            bad.utt_id.clone(),
+            bad.audio_sha256.clone(),
+            "thewhisper-large-v3-turbo",
+            "rev1",
+            "exact",
+            bad.spoken_text.clone(),
+            "completely wrong words spoken here",
+            false,
+            0.91,
+            0.80,
+            -0.09,
+            Some(0.02),
+            1.0,
+            Vec::new(),
+            45,
+            9_000,
+        ))
+        .unwrap();
+
+    // Open `[s]` Review and verify worst issue ranks #0, unscored ranks #1.
+    let train = app.train.as_ref().unwrap();
+    let _ = app.train_scores.open_view(train, 10_000);
+    assert!(app.train_scores.open);
+    assert_eq!(app.train_scores.rows[0].utt_id, bad.utt_id);
+    assert!(app.train_scores.rows[0].verdict.needs_spot_check());
+    assert!(!app.train_scores.rows[1].is_scored);
+
+    let buf = snapshot(&app, 140, 32);
+    let rendered = plain(&buf);
+    assert!(rendered.contains("RECORDINGS & TEACHER SCORES"));
+    assert!(rendered.contains("MISREAD/CORR"));
+    assert!(rendered.contains("UNSCORED (Q)"));
+
+    // Mouse-click row #1 hitbox selects row #1 cleanly.
+    let row1_rect = app
+        .train_scores
+        .hitboxes
+        .borrow()
+        .rows
+        .iter()
+        .find(|(idx, _)| *idx == 1)
+        .unwrap()
+        .1;
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: row1_rect.x + 2,
+        row: row1_rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    let _ = crate::tui::train_scores::dispatch_mouse(&mut app, click);
+    assert_eq!(app.train_scores.selected, 1);
+
+    // Select row #0 (the bad clip) and trigger Re-Record -> restores exact prompt to top & closes review!
+    app.train_scores.selected = 0;
+    let bad_prompt = bad.display_text.clone();
+    let action = app
+        .train_scores
+        .trigger_rerecord(app.train.as_mut().unwrap(), 11_000);
+    let _ = crate::tui::train_scores::apply_score_action(&mut app, action);
+    assert!(!app.train_scores.open);
+    assert_eq!(
+        app.train
+            .as_ref()
+            .unwrap()
+            .top_prompt()
+            .unwrap()
+            .display_text,
+        bad_prompt
+    );
+}

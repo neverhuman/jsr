@@ -8,6 +8,7 @@ mod file;
 mod linux_pipe;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod playback;
 #[cfg(any(target_os = "macos", test))]
 mod queue;
 

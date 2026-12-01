@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{DisableFocusChange, EnableFocusChange};
+use crossterm::event::{
+    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, BeginSynchronizedUpdate, EndSynchronizedUpdate,
@@ -49,6 +51,7 @@ fn restore(restored: &AtomicBool) {
     let _ = execute!(
         io::stdout(),
         EndSynchronizedUpdate,
+        DisableMouseCapture,
         DisableFocusChange,
         Show,
         LeaveAlternateScreen
@@ -60,6 +63,7 @@ pub struct TerminalGuard {
     previous_hook: Option<PanicHook>,
     restored: Arc<AtomicBool>,
     bytes_written: Arc<AtomicU64>,
+    mouse_captured: bool,
 }
 
 impl TerminalGuard {
@@ -97,7 +101,21 @@ impl TerminalGuard {
             previous_hook: Some(previous_hook),
             restored,
             bytes_written,
+            mouse_captured: false,
         })
+    }
+
+    /// Scoped mouse capture toggle (enabled ONLY inside `F7 Train` `[s]` Recordings Review).
+    pub fn set_mouse_capture(&mut self, enable: bool) {
+        if self.mouse_captured == enable {
+            return;
+        }
+        self.mouse_captured = enable;
+        if enable {
+            let _ = execute!(self.terminal.backend_mut(), EnableMouseCapture);
+        } else {
+            let _ = execute!(self.terminal.backend_mut(), DisableMouseCapture);
+        }
     }
 
     pub fn terminal_mut(&mut self) -> &mut Terminal<CrosstermBackend<CountingStdout>> {

@@ -14,6 +14,7 @@ pub mod matcher;
 pub mod profile;
 pub mod rate;
 pub mod session;
+pub mod teacher_cache;
 pub mod text;
 
 pub use bank::{
@@ -38,6 +39,10 @@ pub use rate::{
     ENCODER_FRAME_HZ, SAMPLE_RATE_HZ,
 };
 pub use session::{RecentSavedItem, TrainNotice, TrainSession};
+pub use teacher_cache::{
+    classify_single, RecordingReviewRow, SanityVerdict, TeacherCheckCache, TeacherCheckKey,
+    TeacherCheckRecord, TeacherWordScore, TeacherWorkerStatus, TEACHER_CHECK_SCHEMA,
+};
 pub use text::{
     align_words, char_edit_distance, char_similarity, estimate_bpe500_tokens, estimate_syllables,
     estimate_word_syllables, normalise_text, normalise_words, sha256_hex, WordAlignment, WordEdits,
