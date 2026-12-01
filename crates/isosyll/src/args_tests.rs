@@ -146,6 +146,10 @@ fn tui_defaults_and_all_options() {
     assert!(p("tui --visuals=bogus").is_err());
     assert!(p("tui --theme=bogus").is_err());
     assert!(p("tui --colormap=bogus").is_err());
+    let Ok(Command::Tui(no_l)) = p("tui --no-learn") else {
+        panic!("no-learn flag");
+    };
+    assert!(no_l.no_learn && !no_l.learn);
 }
 
 #[test]
@@ -204,6 +208,17 @@ fn tui_train_and_personal_subcommands_parse() {
 
     assert!(p("tui --undo-window-ms 500").is_err());
     assert!(p("tui --rate invalid").is_err());
+
+    let Ok(Command::Tui(l)) = p(
+        "tui --learn --teacher-model musci-qwen3-asr --teacher-models-dir /tmp/models --no-auto-pull --allow-noncommercial",
+    ) else {
+        panic!("expected tui --learn command")
+    };
+    assert!(l.learn);
+    assert_eq!(l.teacher_model.as_deref(), Some("musci-qwen3-asr"));
+    assert_eq!(l.teacher_models_dir, Some(PathBuf::from("/tmp/models")));
+    assert!(l.no_auto_pull);
+    assert!(l.allow_noncommercial);
 
     assert!(matches!(
         p("personal profiles --json"),

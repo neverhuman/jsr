@@ -216,6 +216,17 @@ pub fn download_model(
     allow_noncommercial: bool,
     token: Option<&str>,
 ) -> Result<PathBuf, TeacherError> {
+    download_model_with_progress(spec, models_dir, allow_noncommercial, token, &mut |_| {})
+}
+
+/// Download and verify a registered leaderboard model, reporting per-file progress messages.
+pub fn download_model_with_progress(
+    spec: &TeacherModelSpec,
+    models_dir: &Path,
+    allow_noncommercial: bool,
+    token: Option<&str>,
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<PathBuf, TeacherError> {
     ensure_outside_git_repo(models_dir)?;
     if !spec.commercial_ok && !allow_noncommercial {
         return Err(TeacherError::License(format!(
@@ -276,13 +287,21 @@ pub fn download_model(
     fs::create_dir_all(&dest_dir)?;
 
     let mut manifest = BTreeMap::new();
-    for rel in &files_to_fetch {
+    let total = files_to_fetch.len();
+    for (idx, rel) in files_to_fetch.iter().enumerate() {
         let target = dest_dir.join(rel);
         if !target.is_file() {
             let url = format!(
                 "https://huggingface.co/{}/resolve/{}/{}",
                 spec.repo_id, rev, rel
             );
+            on_progress(&format!(
+                "Pulling {}/{}: {} ({:.2} GiB)…",
+                idx + 1,
+                total,
+                rel,
+                spec.approx_gib
+            ));
             eprintln!(
                 "[ultra-teacher] downloading {} -> {}",
                 rel,
@@ -294,6 +313,10 @@ pub fn download_model(
         manifest.insert(rel.clone(), digest);
     }
 
+    on_progress(&format!(
+        "Verifying SafeTensors headers for {}…",
+        spec.alias
+    ));
     // Validate SafeTensors headers immediately so broken downloads fail loud & early.
     let store = SafeTensorsStore::open(&dest_dir)?;
     eprintln!(

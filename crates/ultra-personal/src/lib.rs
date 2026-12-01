@@ -10,6 +10,7 @@
 pub mod bank;
 pub mod bank_gen;
 pub mod ledger;
+pub mod live_inbox;
 pub mod matcher;
 pub mod profile;
 pub mod rate;
@@ -25,6 +26,12 @@ pub use bank_gen::{PromptCategory, PromptGenerator};
 pub use ledger::{
     CaptureRecord, LedgerEntry, LedgerError, LedgerPayload, MaterializedDataset, ProfileLedger,
     SnapshotSummary,
+};
+pub use live_inbox::{
+    evaluate_agreement, AgreementConfig, AgreementOutcome, DecidedBy, LiveClipCapture,
+    LiveClipDecision, LiveClipState, LiveClipSummary, LiveInboxCounts, LiveInboxEvent,
+    LiveInboxRow, LiveInboxStore, LiveTeacherScore, LiveWorkerStatus, LIVE_INBOX_SCHEMA,
+    LIVE_SCORE_SCHEMA,
 };
 pub use matcher::{
     clipping_fraction, evaluate_attempt, MatchDecision, MatcherConfig, PendingSave,

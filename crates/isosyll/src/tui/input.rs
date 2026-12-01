@@ -39,6 +39,9 @@ pub(super) fn handle_key(
         return Ok(super::train_scores::dispatch_key(app, key)
             .map_or(KeyOutcome::Continue, KeyOutcome::Pause));
     }
+    if let Some(outcome) = super::live_learn::dispatch_live_learn_key(key, app) {
+        return Ok(outcome);
+    }
     if key.code == KeyCode::Esc {
         if app.help {
             app.help = false;

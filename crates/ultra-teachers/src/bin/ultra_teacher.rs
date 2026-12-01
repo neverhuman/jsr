@@ -43,10 +43,12 @@ fn run() -> Result<(), TeacherError> {
     match args[0].as_str() {
         "list" => cmd_list(&args[1..]),
         "download" => cmd_download(&args[1..]),
+        "ensure-model" => ultra_teachers::live_queue_cli::cmd_ensure_model(&args[1..]),
         "verify-model" => cmd_verify_model(&args[1..]),
         "convert" => cmd_convert(&args[1..]),
         "transcribe" => cmd_transcribe(&args[1..]),
         "queue" => cmd_queue(&args[1..], false),
+        "live-queue" => ultra_teachers::live_queue_cli::cmd_live_queue(&args[1..]),
         "check" => cmd_queue(&args[1..], true),
         "spot-check" => cmd_spot_check(&args[1..]),
         "benchmark" => cmd_benchmark(&args[1..]),
@@ -432,10 +434,12 @@ fn print_usage() {
          Commands:\n\
            list [--models-dir DIR] [--json]\n\
            download <alias> [--models-dir DIR] [--allow-noncommercial] [--hf-token-file PATH]\n\
+           ensure-model [alias] [--models-dir DIR] [--no-auto-pull] [--allow-noncommercial] [--inventory] [--json]\n\
            verify-model <alias> [--models-dir DIR]\n\
            convert <src_dir> --out <dst.safetensors> [--dtype bf16|f32]\n\
            transcribe <wav> --model <alias> [--precision exact|int8] [--threads N]\n\
            queue --profile <dir> --model <alias[,...]> [--precision exact|int8] [--watch] [--poll-ms 1500]\n\
+           live-queue --profile <dir> [--model <alias[,...]>] [--precision int8|exact] [--watch] [--no-auto-pull] [--idle-exit-sec 120]\n\
            check --profile <dir> --model <alias[,...]> [--precision exact|int8]\n\
            spot-check --profile <dir> [--verdict misread|listen|all]\n\
            benchmark --profile <dir> --models <alias[,...]> [--isosyll-model DIR] [--split dev|seal|held-out|all] [--allow-sealed-evaluation]\n\

@@ -113,6 +113,7 @@ pub struct ProfileLedger {
     ledger_path: PathBuf,
     last_seq: u64,
     last_sha256: String,
+    last_file_len: u64,
 }
 
 impl ProfileLedger {
@@ -121,12 +122,31 @@ impl ProfileLedger {
         fs::create_dir_all(profile_dir.join("audio").join("pcm16k"))?;
         fs::create_dir_all(profile_dir.join("snapshots"))?;
         let ledger_path = profile_dir.join("ledger.jsonl");
+        let mut ledger = Self {
+            profile_dir,
+            ledger_path,
+            last_seq: 0,
+            last_sha256: "0".repeat(64),
+            last_file_len: 0,
+        };
+        ledger.sync_from_disk()?;
+        Ok(ledger)
+    }
 
+    /// Re-synchronize `last_seq`/`last_sha256` if another handle appended to `ledger.jsonl`.
+    pub fn sync_from_disk(&mut self) -> Result<(), LedgerError> {
+        let disk_len = match fs::metadata(&self.ledger_path) {
+            Ok(meta) => meta.len(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(err) => return Err(LedgerError::Io(err)),
+        };
+        if disk_len == self.last_file_len && (disk_len > 0 || self.last_seq == 0) {
+            return Ok(());
+        }
         let mut last_seq = 0u64;
         let mut last_sha256 = "0".repeat(64);
-
-        if ledger_path.exists() {
-            let content = fs::read_to_string(&ledger_path)?;
+        if disk_len > 0 {
+            let content = fs::read_to_string(&self.ledger_path)?;
             for (idx, line) in content.lines().enumerate() {
                 if line.trim().is_empty() {
                     continue;
@@ -143,13 +163,10 @@ impl ProfileLedger {
                 last_sha256 = entry.entry_sha256;
             }
         }
-
-        Ok(Self {
-            profile_dir,
-            ledger_path,
-            last_seq,
-            last_sha256,
-        })
+        self.last_seq = last_seq;
+        self.last_sha256 = last_sha256;
+        self.last_file_len = disk_len;
+        Ok(())
     }
 
     pub fn profile_dir(&self) -> &Path {
@@ -242,6 +259,7 @@ impl ProfileLedger {
     }
 
     pub fn append(&mut self, payload: LedgerPayload) -> Result<(), LedgerError> {
+        self.sync_from_disk()?;
         let seq = self.last_seq + 1;
         let prev_sha256 = self.last_sha256.clone();
         let payload_bytes = serde_json::to_vec(&payload)?;
@@ -271,6 +289,7 @@ impl ProfileLedger {
 
         self.last_seq = seq;
         self.last_sha256 = entry_sha256;
+        self.last_file_len = file.metadata()?.len();
         Ok(())
     }
 
@@ -431,59 +450,5 @@ pub struct SnapshotSummary {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::bank::PromptItem;
-    use crate::rate::measure_rate;
-
-    #[test]
-    fn ledger_commits_wav_verifies_hash_chain_and_honors_undo_tombstones() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut ledger = ProfileLedger::open(tmp.path()).unwrap();
-        let p = PromptItem::new(
-            PromptTier::CorePhonetic,
-            "test",
-            "Fresh coffee steamed beside the keyboard.",
-            "Fresh coffee steamed beside the keyboard.",
-            None,
-        );
-        let pcm: Vec<i16> = (0..32_000).map(|i| ((i % 200) as i16) * 60).collect();
-        let rate = measure_rate(&p.spoken_text, &pcm);
-        let pending = PendingSave {
-            attempt_id: 7,
-            prompt: p.clone(),
-            live_hyp: "fresh coffee steamed beside the keyboard".into(),
-            final_hyp: None,
-            pcm_16k: pcm,
-            word_sim: 1.0,
-            char_sim: 1.0,
-            rate,
-            target_rate: RateBucket::Normal,
-            high_value_error: false,
-            acoustic_drift: false,
-            note: "clean".into(),
-            captured_at_ms: 1_000,
-            commit_deadline_ms: 5_000,
-        };
-
-        let rec = ledger
-            .commit_pending(&pending, "sess_1", "ben--mic", "abc123", 5_000)
-            .unwrap();
-        assert!(tmp.path().join(&rec.audio_relpath).is_file());
-
-        // Reopen verifies hash chain cleanly.
-        let mut reopened = ProfileLedger::open(tmp.path()).unwrap();
-        assert_eq!(reopened.materialize().unwrap().captures.len(), 1);
-
-        // Export snapshot produces meta.jsonl + split TSVs.
-        let snap = reopened.export_snapshot("snap_001").unwrap();
-        assert_eq!(snap.total_captures, 1);
-        assert!(snap.snapshot_dir.join("meta.jsonl").is_file());
-
-        // Tombstone Undo removes from active materialized dataset without mutating history.
-        reopened
-            .append_undo(&rec.utt_id, &rec.prompt_id, "user_undo", 6_000)
-            .unwrap();
-        assert_eq!(reopened.materialize().unwrap().captures.len(), 0);
-    }
-}
+#[path = "ledger_tests.rs"]
+mod tests;
