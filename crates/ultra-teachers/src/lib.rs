@@ -12,6 +12,8 @@ pub mod download;
 pub mod infer;
 pub mod math;
 pub mod mel;
+pub mod model_identity;
+pub mod profile_input;
 pub mod registry;
 pub mod safetensors_io;
 pub mod sanity;

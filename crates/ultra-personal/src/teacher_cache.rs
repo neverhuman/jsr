@@ -4,8 +4,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +14,9 @@ use crate::rate::RateBucket;
 use crate::text::{align_words, char_similarity, normalise_words};
 
 pub const TEACHER_CHECK_SCHEMA: &str = "ultra.teacher-check/v1";
+
+#[path = "teacher_cache_io.rs"]
+mod io;
 
 /// Exact content-addressed cache key ensuring every clip is checked ONCE per teacher revision.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -280,21 +282,8 @@ pub struct TeacherCheckCache {
 impl TeacherCheckCache {
     pub fn open(profile_dir: &Path) -> Result<Self, std::io::Error> {
         let path = profile_dir.join("teacher_checks.jsonl");
-        let mut records = Vec::new();
-        let mut keys = BTreeSet::new();
-        if path.is_file() {
-            let raw = fs::read_to_string(&path)?;
-            for line in raw.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if let Ok(rec) = serde_json::from_str::<TeacherCheckRecord>(trimmed) {
-                    keys.insert(rec.key());
-                    records.push(rec);
-                }
-            }
-        }
+        let records = io::read_records(&path)?;
+        let keys = records.iter().map(TeacherCheckRecord::key).collect();
         Ok(Self {
             path,
             records,
@@ -329,20 +318,9 @@ impl TeacherCheckCache {
 
     /// Persist a newly computed teacher check atomically with `fsync`.
     pub fn append(&mut self, record: TeacherCheckRecord) -> Result<(), std::io::Error> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let mut line = serde_json::to_string(&record)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        line.push('\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        file.write_all(line.as_bytes())?;
-        file.sync_all()?;
-        self.keys.insert(record.key());
-        self.records.push(record);
+        let records = io::append_record(&self.path, &record)?;
+        self.keys = records.iter().map(TeacherCheckRecord::key).collect();
+        self.records = records;
         Ok(())
     }
 
@@ -462,19 +440,34 @@ fn summarize_checks(
         .map(|c| c.min_token_prob)
         .fold(1.0_f32, f32::min);
     let mean_prob = checks.iter().map(|c| c.mean_token_prob).sum::<f32>() / (checks.len() as f32);
-    let inter = if checks.len() >= 2 {
-        let a = normalise_words(&checks[0].teacher_hyp);
-        let b = normalise_words(&checks[1].teacher_hyp);
-        Some(align_words(&a, &b).edits.wer())
-    } else {
-        None
-    };
+    // Revisions, precisions and duplicate cache rows from one model are not
+    // independent teachers. The latest row is its representative for consensus.
+    let mut models = BTreeMap::<&str, &TeacherCheckRecord>::new();
+    for check in checks {
+        let previous = models.entry(&check.model_id).or_insert(check);
+        if check.checked_at_ms >= previous.checked_at_ms {
+            *previous = check;
+        }
+    }
+    let independent: Vec<_> = models.into_values().collect();
+    let mut inter = None::<f64>;
+    for (index, first) in independent.iter().enumerate() {
+        for second in independent.iter().skip(index + 1) {
+            let a = normalise_words(&first.teacher_hyp);
+            let b = normalise_words(&second.teacher_hyp);
+            let wer = align_words(&a, &b)
+                .edits
+                .wer()
+                .max(align_words(&b, &a).edits.wer());
+            inter = Some(inter.map_or(wer, |previous| previous.max(wer)));
+        }
+    }
     let mut verdict = checks
         .iter()
         .map(|c| c.verdict)
         .min_by_key(|v| v.urgency_rank())
         .unwrap_or(SanityVerdict::Pass);
-    if inter.is_some_and(|w| w < 0.05) && checks.iter().all(|c| c.wer_vs_prompt >= 0.15) {
+    if inter.is_some_and(|w| w < 0.05) && independent.iter().all(|c| c.wer_vs_prompt >= 0.15) {
         verdict = SanityVerdict::ConsensusMisread;
     }
     (

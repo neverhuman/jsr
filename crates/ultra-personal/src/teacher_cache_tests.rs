@@ -203,3 +203,239 @@ fn ranked_recordings_places_consensus_misread_then_needs_listen_then_unscored_th
         ]
     );
 }
+
+fn scored_record(
+    model: &str,
+    revision: &str,
+    precision: &str,
+    hypothesis: &str,
+    at: u64,
+) -> TeacherCheckRecord {
+    TeacherCheckRecord::from_inference(
+        "u1",
+        "sha1",
+        model,
+        revision,
+        precision,
+        "Did he say fifteen frames today?",
+        hypothesis,
+        false,
+        0.96,
+        0.9,
+        -0.04,
+        Some(0.01),
+        1.0,
+        vec![],
+        20,
+        at,
+    )
+}
+
+#[test]
+fn malformed_truncated_and_unknown_schema_cache_rows_are_refused_without_changes() {
+    for failure in 0..4 {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("teacher_checks.jsonl");
+        let mut record = scored_record(
+            "teacher",
+            "r1",
+            "exact",
+            "Did he say fifty frames today?",
+            1,
+        );
+        if failure == 3 {
+            record.schema = "ultra.teacher-check/v999".into();
+        }
+        let line = serde_json::to_string(&record).unwrap();
+        let bytes = match failure {
+            0 => format!("{line}\nnot JSON\n{line}\n"),
+            1 => format!("{line}\n{{\"schema\":"),
+            2 => line,
+            _ => format!("{line}\n"),
+        }
+        .into_bytes();
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(
+            TeacherCheckCache::open(tmp.path()).is_err(),
+            "failure={failure}"
+        );
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn missing_cache_open_is_read_only_and_append_revalidates_stale_handles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("not-created");
+    assert!(TeacherCheckCache::open(&missing)
+        .unwrap()
+        .records()
+        .is_empty());
+    assert!(!missing.exists());
+    let mut first = TeacherCheckCache::open(tmp.path()).unwrap();
+    let mut second = TeacherCheckCache::open(tmp.path()).unwrap();
+    assert!(!first.path().exists());
+    let record = scored_record(
+        "first",
+        "r1",
+        "exact",
+        "Did he say fifteen frames today?",
+        1,
+    );
+    first.append(record.clone()).unwrap();
+    second
+        .append(scored_record(
+            "second",
+            "r1",
+            "int8",
+            "Did he say fifty frames today?",
+            2,
+        ))
+        .unwrap();
+    assert_eq!(
+        second.records().len(),
+        2,
+        "stale writer refreshes complete durable cache"
+    );
+    assert_eq!(
+        TeacherCheckCache::open(tmp.path()).unwrap().records().len(),
+        2
+    );
+    let corrupt = b"retained partial row";
+    std::fs::write(first.path(), corrupt).unwrap();
+    assert!(first.append(record).is_err());
+    assert_eq!(std::fs::read(first.path()).unwrap(), corrupt);
+    assert_eq!(
+        first.records().len(),
+        1,
+        "failed append does not acknowledge new state"
+    );
+}
+
+#[test]
+fn invalid_append_is_rejected_before_creating_a_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cache = TeacherCheckCache::open(tmp.path()).unwrap();
+    let mut record = scored_record(
+        "teacher",
+        "r1",
+        "exact",
+        "Did he say fifteen frames today?",
+        1,
+    );
+    record.schema = "unsupported".into();
+    assert!(cache.append(record).is_err());
+    assert!(!cache.path().exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn private_append_respects_writer_lock_and_refuses_cache_or_parent_symlinks() {
+    use std::fs::{File, Permissions};
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cache = TeacherCheckCache::open(tmp.path()).unwrap();
+    let record = scored_record(
+        "teacher",
+        "r1",
+        "exact",
+        "Did he say fifteen frames today?",
+        1,
+    );
+    cache.append(record.clone()).unwrap();
+    assert_eq!(
+        std::fs::metadata(cache.path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    std::fs::set_permissions(cache.path(), Permissions::from_mode(0o644)).unwrap();
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .open(cache.path())
+        .unwrap();
+    lock.try_lock().unwrap();
+    let before = std::fs::read(cache.path()).unwrap();
+    let error = cache.append(record.clone()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(std::fs::read(cache.path()).unwrap(), before);
+    drop(lock);
+    cache.append(record.clone()).unwrap();
+    assert_eq!(
+        std::fs::metadata(cache.path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let outside = tmp.path().join("outside.jsonl");
+    std::fs::rename(cache.path(), &outside).unwrap();
+    let before = std::fs::read(&outside).unwrap();
+    symlink(&outside, cache.path()).unwrap();
+    assert!(TeacherCheckCache::open(tmp.path()).is_err());
+    assert!(cache.append(record).is_err());
+    assert_eq!(std::fs::read(&outside).unwrap(), before);
+    let linked = tmp.path().join("linked-profile");
+    symlink(tmp.path(), &linked).unwrap();
+    assert!(TeacherCheckCache::open(&linked).is_err());
+}
+
+#[test]
+fn one_model_in_multiple_precisions_or_revisions_is_not_independent_consensus() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cache = TeacherCheckCache::open(tmp.path()).unwrap();
+    for (revision, precision, at) in [("r1", "exact", 1), ("r1", "int8", 2), ("r2", "exact", 3)] {
+        cache
+            .append(scored_record(
+                "same-teacher",
+                revision,
+                precision,
+                "Did he say fifty frames today?",
+                at,
+            ))
+            .unwrap();
+    }
+    let capture = fake_capture("u1", "sha1", "Did he say fifteen frames today?", 100);
+    let row = cache.ranked_recordings(&[capture]).pop().unwrap();
+    assert_eq!(row.checks.len(), 3);
+    assert_ne!(row.verdict, SanityVerdict::ConsensusMisread);
+    assert_eq!(row.inter_teacher_wer, None);
+}
+
+#[test]
+fn consensus_requires_every_independent_teacher_pair_to_agree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cache = TeacherCheckCache::open(tmp.path()).unwrap();
+    let capture = fake_capture("u1", "sha1", "Did he say fifteen frames today?", 100);
+    for model in ["first", "second"] {
+        cache
+            .append(scored_record(
+                model,
+                "r1",
+                "exact",
+                "Did he say fifty frames today?",
+                1,
+            ))
+            .unwrap();
+    }
+    assert_eq!(
+        cache.ranked_recordings(std::slice::from_ref(&capture))[0].verdict,
+        SanityVerdict::ConsensusMisread
+    );
+    cache
+        .append(scored_record(
+            "third",
+            "r1",
+            "exact",
+            "A different recording was heard instead.",
+            2,
+        ))
+        .unwrap();
+    let row = cache.ranked_recordings(&[capture]).pop().unwrap();
+    assert_ne!(row.verdict, SanityVerdict::ConsensusMisread);
+    assert!(row.inter_teacher_wer.unwrap() >= 0.05);
+}

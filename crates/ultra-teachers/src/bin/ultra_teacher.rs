@@ -10,11 +10,11 @@ use std::process::ExitCode;
 
 use ultra_frontend::read_audio_16k_mono;
 use ultra_teachers::benchmark::{format_markdown_report, run_personal_benchmark, BenchmarkSplit};
-use ultra_teachers::download::{
-    download_model, locate_downloaded_model, resolve_hf_token, DownloadedModelMeta,
-};
+use ultra_teachers::download::{download_model, locate_downloaded_model, resolve_hf_token};
 use ultra_teachers::infer::{load_teacher_engine, TeacherEngine};
 use ultra_teachers::math::PrecisionMode;
+use ultra_teachers::model_identity::verify_downloaded_model;
+use ultra_teachers::profile_input::validate_native_profile;
 use ultra_teachers::registry::{
     lookup_model, resolve_models_dir, TeacherModelSpec, LEADERBOARD_MODELS,
 };
@@ -43,6 +43,7 @@ fn run() -> Result<(), TeacherError> {
     match args[0].as_str() {
         "list" => cmd_list(&args[1..]),
         "download" => cmd_download(&args[1..]),
+        "verify-model" => cmd_verify_model(&args[1..]),
         "convert" => cmd_convert(&args[1..]),
         "transcribe" => cmd_transcribe(&args[1..]),
         "queue" => cmd_queue(&args[1..], false),
@@ -132,6 +133,28 @@ fn cmd_download(args: &[String]) -> Result<(), TeacherError> {
     Ok(())
 }
 
+fn cmd_verify_model(args: &[String]) -> Result<(), TeacherError> {
+    let alias = args
+        .first()
+        .filter(|s| !s.starts_with('-'))
+        .ok_or_else(|| {
+            TeacherError::Config(
+                "usage: ultra-teacher verify-model <alias> [--models-dir DIR]".into(),
+            )
+        })?;
+    validate_flags(&args[1..], &["--models-dir"], &[])?;
+    let spec = resolve_spec(alias)?;
+    let root = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
+    let dir = locate_downloaded_model(spec, &root)
+        .ok_or_else(|| TeacherError::Config("model not downloaded".into()))?;
+    let meta = verify_downloaded_model(spec, &dir)?;
+    println!(
+        "{}",
+        serde_json::json!({"verified":true,"alias":meta.alias,"revision":meta.revision,"files":meta.files.len(),"directory":dir})
+    );
+    Ok(())
+}
+
 fn cmd_convert(args: &[String]) -> Result<(), TeacherError> {
     let src = args
         .first()
@@ -173,7 +196,7 @@ fn cmd_transcribe(args: &[String]) -> Result<(), TeacherError> {
     let alias = flag_str(args, "--model").unwrap_or_else(|| "thewhisper-large-v3-turbo".into());
     let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
     let precision = parse_precision(flag_str(args, "--precision").as_deref())?;
-    let threads = parse_threads(args);
+    let threads = parse_threads(args)?;
 
     let mut engine = load_engine_by_alias(&alias, &models_dir, precision, threads)?;
     let pcm = read_audio_16k_mono(&wav)
@@ -205,6 +228,19 @@ fn cmd_transcribe(args: &[String]) -> Result<(), TeacherError> {
 }
 
 fn cmd_queue(args: &[String], force_once: bool) -> Result<(), TeacherError> {
+    validate_flags(
+        args,
+        &[
+            "--profile",
+            "--model",
+            "--models",
+            "--models-dir",
+            "--precision",
+            "--threads",
+            "--poll-ms",
+        ],
+        &["--watch"],
+    )?;
     let profile = flag_path(args, "--profile")
         .ok_or_else(|| TeacherError::Config("missing required --profile <profile_dir>".into()))?;
     let models_csv = flag_str(args, "--model")
@@ -212,11 +248,17 @@ fn cmd_queue(args: &[String], force_once: bool) -> Result<(), TeacherError> {
         .unwrap_or_else(|| "thewhisper-large-v3-turbo".into());
     let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
     let precision = parse_precision(flag_str(args, "--precision").as_deref())?;
-    let threads = parse_threads(args);
+    let threads = parse_threads(args)?;
     let watch = !force_once && has_flag(args, "--watch");
-    let poll_ms = flag_str(args, "--poll-ms")
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(1500);
+    let poll_ms = match flag_str(args, "--poll-ms") {
+        Some(value) => value
+            .parse::<u64>()
+            .ok()
+            .filter(|n| (200..=60_000).contains(n))
+            .ok_or_else(|| TeacherError::Config("--poll-ms must be 200..60000".into()))?,
+        None => 1500,
+    };
+    validate_native_profile(&profile)?;
 
     let mut engines = load_engines_csv(&models_csv, &models_dir, precision, threads)?;
     let summary = if watch {
@@ -245,16 +287,38 @@ fn cmd_spot_check(args: &[String]) -> Result<(), TeacherError> {
 }
 
 fn cmd_benchmark(args: &[String]) -> Result<(), TeacherError> {
+    validate_flags(
+        args,
+        &[
+            "--profile",
+            "--model",
+            "--models",
+            "--models-dir",
+            "--precision",
+            "--threads",
+            "--split",
+            "--isosyll-model",
+        ],
+        &["--allow-sealed-evaluation"],
+    )?;
     let profile = flag_path(args, "--profile")
         .ok_or_else(|| TeacherError::Config("missing required --profile <profile_dir>".into()))?;
     let models_csv = flag_str(args, "--models")
         .or_else(|| flag_str(args, "--model"))
         .unwrap_or_else(|| "thewhisper-large-v3-turbo".into());
-    let split = BenchmarkSplit::parse(flag_str(args, "--split").as_deref().unwrap_or("held-out"))?;
+    let split = BenchmarkSplit::parse(flag_str(args, "--split").as_deref().unwrap_or("dev"))?;
+    if matches!(
+        split,
+        BenchmarkSplit::Seal | BenchmarkSplit::HeldOut | BenchmarkSplit::All
+    ) && !has_flag(args, "--allow-sealed-evaluation")
+    {
+        return Err(TeacherError::Config("seal/held-out/all requires explicit --allow-sealed-evaluation; use --split dev during development".into()));
+    }
+    validate_native_profile(&profile)?;
     let isosyll_dir = flag_path(args, "--isosyll-model");
     let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
     let precision = parse_precision(flag_str(args, "--precision").as_deref())?;
-    let threads = parse_threads(args);
+    let threads = parse_threads(args)?;
 
     let mut engines = load_engines_csv(&models_csv, &models_dir, precision, threads)?;
     let (report, md_path, json_path) =
@@ -296,8 +360,7 @@ fn load_engine_by_alias(
             spec.alias
         ))
     })?;
-    let meta_raw = std::fs::read_to_string(model_dir.join("model_meta.json"))?;
-    let meta: DownloadedModelMeta = serde_json::from_str(&meta_raw)?;
+    let meta = verify_downloaded_model(spec, &model_dir)?;
     load_teacher_engine(spec, &model_dir, &meta.revision, precision, threads)
 }
 
@@ -315,15 +378,39 @@ fn parse_precision(s: Option<&str>) -> Result<PrecisionMode, TeacherError> {
     }
 }
 
-fn parse_threads(args: &[String]) -> usize {
-    flag_str(args, "--threads")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(|n| n.get().min(16))
-                .unwrap_or(4)
-        })
-        .max(1)
+fn parse_threads(args: &[String]) -> Result<usize, TeacherError> {
+    match flag_str(args, "--threads") {
+        Some(value) => value
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=128).contains(n))
+            .ok_or_else(|| TeacherError::Config("--threads must be 1..128".into())),
+        None => Ok(std::thread::available_parallelism()
+            .map(|n| n.get().min(16))
+            .unwrap_or(4)),
+    }
+}
+
+fn validate_flags(args: &[String], valued: &[&str], toggles: &[&str]) -> Result<(), TeacherError> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        if !seen.insert(flag) {
+            return Err(TeacherError::Config(format!("duplicate flag {flag}")));
+        }
+        if valued.contains(&flag) {
+            if args.get(i + 1).is_none_or(|s| s.starts_with('-')) {
+                return Err(TeacherError::Config(format!("missing value for {flag}")));
+            }
+            i += 2;
+        } else if toggles.contains(&flag) {
+            i += 1;
+        } else {
+            return Err(TeacherError::Config(format!("unknown flag {flag}")));
+        }
+    }
+    Ok(())
 }
 
 fn has_flag(args: &[String], flag: &str) -> bool {
@@ -345,11 +432,51 @@ fn print_usage() {
          Commands:\n\
            list [--models-dir DIR] [--json]\n\
            download <alias> [--models-dir DIR] [--allow-noncommercial] [--hf-token-file PATH]\n\
+           verify-model <alias> [--models-dir DIR]\n\
            convert <src_dir> --out <dst.safetensors> [--dtype bf16|f32]\n\
            transcribe <wav> --model <alias> [--precision exact|int8] [--threads N]\n\
            queue --profile <dir> --model <alias[,...]> [--precision exact|int8] [--watch] [--poll-ms 1500]\n\
            check --profile <dir> --model <alias[,...]> [--precision exact|int8]\n\
            spot-check --profile <dir> [--verdict misread|listen|all]\n\
-           benchmark --profile <dir> --models <alias[,...]> [--isosyll-model DIR] [--split dev|seal|held-out|all]"
+           benchmark --profile <dir> --models <alias[,...]> [--isosyll-model DIR] [--split dev|seal|held-out|all] [--allow-sealed-evaluation]\n\
+         \n\
+         Queue/check score Train only. --profile is an existing mutable native profile, never a portable dataset.\n\
+         Benchmark defaults to dev; intended-prompt references are not verified transcripts.\n\
+         Isosyll comparison uses recorded live hypotheses unless --isosyll-model selects raw acoustic-engine decoding; neither certifies product-policy gains."
     );
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).into()).collect()
+    }
+    #[test]
+    fn rejects_unknown_duplicate_missing_and_invalid_numeric_flags() {
+        for values in [
+            vec!["--split", "seal"],
+            vec!["--profile"],
+            vec!["--watch", "--watch"],
+            vec!["--profile", "--model"],
+        ] {
+            assert!(validate_flags(&args(&values), &["--profile"], &["--watch"]).is_err());
+        }
+        assert!(parse_threads(&args(&["--threads", "0"])).is_err());
+        assert!(parse_threads(&args(&["--threads", "junk"])).is_err());
+        assert_eq!(parse_threads(&args(&["--threads", "4"])).unwrap(), 4);
+    }
+    #[test]
+    fn sealed_evaluation_requires_explicit_admission_before_model_loading() {
+        let err = cmd_benchmark(&args(&[
+            "--profile",
+            "/abs/not-present",
+            "--split",
+            "held-out",
+        ]))
+        .unwrap_err();
+        assert!(err.to_string().contains("--allow-sealed-evaluation"));
+        let err = cmd_benchmark(&args(&["--profile", "/abs/not-present"])).unwrap_err();
+        assert!(!err.to_string().contains("--allow-sealed-evaluation"));
+    }
 }

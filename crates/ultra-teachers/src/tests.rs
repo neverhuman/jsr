@@ -26,7 +26,7 @@ use crate::sanity::run_queue_once;
 use crate::tokenizer::{HfBpeTokenizer, ScoredToken};
 use crate::TeacherError;
 
-fn temp_dir(tag: &str) -> PathBuf {
+pub(crate) fn temp_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -436,7 +436,7 @@ impl TeacherEngine for MockTeacher {
     }
 }
 
-fn commit_clip(
+pub(crate) fn commit_clip(
     ledger: &mut ProfileLedger,
     prompt_id: &str,
     text: &str,
@@ -447,7 +447,10 @@ fn commit_clip(
 ) -> ultra_personal::CaptureRecord {
     let prompt = PromptItem {
         id: prompt_id.to_owned(),
-        family_id: format!("fam-{prompt_id}"),
+        family_id: (0..)
+            .map(|n| format!("fam-{prompt_id}-{n}"))
+            .find(|family| ultra_personal::bank::assign_split(family) == split)
+            .unwrap(),
         tier: PromptTier::CorePhonetic,
         split,
         sampling: None,
@@ -497,7 +500,7 @@ fn single_input_queue_is_idempotent_and_rescores_rerecord_and_benchmarks() {
         "p1",
         "the quick brown fox",
         "the quick brown fox",
-        DataSplit::Dev,
+        DataSplit::Train,
         vec![100; 16_000],
         1,
     );
@@ -506,7 +509,7 @@ fn single_input_queue_is_idempotent_and_rescores_rerecord_and_benchmarks() {
         "p2",
         "jumps over lazy dog",
         "jumps over dog",
-        DataSplit::Dev,
+        DataSplit::Train,
         vec![200; 18_000],
         2,
     );
@@ -540,7 +543,7 @@ fn single_input_queue_is_idempotent_and_rescores_rerecord_and_benchmarks() {
         "p1",
         "the quick brown fox",
         "the quick brown fox",
-        DataSplit::Dev,
+        DataSplit::Train,
         vec![300; 20_000],
         3,
     );
@@ -554,9 +557,9 @@ fn single_input_queue_is_idempotent_and_rescores_rerecord_and_benchmarks() {
     let s3 = run_queue_once(&dir, &mut engines).unwrap();
     assert_eq!(s3.newly_scored, 1);
 
-    // Benchmark on Dev split produces Markdown + JSON leaderboard.
+    // Explicit all-split diagnostic benchmark includes these training fixtures.
     let (report, md_path, json_path) =
-        run_personal_benchmark(&dir, BenchmarkSplit::Dev, None, &mut engines).unwrap();
+        run_personal_benchmark(&dir, BenchmarkSplit::All, None, &mut engines).unwrap();
     assert_eq!(report.utterances, 2);
     assert_eq!(report.rows.len(), 2);
     assert!(md_path.is_file());

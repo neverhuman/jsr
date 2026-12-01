@@ -4,7 +4,6 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,11 +15,13 @@ use ultra_eval::bootstrap::{
     paired_cluster_bootstrap, BootstrapConfig, PairedUnit, MIN_REPLICATES,
 };
 use ultra_eval::wer::{align_text, EditCounts};
-use ultra_frontend::read_audio_16k_mono;
-use ultra_personal::{CaptureRecord, DataSplit, ProfileLedger, RateBucket, TeacherCheckCache};
+use ultra_personal::{CaptureRecord, DataSplit, RateBucket};
 
 use crate::infer::TeacherEngine;
-use crate::sanity::{now_ms, score_single_clip};
+use crate::profile_input::{active_captures, verified_pcm};
+use crate::sanity::now_ms;
+#[path = "benchmark_support.rs"]
+mod support;
 use crate::TeacherError;
 
 /// Which held-out split(s) to evaluate in the personal benchmark.
@@ -102,6 +103,10 @@ pub struct PersonalBenchReport {
     pub total_audio_sec: f64,
     pub created_at_ms: u64,
     pub rows: Vec<ModelBenchRow>,
+    pub evidence_class: String,
+    pub reference_label: String,
+    pub isosyll_policy: String,
+    pub normaliser_sha256: String,
 }
 
 /// Run the single-speaker, single-mic WER benchmark comparing Isosyll vs `teachers`.
@@ -111,15 +116,11 @@ pub fn run_personal_benchmark(
     isosyll_model_dir: Option<&Path>,
     teachers: &mut [Box<dyn TeacherEngine>],
 ) -> Result<(PersonalBenchReport, PathBuf, PathBuf), TeacherError> {
-    let ledger = ProfileLedger::open(profile_dir)
-        .map_err(|e| TeacherError::Config(format!("open ledger: {e}")))?;
-    let mat = ledger
-        .materialize()
-        .map_err(|e| TeacherError::Config(format!("materialize ledger: {e}")))?;
-    let clips: Vec<CaptureRecord> = mat
-        .captures
+    let all_captures = active_captures(profile_dir)?;
+    support::validate_overlap(&all_captures, split)?;
+    let clips: Vec<CaptureRecord> = all_captures
         .into_iter()
-        .filter(|c| split.matches(c.split))
+        .filter(|c| split.matches(c.split) && !c.acoustic_drift)
         .collect();
     if clips.is_empty() {
         return Err(TeacherError::Config(format!(
@@ -129,13 +130,19 @@ pub fn run_personal_benchmark(
         )));
     }
 
-    let mut cache = TeacherCheckCache::open(profile_dir)?;
+    if clips
+        .iter()
+        .any(|c| ultra_eval::normalise::normalise_words(&c.spoken_text).is_empty())
+    {
+        return Err(TeacherError::Config(
+            "zero normalized reference words; WER is undefined".into(),
+        ));
+    }
     let (isosyll_row, isosyll_edits) = evaluate_isosyll(profile_dir, &clips, isosyll_model_dir)?;
 
     let mut rows = vec![isosyll_row];
     for eng in teachers.iter_mut() {
-        let (mut row, teacher_edits) =
-            evaluate_teacher(profile_dir, &clips, eng.as_mut(), &mut cache)?;
+        let (mut row, teacher_edits) = evaluate_teacher(profile_dir, &clips, eng.as_mut())?;
         row.delta_vs_isosyll = compute_paired_delta(&clips, &teacher_edits, &isosyll_edits);
         rows.push(row);
     }
@@ -144,22 +151,31 @@ pub fn run_personal_benchmark(
     let total_audio_sec: f64 = clips.iter().map(|c| f64::from(c.rate.total_sec)).sum();
     let created_at_ms = now_ms();
     let report = PersonalBenchReport {
-        schema: "ultra.personal-wer-bench/v1".to_owned(),
+        schema: "ultra.personal-wer-bench/v2".to_owned(),
         profile_dir: profile_dir.display().to_string(),
         split: split.as_str().to_owned(),
         utterances: clips.len(),
         total_audio_sec,
         created_at_ms,
         rows,
+        evidence_class: "exploratory_diagnostic_not_promotion_evidence".into(),
+        reference_label: "intended_prompt_not_verified_verbatim".into(),
+        isosyll_policy: if isosyll_model_dir.is_some() {
+            "raw_acoustic_engine_not_product_live_policy"
+        } else {
+            "historical_recorded_live_hyp_not_fresh_decode"
+        }
+        .into(),
+        normaliser_sha256: ultra_eval::normalise::normaliser_sha256().to_owned(),
     };
 
-    let report_dir = profile_dir.join("teacher_reports");
-    fs::create_dir_all(&report_dir)?;
-    let stem = format!("personal_wer_{}_{}", split.as_str(), created_at_ms);
-    let json_path = report_dir.join(format!("{stem}.json"));
-    let md_path = report_dir.join(format!("{stem}.md"));
-    fs::write(&json_path, serde_json::to_vec_pretty(&report)?)?;
-    fs::write(&md_path, format_markdown_report(&report))?;
+    let (md_path, json_path) = support::write_reports(
+        profile_dir,
+        split.as_str(),
+        created_at_ms,
+        &serde_json::to_vec_pretty(&report)?,
+        &format_markdown_report(&report),
+    )?;
 
     Ok((report, md_path, json_path))
 }
@@ -189,9 +205,8 @@ fn evaluate_isosyll(
     let mut total_ms = 0u64;
     let mut ws = Workspace::default();
     for cap in clips {
+        let pcm = verified_pcm(profile_dir, cap)?;
         let hyp = if let Some((eng, _)) = engine_opt.as_mut() {
-            let pcm = read_audio_16k_mono(&profile_dir.join(&cap.audio_relpath))
-                .map_err(|e| TeacherError::Format(format!("read WAV: {e}")))?;
             let t0 = Instant::now();
             let mut stream = eng.create_stream();
             stream
@@ -233,27 +248,15 @@ fn evaluate_teacher(
     profile_dir: &Path,
     clips: &[CaptureRecord],
     engine: &mut dyn TeacherEngine,
-    cache: &mut TeacherCheckCache,
 ) -> Result<(ModelBenchRow, Vec<EditCounts>), TeacherError> {
     let mut per_clip = Vec::with_capacity(clips.len());
     let mut total_ms = 0u64;
     for cap in clips {
-        let existing = cache
-            .records()
-            .iter()
-            .find(|r| {
-                r.utt_id == cap.utt_id
-                    && r.audio_sha256 == cap.audio_sha256
-                    && r.model_id == engine.model_id()
-                    && r.model_rev == engine.model_rev()
-            })
-            .cloned();
-        let rec = match existing {
-            Some(r) => r,
-            None => score_single_clip(profile_dir, cap, engine, cache)?,
-        };
-        total_ms += rec.infer_ms;
-        per_clip.push(align_text(&cap.spoken_text, &rec.teacher_hyp).counts);
+        let pcm = verified_pcm(profile_dir, cap)?;
+        let t0 = Instant::now();
+        let output = engine.transcribe_pcm16k(&pcm)?;
+        total_ms += t0.elapsed().as_millis() as u64;
+        per_clip.push(align_text(&cap.spoken_text, &output.text).counts);
     }
     let row = build_bench_row(
         engine.model_id().to_owned(),
@@ -316,14 +319,16 @@ fn compute_paired_delta(
     teacher_edits: &[EditCounts],
     isosyll_edits: &[EditCounts],
 ) -> Option<PairedDeltaSummary> {
+    let clusters = support::cluster_ids(clips);
     let units: Vec<PairedUnit> = clips
         .iter()
         .zip(teacher_edits.iter())
         .zip(isosyll_edits.iter())
-        .filter(|((_, _), iso)| iso.ref_words > 0)
-        .map(|((cap, tea), iso)| PairedUnit {
+        .zip(clusters.iter())
+        .filter(|(((_, _), iso), _)| iso.ref_words > 0)
+        .map(|(((_, tea), iso), cluster)| PairedUnit {
             dataset: "personal".to_owned(),
-            cluster: cap.family_id.clone(),
+            cluster: cluster.clone(),
             num_a: tea.errors(),
             num_b: iso.errors(),
             den: iso.ref_words,
@@ -349,7 +354,7 @@ fn compute_paired_delta(
 /// Format a readable Markdown leaderboard comparing Isosyll and open-weight teacher models.
 pub fn format_markdown_report(report: &PersonalBenchReport) -> String {
     let mut md = format!(
-        "# Single-Speaker Personal WER Leaderboard (`{}`)\n\n- Profile: `{}`\n- Utterances: `{}` ({:.1}s audio)\n- Normalizer: `ultra-en-wer-norm/v1`\n\n| Rank | System | Precision | WER ↓ | Normal | Fast | Turbo | RTF | Δ vs Isosyll (95% CI) |\n|---:|---|---|---:|---:|---:|---:|---:|---|\n",
+        "# Single-Speaker Personal Intended-Prompt WER (`{}`)\n\nReferences are intended prompts, not independently verified transcripts. Isosyll uses recorded hypotheses or raw acoustic-engine decoding, not a qualified product-policy comparison. Teacher predictions are freshly decoded; no collection cache is reused or written.\n\n- Profile: `{}`\n- Utterances: `{}` ({:.1}s audio)\n- Normalizer: `ultra-en-wer-norm/v1`\n\n| Rank | System | Precision | WER ↓ | Normal | Fast | Turbo | RTF | Δ vs Isosyll (95% CI) |\n|---:|---|---|---:|---:|---:|---:|---:|---|\n",
         report.split, report.profile_dir, report.utterances, report.total_audio_sec
     );
     for (idx, r) in report.rows.iter().enumerate() {
