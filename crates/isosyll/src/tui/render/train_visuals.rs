@@ -379,7 +379,12 @@ pub(super) fn draw_train_controls(frame: &mut Frame<'_>, area: Rect, hangover_ms
             "[d]",
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" Mic", Style::default().fg(p.muted)),
+        Span::styled(" Mic  ", Style::default().fg(p.muted)),
+        Span::styled(
+            "[s]",
+            Style::default().fg(p.magenta).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" Scores", Style::default().fg(p.muted)),
     ]);
     frame.render_widget(Paragraph::new(line).style(p.text()), area);
 }

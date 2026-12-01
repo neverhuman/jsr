@@ -1765,6 +1765,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ultra-teachers"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ultra-core",
+ "ultra-engine",
+ "ultra-eval",
+ "ultra-frontend",
+ "ultra-personal",
+]
+
+[[package]]
 name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -16,11 +16,17 @@ use crate::tui::app::App;
 use crate::tui::sanitize::sanitize_display;
 use crate::tui::tiers::VisualTier;
 
+#[path = "train_scores.rs"]
+mod scores;
 #[path = "train_visuals.rs"]
 mod visuals;
 use visuals::{draw_instruments, draw_train_controls, draw_train_profile_overlay};
 
 pub(super) fn draw_train_view(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
+    if app.train_scores.open {
+        scores::draw_train_scores_view(frame, area, app, p);
+        return;
+    }
     let Some(train) = app.train.as_ref() else {
         let failure = app
             .toast

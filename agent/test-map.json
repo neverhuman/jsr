@@ -433,6 +433,10 @@
       "command": "cargo test -p ultra-personal",
       "purpose": "mic-locked profiles, 6-group acoustic signature, WPM/SPS/BPE read-rate bucketing, 3-zone fuzzy matcher, default-save undo grace queue, 4-tier prompt bank, and event-sourced ledger"
     },
+    "crates/ultra-teachers/": {
+      "command": "cargo test -p ultra-teachers",
+      "purpose": "HF open-model leaderboard registry, resumable safetensors downloader, multi-dtype safetensors I/O, pure-Rust Whisper inference, one-time cached sanity checks, and single-speaker personal WER benchmarking"
+    },
     "python/ultra/personal/": {
       "command": "cd python/ultra && ../../.venv/bin/python -m pytest -q tests/test_personal_finetune.py",
       "purpose": "multi-rate CTC-safe RNN-T fine-tuning, duration-aware replay sampling, frozen-layer invariance, LoRA merge parity, and native EMA export"

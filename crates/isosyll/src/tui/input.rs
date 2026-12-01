@@ -34,6 +34,11 @@ pub(super) fn handle_key(
         app.apply(UiEvent::State(SourceState::Cancelled));
         return Ok(KeyOutcome::Cancel);
     }
+    // Modal `[s]` Recordings & Teacher Scores review inside `F7 Train` intercepts keys before Esc/q.
+    if app.view == ViewMode::Train && app.train_scores.open && !app.help && !app.visual_drawer {
+        return Ok(super::train_scores::dispatch_key(app, key)
+            .map_or(KeyOutcome::Continue, KeyOutcome::Pause));
+    }
     if key.code == KeyCode::Esc {
         if app.help {
             app.help = false;
@@ -116,6 +121,10 @@ pub(super) fn handle_key(
             KeyCode::Char('d') => {
                 app.train_profile_overlay = !app.train_profile_overlay;
                 return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('s') => {
+                return Ok(super::train_scores::open_from_train(app)
+                    .map_or(KeyOutcome::Continue, KeyOutcome::Pause));
             }
             KeyCode::Char('+') | KeyCode::Char('=') => {
                 if let Some(train) = app.train.as_mut() {

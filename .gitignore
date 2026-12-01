@@ -31,3 +31,7 @@ research/**/*.npz
 # Installed release files (docs/release.md "Install the pinned release")
 /models/
 /dist/
+
+# Large open-weight teacher artifacts must never be checked into git
+*.safetensors
+/teacher-models/

@@ -16,6 +16,7 @@ members = [
   "crates/ultra-gate",
   "crates/ultra-alwayson",
   "crates/ultra-personal",
+  "crates/ultra-teachers",
   "crates/isosyll",
 ]
 
