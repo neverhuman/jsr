@@ -176,6 +176,16 @@ fn draw_snippet_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
         let fast_conf_pct =
             (item.capture.fast_min_conf.min(item.capture.fast_mean_conf) * 100.0).round() as u32;
         let (tag, tag_color, right_preview) = match &item.state {
+            LiveClipState::FlaggedDiff {
+                teacher_text,
+                consensus: Some((a, t)),
+                ..
+            } if a == t && *t >= 2 => ("★2/2 ", p.green, Some(teacher_text.as_str())),
+            LiveClipState::FlaggedDiff {
+                teacher_text,
+                consensus: Some(_),
+                ..
+            } => ("SPLIT", p.yellow, Some(teacher_text.as_str())),
             LiveClipState::FlaggedDiff { teacher_text, .. } => {
                 ("[DIFF]", p.yellow, Some(teacher_text.as_str()))
             }

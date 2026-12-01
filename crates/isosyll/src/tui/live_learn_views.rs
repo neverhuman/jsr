@@ -139,7 +139,19 @@ impl LiveLearnState {
         }
     }
 
+    pub(super) fn sync_required_teachers(&mut self) {
+        let count = self
+            .cfg
+            .teacher_model
+            .split(',')
+            .filter(|s| !s.trim().is_empty())
+            .count()
+            .max(1);
+        self.agreement_cfg.required_teachers = count;
+    }
+
     pub(super) fn refresh_views(&mut self) {
+        self.sync_required_teachers();
         if let Some(ledger) = self.ledger.as_ref() {
             if let Ok(mat) = ledger.materialize() {
                 self.profile_train_count = mat.captures.len();
@@ -273,12 +285,59 @@ impl LiveLearnState {
                 }
                 self.cfg.teacher_model = row.alias.clone();
                 self.cfg.auto_pull = true;
+                self.sync_required_teachers();
                 let warn = self.restart_worker();
                 let toast = warn.unwrap_or_else(|| {
                     format!(
                         "Teacher set to {} ({}) — verifying/pulling in background",
                         row.alias, row.status
                     )
+                });
+                LiveLearnOutcome {
+                    dirty: true,
+                    toast: Some(toast),
+                    pause_mic: None,
+                }
+            }
+            KeyCode::Char('+') | KeyCode::Char('=') => {
+                let Some(row) = self.model_rows.get(self.model_selected).cloned() else {
+                    return LiveLearnOutcome::default();
+                };
+                if !row.native_rust_supported {
+                    return LiveLearnOutcome {
+                        dirty: true,
+                        toast: Some(format!(
+                            "{} ({}) is scheduled for Phase 3 pure-Rust inference",
+                            row.alias, row.arch
+                        )),
+                        pause_mic: None,
+                    };
+                }
+                let mut list: Vec<String> = self
+                    .cfg
+                    .teacher_model
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if let Some(pos) = list.iter().position(|m| m == &row.alias) {
+                    if list.len() > 1 {
+                        list.remove(pos);
+                    }
+                } else {
+                    list.push(row.alias.clone());
+                }
+                self.cfg.teacher_model = list.join(",");
+                self.cfg.auto_pull = true;
+                self.sync_required_teachers();
+                let warn = self.restart_worker();
+                let toast = warn.unwrap_or_else(|| {
+                    if list.len() >= 2 {
+                        format!("★ {}-Family Consensus ON: {}", list.len(), list.join(" + "))
+                    } else {
+                        format!("Single teacher mode: {}", self.cfg.teacher_model)
+                    }
                 });
                 LiveLearnOutcome {
                     dirty: true,

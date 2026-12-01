@@ -245,7 +245,7 @@ impl LiveInboxStore {
                 .into_iter()
                 .filter(|s| s.audio_sha256 == cap.audio_sha256)
                 .collect();
-            if matching.is_empty() {
+            if matching.len() < cfg.required_teachers.max(1) {
                 continue;
             }
             let norm = normalise_text(&cap.fast_text);

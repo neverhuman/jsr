@@ -153,11 +153,18 @@ pub(super) fn draw_live_models_overlay(frame: &mut Frame<'_>, area: Rect, app: &
         let vis = usize::from(list_inner.height.max(1));
         let start = ll.model_selected.saturating_sub(vis.saturating_sub(1));
         let mut lines = Vec::new();
+        let active_list: Vec<&str> = ll
+            .cfg
+            .teacher_model
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
         for (idx, row) in ll.model_rows.iter().enumerate().skip(start).take(vis) {
             let sel = idx == ll.model_selected;
-            let active = row.alias == ll.cfg.teacher_model;
+            let active_pos = active_list.iter().position(|&m| m == row.alias);
             let (badge, badge_color) = if !row.native_rust_supported {
-                ("PHASE 2", p.muted)
+                ("PHASE 3", p.muted)
             } else {
                 match row.status.as_str() {
                     "ready" => ("READY ✓", p.green),
@@ -187,8 +194,12 @@ pub(super) fn draw_live_models_overlay(frame: &mut Frame<'_>, area: Rect, app: &
                     Style::default().fg(p.muted),
                 ),
                 Span::styled(
-                    if active {
-                        "  [ACTIVE]".to_owned()
+                    if let Some(pos) = active_pos {
+                        if active_list.len() >= 2 {
+                            format!("  [ACTIVE {}/{}]", pos + 1, active_list.len())
+                        } else {
+                            "  [ACTIVE]".to_owned()
+                        }
                     } else if let Some(err) = &row.error {
                         format!("  ! {}", sanitize_display(err))
                     } else {
@@ -208,17 +219,17 @@ pub(super) fn draw_live_models_overlay(frame: &mut Frame<'_>, area: Rect, app: &
             " [Enter]",
             Style::default().fg(p.green).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" Select / Auto-Pull  ", Style::default().fg(p.muted)),
+        Span::styled(" Solo  ", Style::default().fg(p.muted)),
         Span::styled(
-            "[r]",
+            "[+]",
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" Refresh  ", Style::default().fg(p.muted)),
+        Span::styled(" 2-Family Consensus  ", Style::default().fg(p.muted)),
         Span::styled(
-            "[↑/↓]",
+            "[r]",
             Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" Navigate  ", Style::default().fg(p.muted)),
+        Span::styled(" Refresh  ", Style::default().fg(p.muted)),
         Span::styled(
             "[Esc/D]",
             Style::default().fg(p.muted).add_modifier(Modifier::BOLD),
