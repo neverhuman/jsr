@@ -3,7 +3,7 @@
 //! so downloads grab only canonical SafeTensors + config/tokenizer files (skipping bloat).
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -286,7 +286,32 @@ pub fn lookup_model(name: &str) -> Result<&'static TeacherModelSpec, TeacherErro
     )))
 }
 
-/// Resolve the local models root directory (`--models-dir` > `JSR_TEACHER_MODELS_DIR` > data drive).
+/// Default per-user local teacher models directory right beside `~/.local/share/isosyll/model`.
+pub fn default_user_models_dir() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed)
+                .join("isosyll")
+                .join("teacher-models");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed)
+                .join(".local")
+                .join("share")
+                .join("isosyll")
+                .join("teacher-models");
+        }
+    }
+    PathBuf::from(DEFAULT_MODELS_DIR)
+}
+
+/// Resolve the primary local teacher models root directory:
+/// `--models-dir` > `JSR_TEACHER_MODELS_DIR` > mounted `/mnt/xbabe3-external` data drive >
+/// `~/.local/share/isosyll/teacher-models` (same parent folder as Isosyll's base `model/`).
 pub fn resolve_models_dir(override_dir: Option<&PathBuf>) -> PathBuf {
     if let Some(p) = override_dir {
         return p.clone();
@@ -297,5 +322,41 @@ pub fn resolve_models_dir(override_dir: Option<&PathBuf>) -> PathBuf {
             return PathBuf::from(trimmed);
         }
     }
-    PathBuf::from(DEFAULT_MODELS_DIR)
+    let ext = PathBuf::from(DEFAULT_MODELS_DIR);
+    if ext.is_dir() || Path::new("/mnt/xbabe3-external").is_dir() {
+        return ext;
+    }
+    default_user_models_dir()
+}
+
+/// Ordered deduplicated list of local directories searched when locating downloaded teacher models.
+/// When `override_dir` is explicitly provided, searches ONLY that directory.
+pub fn search_models_dirs(override_dir: Option<&PathBuf>) -> Vec<PathBuf> {
+    if let Some(p) = override_dir {
+        return vec![p.clone()];
+    }
+    let mut dirs = vec![resolve_models_dir(None)];
+    let mut push_unique = |p: PathBuf| {
+        if !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    push_unique(default_user_models_dir());
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            push_unique(
+                PathBuf::from(trimmed)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("isosyll")
+                    .join("teacher-models"),
+            );
+        }
+    }
+    let ext = PathBuf::from(DEFAULT_MODELS_DIR);
+    if ext.is_dir() {
+        push_unique(ext);
+    }
+    dirs
 }

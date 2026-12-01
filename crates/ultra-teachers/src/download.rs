@@ -32,35 +32,7 @@ pub struct DownloadedModelMeta {
 
 /// Locate standard Hugging Face auth token without ever logging or persisting it.
 pub fn resolve_hf_token(token_file: Option<&Path>) -> Option<String> {
-    if let Some(p) = token_file {
-        if let Ok(raw) = fs::read_to_string(p) {
-            let t = raw.trim();
-            if !t.is_empty() {
-                return Some(t.to_owned());
-            }
-        }
-    }
-    for var in ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"] {
-        if let Ok(val) = std::env::var(var) {
-            let t = val.trim();
-            if !t.is_empty() {
-                return Some(t.to_owned());
-            }
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        let p = PathBuf::from(home)
-            .join(".cache")
-            .join("huggingface")
-            .join("token");
-        if let Ok(raw) = fs::read_to_string(p) {
-            let t = raw.trim();
-            if !t.is_empty() {
-                return Some(t.to_owned());
-            }
-        }
-    }
-    None
+    crate::hf_auth::resolve_hf_token(token_file)
 }
 
 /// Check available free bytes on the filesystem containing `path` using `df -Pk` (portable, safe).
@@ -361,6 +333,19 @@ pub fn download_model_with_progress(
     )?;
 
     Ok(dest_dir)
+}
+
+/// Search multiple candidate local model roots in priority order for `spec`.
+pub fn locate_downloaded_model_in_dirs(
+    spec: &TeacherModelSpec,
+    dirs: &[PathBuf],
+) -> Option<PathBuf> {
+    for dir in dirs {
+        if let Some(found) = locate_downloaded_model(spec, dir) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Find the latest downloaded pinned directory for `spec` under `models_dir`.

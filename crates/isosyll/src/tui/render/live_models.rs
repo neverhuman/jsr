@@ -99,19 +99,54 @@ pub(super) fn draw_live_models_overlay(frame: &mut Frame<'_>, area: Rect, app: &
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),
+            Constraint::Length(3),
             Constraint::Min(4),
             Constraint::Length(1),
         ])
         .split(inner);
 
     let ll = &app.live_learn;
-    let dir_txt = ll
-        .cfg
-        .teacher_models_dir
-        .as_ref()
-        .map(|d| d.display().to_string())
-        .unwrap_or_else(|| "$JSR_TEACHER_MODELS_DIR (default external)".into());
+    let dir_txt = if let Some(d) = ll.cfg.teacher_models_dir.as_ref() {
+        d.display().to_string()
+    } else if let Some(auth) = ll.hf_auth.as_ref() {
+        auth.models_dir.clone()
+    } else {
+        "~/.local/share/isosyll/teacher-models".to_owned()
+    };
+    let token_line = if ll.hf_token_prompt {
+        let masked = "•".repeat(ll.hf_token_buf.chars().count().min(36));
+        Line::from(vec![
+            Span::styled(
+                " HF Token      : ",
+                Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{masked}▌"),
+                Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "  [Enter] Save (0600)  [Esc] Cancel",
+                Style::default().fg(p.muted),
+            ),
+        ])
+    } else if let Some(auth) = ll.hf_auth.as_ref().filter(|a| a.configured) {
+        Line::from(vec![
+            Span::styled(" HF Token      : ", Style::default().fg(p.muted)),
+            Span::styled(
+                format!("✓ {}", sanitize_display(&auth.source)),
+                Style::default().fg(p.green).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("  ([h] update)", Style::default().fg(p.muted)),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled(" HF Token      : ", Style::default().fg(p.muted)),
+            Span::styled(
+                "○ not set — press [h] to paste HF token",
+                Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
+            ),
+        ])
+    };
     let header = vec![
         Line::from(vec![
             Span::styled(" Active Teacher: ", Style::default().fg(p.muted)),
@@ -131,6 +166,7 @@ pub(super) fn draw_live_models_overlay(frame: &mut Frame<'_>, area: Rect, app: &
             Span::styled(" Weights Root  : ", Style::default().fg(p.muted)),
             Span::styled(sanitize_display(&dir_txt).into_owned(), p.text()),
         ]),
+        token_line,
     ];
     frame.render_widget(Paragraph::new(header).style(p.text()), rows[0]);
 
@@ -225,6 +261,11 @@ pub(super) fn draw_live_models_overlay(frame: &mut Frame<'_>, area: Rect, app: &
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
         ),
         Span::styled(" 2-Family Consensus  ", Style::default().fg(p.muted)),
+        Span::styled(
+            "[h]",
+            Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" HF Token  ", Style::default().fg(p.muted)),
         Span::styled(
             "[r]",
             Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),

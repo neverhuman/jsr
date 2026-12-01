@@ -21,10 +21,10 @@ use ultra_personal::{
 };
 
 use crate::download::resolve_hf_token;
-use crate::ensure_model::ensure_model_ready;
+use crate::ensure_model::ensure_model_ready_in_dirs;
 use crate::infer::{load_teacher_engine, TeacherEngine};
 use crate::math::PrecisionMode;
-use crate::registry::{lookup_model, resolve_models_dir};
+use crate::registry::{lookup_model, search_models_dirs};
 use crate::TeacherError;
 
 const MAX_ASR_DEFER_MS: u64 = 12_000;
@@ -328,7 +328,7 @@ pub fn run_live_queue_cli(
     cfg: &LiveQueueConfig,
 ) -> Result<LiveQueueSummary, TeacherError> {
     validate_live_profile_dir(profile_dir)?;
-    let models_dir = resolve_models_dir(cfg.models_dir.as_ref());
+    let search_dirs = search_models_dirs(cfg.models_dir.as_ref());
     let token = resolve_hf_token(cfg.token_file.as_deref());
     let aliases: Vec<String> = cfg
         .models_csv
@@ -344,9 +344,9 @@ pub fn run_live_queue_cli(
     let mut engines = Vec::with_capacity(aliases.len());
     for alias in &aliases {
         let spec = lookup_model(alias)?;
-        let res = ensure_model_ready(
+        let res = ensure_model_ready_in_dirs(
             spec,
-            &models_dir,
+            &search_dirs,
             cfg.auto_pull,
             cfg.allow_noncommercial,
             token.as_deref(),

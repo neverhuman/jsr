@@ -10,6 +10,7 @@
 pub mod benchmark;
 pub mod download;
 pub mod ensure_model;
+pub mod hf_auth;
 pub mod infer;
 pub mod live_queue;
 pub mod live_queue_cli;
