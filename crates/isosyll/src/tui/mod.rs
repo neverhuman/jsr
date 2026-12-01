@@ -5,6 +5,7 @@ mod export;
 mod fx;
 pub mod heatmap;
 mod input;
+pub mod live_learn;
 mod loop_tick;
 mod output;
 mod render;
@@ -284,6 +285,8 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 .is_some_and(|t| !t.pending_saves().is_empty())
                 || app.train_scores.open
                 || app.train_scores.resume_mic_at_ms.is_some()
+                || app.live_learn.is_active()
+                || app.live_learn.has_pending_mic_resume()
                 || app.voice.has_pending_prefix()
                 || app.voice_choreo.is_active()
                 || app.snapshot_flash_until_ms.is_some()
@@ -385,6 +388,11 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                             }
                         }
                     }
+                    Ok(Wire::LiveLearnClip { segment_id, start_sample, end_sample, text, words, pcm_16k }) => {
+                        let out = app.live_learn.on_live_clip(segment_id, start_sample, end_sample, &text, &words, &pcm_16k, now);
+                        if out.dirty { app.transcript_epoch = app.transcript_epoch.wrapping_add(1); schedule.mark_input_dirty(); }
+                        if let Some(msg) = out.toast { app.set_toast(msg); }
+                    }
                     Ok(Wire::Ready(format, opened_at)) => {
                         source_ready = true;
                         apply_source_ready(&mut app, args, &format, now);
@@ -447,6 +455,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         let now = start.elapsed().as_millis() as u64;
         let _ = train.flush_pending(now);
     }
+    app.live_learn.shutdown();
     // Every error path also cancels acquisition; no source survives terminal cleanup.
     cancel.store(true, Ordering::Release);
     if !result.as_ref().is_ok_and(|ok| *ok) {

@@ -9,7 +9,10 @@
 
 pub mod benchmark;
 pub mod download;
+pub mod ensure_model;
 pub mod infer;
+pub mod live_queue;
+pub mod live_queue_cli;
 pub mod math;
 pub mod mel;
 pub mod model_identity;

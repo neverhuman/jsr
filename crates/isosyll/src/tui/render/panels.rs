@@ -6,6 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
+use super::live_diff::live_learn_header_badge;
 use super::transcript::{draw_transcript, TranscriptViewportCache};
 use super::waterfall::draw_waterfall;
 use super::{state_color, Palette};
@@ -69,6 +70,17 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
             Style::default().fg(p.magenta),
         ),
     ];
+    if let Some(learn_badge) = live_learn_header_badge(app) {
+        let color = if app.live_learn.counts.flagged > 0 || app.live_learn.counts.low_conf > 0 {
+            p.yellow
+        } else {
+            p.green
+        };
+        line_spans.push(Span::styled(
+            learn_badge,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ));
+    }
     if area.width >= 120 {
         line_spans.push(Span::styled("   ", p.text()));
         for mode in ViewMode::ALL {
@@ -291,9 +303,13 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
     let controls = if app.resource_history || app.view == ViewMode::Resources {
         " ←/→ sessions · m cockpit · [/] visuals · v settings · Space freeze · p pause · q finish"
     } else if area.width >= 110 {
-        " [/] 0-5 visuals · v settings · F9 FLOW · F1-F7 views · T theme · C map · w sweep · m resources · n night · y copy · ? help · q finish"
+        if app.live_learn.counts.flagged > 0 || app.live_learn.counts.low_conf > 0 {
+            " L learn · d REVIEW SNIPPETS · [/] visuals · v settings · F1-F7 views · y copy · ? help · q finish"
+        } else {
+            " L learn · d snippets · [/] 0-5 visuals · v settings · F9 FLOW · F1-F7 views · T theme · y copy · ? help · q finish"
+        }
     } else {
-        " [/] visuals · v settings · m resources · ? help · q finish"
+        " L learn · d snippets · [/] visuals · ? help · q finish"
     };
     frame.render_widget(
         Paragraph::new(vec![
@@ -368,6 +384,7 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palett
         Line::from(""),
         Line::from(" [/] or 0-5       Step or jump Visual Tier (V0 Stealth .. V5 Cinema)"),
         Line::from(" v / V / /        Visual Settings Drawer / Voice Pilot (Off→Pilot→Wake) / Voice Palette"),
+        Line::from(" L / d / D        Toggle Live Learn / Diff Review / Offline Teacher Models"),
         Line::from(" F1-F7 / Tab      Switch view (Cockpit/X-Ray/Lens/Beam/Resources/Night/Train)"),
         Line::from(" F9              FLOW showcase (V5/Ocean); +/- zoom 2–20s, F1 cockpit"),
         Line::from(" ↑/↓ in X-Ray    Scroll encoder stages; inspectors enable required visual tier"),

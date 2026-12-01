@@ -10,6 +10,7 @@ use ratatui::Frame;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use super::live_diff::segment_live_badge;
 use super::Palette;
 use crate::tui::app::{App, Segment, TuiPhase};
 use crate::tui::heatmap::{
@@ -64,7 +65,13 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
     lines
 }
 
-fn row_header(row: &Segment, is_latest: bool, width: usize, p: Palette) -> Vec<Line<'static>> {
+fn row_header(
+    row: &Segment,
+    is_latest: bool,
+    width: usize,
+    app: &App,
+    p: Palette,
+) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let (status, color) = match row.phase {
         TuiPhase::Provisional => ("LIVE", p.magenta),
@@ -88,28 +95,31 @@ fn row_header(row: &Segment, is_latest: bool, width: usize, p: Palette) -> Vec<L
     } else {
         format!(" {status} ")
     };
-    lines.extend(wrap_spans(
-        vec![
-            Span::styled(
-                badge,
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(time, Style::default().fg(p.muted)),
-            Span::styled(
-                format!("  ↺ {}", row.revisions),
-                Style::default().fg(p.muted),
-            ),
-            Span::styled(
-                if row.phase == TuiPhase::Provisional {
-                    format!("  stability {stable_percent}%")
-                } else {
-                    String::new()
-                },
-                Style::default().fg(p.muted),
-            ),
-        ],
-        width,
-    ));
+    let mut spans = vec![
+        Span::styled(
+            badge,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(time, Style::default().fg(p.muted)),
+        Span::styled(
+            format!("  ↺ {}", row.revisions),
+            Style::default().fg(p.muted),
+        ),
+        Span::styled(
+            if row.phase == TuiPhase::Provisional {
+                format!("  stability {stable_percent}%")
+            } else {
+                String::new()
+            },
+            Style::default().fg(p.muted),
+        ),
+    ];
+    if row.phase == TuiPhase::Final {
+        if let Some(chip) = segment_live_badge(app, row.id, p) {
+            spans.push(chip);
+        }
+    }
+    lines.extend(wrap_spans(spans, width));
     lines
 }
 
@@ -120,7 +130,7 @@ fn row_lines(
     app: &App,
     p: Palette,
 ) -> (Vec<Line<'static>>, usize) {
-    let mut lines = row_header(row, is_latest, width, p);
+    let mut lines = row_header(row, is_latest, width, app, p);
     let stable = row.stable_prefix_bytes.min(row.text.len());
     let header_count = lines.len();
     let text_style = Style::default().fg(if row.phase == TuiPhase::Final {
@@ -318,7 +328,7 @@ impl TranscriptViewportCache {
             if row.start_sample / 1_600 == stamp.start && row.end_sample / 1_600 == stamp.end {
                 continue;
             }
-            let lines = row_header(row, stamp.is_latest, width, p);
+            let lines = row_header(row, stamp.is_latest, width, app, p);
             if lines.len() != stamp.header_count {
                 app.cache_transcript_scroll_limit(None);
                 return false;

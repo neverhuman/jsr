@@ -76,6 +76,16 @@ pub(super) fn build_app(args: &TuiArgs, monitor: &Monitor) -> App {
         undo_window_ms: args.undo_window_ms,
         personal_dir: args.personal_dir.clone(),
     };
+    app.live_learn.cfg = super::live_learn::LiveLearnConfig {
+        enabled: args.learn,
+        teacher_model: args
+            .teacher_model
+            .clone()
+            .unwrap_or_else(|| "thewhisper-large-v3-turbo".to_owned()),
+        teacher_models_dir: args.teacher_models_dir.clone(),
+        auto_pull: !args.no_auto_pull,
+        allow_noncommercial: args.allow_noncommercial,
+    };
     app.resources = monitor.snapshot();
     app
 }
@@ -107,6 +117,17 @@ pub(super) fn apply_source_ready(app: &mut App, args: &TuiArgs, format: &AudioFo
     if args.train {
         app.ensure_train_session(now);
         app.set_view(ViewMode::Train);
+    }
+    let auto_learn = args.learn || (format.is_microphone && !args.no_learn && !args.showcase);
+    if auto_learn {
+        let msg = app.live_learn.set_enabled(
+            true,
+            &app.train_cfg,
+            app.train_device.as_ref(),
+            &app.source,
+            now,
+        );
+        app.set_toast(msg);
     }
 }
 
@@ -207,6 +228,9 @@ impl LoopHousekeeping {
             .store(app.attn_layer.min(255) as u8, Ordering::Relaxed);
         let train_on = app.view == ViewMode::Train && app.train.is_some();
         tap_ctrl.train_active.store(train_on, Ordering::Relaxed);
+        tap_ctrl
+            .live_learn_active
+            .store(app.live_learn.is_active() && !train_on, Ordering::Relaxed);
         let want_hangover = if let Some(t) = app.train.as_ref().filter(|_| train_on) {
             t.hangover_ms()
         } else {
@@ -247,6 +271,19 @@ impl LoopHousekeeping {
             schedule.mark_input_dirty();
         }
         if let Some(paused) = pause_cmd {
+            let _ = control_tx.try_send(Control::Pause(paused));
+        }
+        let ll_out = app
+            .live_learn
+            .tick(app.sleep.state != ModelState::Sleeping, now);
+        if ll_out.dirty {
+            app.transcript_epoch = app.transcript_epoch.wrapping_add(1);
+            schedule.mark_input_dirty();
+        }
+        if let Some(msg) = ll_out.toast {
+            app.set_toast(msg);
+        }
+        if let Some(paused) = ll_out.pause_mic {
             let _ = control_tx.try_send(Control::Pause(paused));
         }
         let want_mouse = app.view == ViewMode::Train && app.train_scores.open;

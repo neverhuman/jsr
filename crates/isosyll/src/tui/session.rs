@@ -35,6 +35,14 @@ pub(super) enum Wire {
         text: String,
         pcm_16k: Vec<i16>,
     },
+    LiveLearnClip {
+        segment_id: u64,
+        start_sample: u64,
+        end_sample: u64,
+        text: String,
+        words: Vec<WordConfidence>,
+        pcm_16k: Vec<i16>,
+    },
     InputDone,
     RefinerDone,
     Failure(String),
@@ -55,6 +63,7 @@ pub(super) struct TapControl {
     pub(super) attn_layer: AtomicU8,
     pub(super) hangover_ms: AtomicU32,
     pub(super) train_active: AtomicBool,
+    pub(super) live_learn_active: AtomicBool,
     pub(super) voice_armed: AtomicBool,
     pub(super) voice_lex_epoch: AtomicU64,
     pub(super) voice_lexicon: Mutex<Option<SessionLexicalMemory>>,
@@ -68,6 +77,7 @@ impl TapControl {
             attn_layer: AtomicU8::new(0),
             hangover_ms: AtomicU32::new(600),
             train_active: AtomicBool::new(false),
+            live_learn_active: AtomicBool::new(false),
             voice_armed: AtomicBool::new(false),
             voice_lex_epoch: AtomicU64::new(0),
             voice_lexicon: Mutex::new(None),
@@ -187,6 +197,15 @@ pub(super) fn final_worker(
                     let train_seg = if tap_ctrl.train_active.load(Ordering::Relaxed) {
                         Some(Wire::TrainSegment {
                             text: trimmed.clone(),
+                            pcm_16k: snapshot.pcm,
+                        })
+                    } else if tap_ctrl.live_learn_active.load(Ordering::Relaxed) {
+                        Some(Wire::LiveLearnClip {
+                            segment_id: id,
+                            start_sample: snapshot.start_sample,
+                            end_sample: snapshot.end_sample,
+                            text: trimmed.clone(),
+                            words: out.words.clone(),
                             pcm_16k: snapshot.pcm,
                         })
                     } else {
