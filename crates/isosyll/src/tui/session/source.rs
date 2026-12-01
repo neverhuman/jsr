@@ -17,6 +17,7 @@ use park::SourcePark;
 #[allow(clippy::too_many_arguments)]
 pub(in crate::tui) fn source_worker(
     args: TuiArgs,
+    expected_input: Option<crate::audio::AudioFormat>,
     segmenter: Segmenter,
     finals: Refinements,
     controls: Receiver<Control>,
@@ -54,7 +55,14 @@ pub(in crate::tui) fn source_worker(
         .unwrap_or_else(|_| Err("live inference worker panicked".into()))
     });
     let result = (|| -> Result<(), String> {
-        let mut source = AudioSource::open(args.file.as_deref(), args.device.as_deref())?;
+        let mut source = match expected_input.as_ref() {
+            Some(expected) => AudioSource::open_expected(
+                args.file.as_deref(),
+                args.device.as_deref(),
+                Some(expected),
+            )?,
+            None => AudioSource::open(args.file.as_deref(), args.device.as_deref())?,
+        };
         events
             .send(Wire::Ready(source.format().clone(), Instant::now()))
             .map_err(|_| "UI closed")?;

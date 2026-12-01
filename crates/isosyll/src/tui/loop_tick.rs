@@ -90,24 +90,7 @@ pub(super) fn apply_source_ready(app: &mut App, _args: &TuiArgs, format: &AudioF
         "{} Hz · {}ch · {}",
         format.sample_rate, format.channels, format.sample_format
     );
-    app.train_device = Some(ultra_personal::DeviceIdentity {
-        os: std::env::consts::OS.to_owned(),
-        backend: if format.is_microphone {
-            "mic".to_owned()
-        } else {
-            "file".to_owned()
-        },
-        device_id: format.device_id.clone(),
-        device_name: format.label.clone(),
-        sample_rate_hz: format.sample_rate,
-        channels: format.channels,
-        sample_format: format.sample_format.clone(),
-        channel_policy: if format.channels == 1 {
-            "mono".to_owned()
-        } else {
-            "downmix".to_owned()
-        },
-    });
+    app.train_device = Some(format.device_identity());
     if app.train_requested {
         app.ensure_train_session(now);
         app.set_view(ViewMode::Train);

@@ -36,6 +36,64 @@ pub(super) fn list_devices() -> Result<Vec<DeviceInfo>, AudioError> {
         .collect()
 }
 
+fn input_config(
+    id: Option<&str>,
+) -> Result<(cpal::Device, cpal::SupportedStreamConfig, AudioFormat), AudioError> {
+    let host = cpal::default_host();
+    let device = if let Some(id) = id {
+        let parsed = id.parse::<cpal::DeviceId>().map_err(|e| {
+            AudioError::Backend(format!(
+                "invalid device ID {id:?}: {e}; run `isosyll tui --list-devices`"
+            ))
+        })?;
+        host.device_by_id(&parsed).ok_or_else(|| {
+            AudioError::Backend(format!(
+                "input device {id:?} is unavailable; run `isosyll tui --list-devices`"
+            ))
+        })?
+    } else {
+        host.default_input_device().ok_or_else(|| {
+            AudioError::Backend("no default microphone; connect one or pass a WAV file".into())
+        })?
+    };
+    let valid = |c: &cpal::SupportedStreamConfig| {
+        (1..=2).contains(&c.channels())
+            && (4_000..=192_000).contains(&c.sample_rate())
+            && !c.sample_format().is_dsd()
+    };
+    let default = device.default_input_config().map_err(device_error)?;
+    let config = if valid(&default) {
+        default
+    } else {
+        device
+            .supported_input_configs()
+            .map_err(device_error)?
+            .filter_map(|range| range.try_with_standard_sample_rate())
+            .find(valid)
+            .ok_or_else(|| {
+                AudioError::Backend("device has no supported mono/stereo PCM configuration".into())
+            })?
+    };
+    let device_id = Some(device.id().map_err(device_error)?.to_string());
+    let format = AudioFormat {
+        label: device
+            .description()
+            .map_err(device_error)?
+            .name()
+            .to_owned(),
+        sample_rate: config.sample_rate(),
+        channels: config.channels(),
+        sample_format: config.sample_format().to_string(),
+        is_microphone: true,
+        device_id,
+    };
+    Ok((device, config, format))
+}
+
+pub(super) fn probe(id: Option<&str>) -> Result<AudioFormat, AudioError> {
+    input_config(id).map(|(_, _, format)| format)
+}
+
 pub(super) struct Capture {
     stream: Option<cpal::Stream>,
     reader: queue::Reader,
@@ -46,58 +104,15 @@ pub(super) struct Capture {
 }
 
 impl Capture {
-    pub(super) fn open(id: Option<&str>) -> Result<Self, AudioError> {
-        let host = cpal::default_host();
-        let device = if let Some(id) = id {
-            let parsed = id.parse::<cpal::DeviceId>().map_err(|e| {
-                AudioError::Backend(format!(
-                    "invalid device ID {id:?}: {e}; run `isosyll tui --list-devices`"
-                ))
-            })?;
-            host.device_by_id(&parsed).ok_or_else(|| {
-                AudioError::Backend(format!(
-                    "input device {id:?} is unavailable; run `isosyll tui --list-devices`"
-                ))
-            })?
-        } else {
-            host.default_input_device().ok_or_else(|| {
-                AudioError::Backend("no default microphone; connect one or pass a WAV file".into())
-            })?
-        };
-        let valid = |c: &cpal::SupportedStreamConfig| {
-            (1..=2).contains(&c.channels())
-                && (4_000..=192_000).contains(&c.sample_rate())
-                && !c.sample_format().is_dsd()
-        };
-        let default = device.default_input_config().map_err(device_error)?;
-        let config = if valid(&default) {
-            default
-        } else {
-            device
-                .supported_input_configs()
-                .map_err(device_error)?
-                .filter_map(|range| range.try_with_standard_sample_rate())
-                .find(valid)
-                .ok_or_else(|| {
-                    AudioError::Backend(
-                        "device has no supported mono/stereo PCM configuration".into(),
-                    )
-                })?
-        };
+    pub(super) fn open_checked(
+        id: Option<&str>,
+        expected: Option<&AudioFormat>,
+    ) -> Result<Self, AudioError> {
+        let (device, config, format) = input_config(id)?;
+        if let Some(expected) = expected {
+            super::probe::verify_input(expected, &format)?;
+        }
         let sample_format = config.sample_format();
-        let device_id = Some(device.id().map_err(device_error)?.to_string());
-        let format = AudioFormat {
-            label: device
-                .description()
-                .map_err(device_error)?
-                .name()
-                .to_owned(),
-            sample_rate: config.sample_rate(),
-            channels: config.channels(),
-            sample_format: sample_format.to_string(),
-            is_microphone: true,
-            device_id,
-        };
         let (writer, reader) = queue::capture_queue(format.sample_rate, format.channels);
         let shared = reader.shared.clone();
         // Each monomorphisation captures only preallocated queue state and Arcs.

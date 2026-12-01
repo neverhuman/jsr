@@ -194,6 +194,71 @@ The importer shares the profile writer lease with capture/export, deduplicates
 existing prompts and preserves deterministic family splits. Never scan notes as
 part of installation.
 
+## Local Mac adaptation per microphone
+
+Close the current capture session with `q` before making a snapshot. List its
+verified microphone profiles, then run one local adaptation command:
+
+```sh
+rtk proxy target/aarch64-apple-darwin/release/isosyll personal profiles --json
+ops/personal/adapt-mac.sh --profile PROFILE_ID --steps 120
+```
+
+The helper freezes an immutable snapshot, checks the exact float checkpoint and
+tokenizer, measures baseline DEV WER, fine-tunes a unified normal/fast/turbo LoRA
+model on training clips, exports a verified native candidate, and compares both
+models on the same DEV clips. It explicitly uses the Mac CPU with four threads
+by default. `--threads`, `--steps`, `--runtime-sec` and `--max-rss-gib` set finite
+budgets; the supervisor watches only the process group it creates. It stops on
+RAM, disk, wall-clock or monitor failure and retains every attempt. No process
+on xbabe3 is started by this command.
+
+Prerequisites are a built native `isosyll` and `ultra-engine-prepare`, PyTorch in
+`ISOSYLL_TRAIN_PYTHON` (default `python3`), the complete verified native baseline,
+and the exact H247 float master retained under
+`~/Library/Application Support/isosyll/training-models/h247-step450/step450_ema.pt`.
+The helper performs no download. `--base-checkpoint`, `--baseline`,
+`--isosyll-bin` and `--prepare-bin` accept explicit local paths. It refuses cloud
+URIs and data/model paths inside the checkout. A pre-existing snapshot can be
+reused with `--snapshot ABSOLUTE_SNAPSHOT`; its microphone identity is checked.
+Recordings can resume after the snapshot is frozen. Activation needs capture to
+close again so the profile writer lease is available.
+
+Runs remain under `<personal-dir>/adaptations/PROFILE_ID/RUN_ID/`. `STATUS.json`
+shows the stage, `training/STATUS.json` shows completed optimizer steps and loss,
+and `paired-eval/REPORT.json` records overall and per-rate intended-prompt WER.
+References still need independent transcript checking before being described as
+clean ground truth. DEV is never used for optimization, and sealed clips are
+not decoded. Run IDs and generations are never overwritten or cleaned up.
+
+Promote a candidate after its paired DEV comparison, or add `--activate` to the
+adaptation command to request promotion after successful evaluation:
+
+```sh
+isosyll personal model-activate --profile PROFILE_ID \
+  --evaluation /absolute/retained-run/paired-eval --rate all
+```
+
+Promotion binds a verified generation and evaluation to the exact speaker,
+microphone hardware, capture chain and requested rate. It refuses a regression
+or unsupported rate rather than replacing the selected model. The shared base
+model remains unchanged, and prior generations and activation receipts remain
+available. Deactivation changes only the profile pointer:
+
+```sh
+isosyll personal model-deactivate --profile PROFILE_ID --rate all
+```
+
+The next microphone launch automatically chooses a valid matching promoted
+generation before loading both inference engines. It probes the selected device
+without starting its stream, pins its stable hardware UID, and checks the full
+capture identity again before acquisition. Same-name microphones do not share a
+model. Ambiguous or corrupt bindings stop with an explicit error. Switching to a
+different microphone requires a new session; a running session never changes
+models mid-utterance. `--model DIR` pins that model, and `--no-personal-model`
+or `--personal-model off` uses the fallback baseline. `--baseline-model DIR`
+sets that fallback without disabling automatic microphone selection.
+
 ## Remote storage and preflight
 
 The user approved a specific exception to the data-drive convention: personal

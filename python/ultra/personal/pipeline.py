@@ -269,7 +269,9 @@ def train_and_export(args, sampler, rnnt, ctc, cfg, admission, output: Path) -> 
     _status(output, "running", "training")
     checkpoint = str(output / f"personal_{args.rate_profile}.pt")
     summary = finetune_personal(args.base_ckpt, sampler, rnnt.encode, ctc.encode,
-                               checkpoint, cfg, wise_alphas=parse_alphas(args))
+                               checkpoint, cfg, wise_alphas=parse_alphas(args),
+                               progress=lambda detail: _status(output, "running", "training",
+                                                               progress=detail))
     if torch.device(args.device).type == "cuda":
         torch.cuda.empty_cache()
     if args.export_wise_alpha != 1.0:

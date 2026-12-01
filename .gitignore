@@ -12,6 +12,8 @@ __pycache__/
 /AGENT_CHAT.md
 /AGENT_CHAT.lock
 /WER_PUSH_CHAT.md
+/PERSONAL_TRAIN_CHAT.md
+/PERSONAL_TRAIN_CHAT.lock
 /tui_chat.md
 /tui_chat.lock
 /agent_paper.md

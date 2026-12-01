@@ -197,6 +197,7 @@ def test_end_to_end_finetune_frozen_invariance_wise_ft_and_native_ema_export(tmp
             max_batch=2,
             device="cpu",
         )
+        progress = []
         summary = finetune_personal(
             base_ckpt,
             sampler,
@@ -205,8 +206,13 @@ def test_end_to_end_finetune_frozen_invariance_wise_ft_and_native_ema_export(tmp
             out_ckpt,
             cfg,
             wise_alphas=(0.5,),
+            progress=progress.append,
         )
         assert summary["steps"] == 3
+        assert [row["step"] for row in progress] == [1, 2, 3]
+        assert all(row["steps"] == 3 and row["device"] == "cpu" and np.isfinite(row["loss"])
+                   for row in progress)
+        assert progress[-1]["elapsed_sec"] >= progress[0]["elapsed_sec"] >= 0
         assert os.path.isfile(out_ckpt)
         assert "a050" in summary["wise_checkpoints"]
 

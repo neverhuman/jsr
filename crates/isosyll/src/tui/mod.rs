@@ -15,6 +15,7 @@ mod sanitize;
 pub mod scheduler;
 mod session;
 mod showcase;
+mod startup_model;
 mod telemetry;
 mod terminal;
 pub mod theme;
@@ -42,7 +43,7 @@ use input::{control_for_outcome, handle_key, KeyOutcome};
 use loop_tick::{
     apply_source_ready, build_app, dispatch_voice_events, sample_diagnostic_json, LoopHousekeeping,
 };
-use output::{diagnostic, startup};
+use output::diagnostic;
 use resource_state::{activity, apply_resource, history_result};
 use scheduler::Scheduler;
 use session::{Control, OrderedFinals, Wire};
@@ -61,14 +62,12 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         segmenter,
         engine,
         cfg,
+        expected_input,
+        model_status,
     } = workers::prepare(args)?;
     let mut app = build_app(args, &monitor);
-    let mut terminal = startup(
-        &mut diagnostics,
-        &monitor,
-        "enter_terminal",
-        terminal::TerminalGuard::enter().map_err(|e| e.to_string()),
-    )?;
+    app.model = model_status;
+    let mut terminal = workers::enter_terminal(&mut diagnostics, &monitor)?;
     let mut renderer = render::Renderer::default();
     let history = HistoryLoader::start();
     let mut workers = workers::spawn(
@@ -76,6 +75,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
         segmenter,
         engine,
         cfg,
+        expected_input,
         app.effective_tier().index() as u8,
         app.governor.layer_stride() as u8,
     );

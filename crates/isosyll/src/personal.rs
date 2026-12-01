@@ -17,11 +17,14 @@ use ultra_personal::{
 mod bank;
 #[path = "personal_datasets.rs"]
 mod datasets;
+#[path = "personal_models.rs"]
+pub(crate) mod models;
 #[path = "personal_profiles.rs"]
 mod profiles;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersonalCmd {
+    Model(models::ModelCommand),
     Profiles {
         personal_dir: Option<PathBuf>,
         json: bool,
@@ -97,6 +100,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<PersonalCmd>, String> {
         return Ok(None);
     }
     match sub.as_str() {
+        "model-activate" | "model-deactivate" => models::parse(sub, iter).map(|cmd| cmd.map(PersonalCmd::Model)),
         "profiles" => {
             let mut personal_dir = None;
             let mut json = false;
@@ -278,7 +282,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<PersonalCmd>, String> {
             }
         }
         other => Err(format!(
-            "unknown personal subcommand '{other}'; expected profiles|bank-import|bank-generate|snapshot|snapshot-verify|snapshot-import|evaluate"
+            "unknown personal subcommand '{other}'; expected profiles|bank-import|bank-generate|snapshot|snapshot-verify|snapshot-import|evaluate|model-activate|model-deactivate"
         )),
     }
 }
@@ -292,6 +296,7 @@ fn store_for(dir: Option<&PathBuf>) -> ProfileStore {
 
 pub fn run(cmd: &PersonalCmd) -> Result<(), String> {
     match cmd {
+        PersonalCmd::Model(command) => models::run(command),
         PersonalCmd::Evaluate {
             snapshot,
             baseline,

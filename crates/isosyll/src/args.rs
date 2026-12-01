@@ -47,6 +47,8 @@ pub struct StreamArgs {
 pub struct TuiArgs {
     pub file: Option<PathBuf>,
     pub model: Option<PathBuf>,
+    pub baseline_model: Option<PathBuf>,
+    pub personal_model: AutoOff,
     pub device: Option<String>,
     pub list_devices: bool,
     pub power: PowerMode,
@@ -176,6 +178,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
     let mut a = TuiArgs {
         file: None,
         model: None,
+        baseline_model: None,
+        personal_model: AutoOff::Auto,
         device: None,
         list_devices: false,
         power: PowerMode::Auto,
@@ -217,6 +221,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         match flag.as_str() {
             "--" => files_only = true,
             "--model" => a.model = Some(PathBuf::from(val(c)?)),
+            "--baseline-model" => a.baseline_model = Some(PathBuf::from(val(c)?)),
+            "--personal-model" => a.personal_model = AutoOff::parse(&flag, &val(c)?)?,
             "--device" => a.device = Some(val(c)?),
             "--power" => a.power = val(c)?.parse()?,
             "--visuals" => a.visuals = val(c)?.parse()?,
@@ -254,13 +260,21 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                 };
             }
             "--voice-macros" => a.voice_macros = Some(PathBuf::from(val(c)?)),
-            "--no-color" | "--list-devices" | "--sweep" | "--no-ambient" | "--reduced-motion"
-            | "--train" | "--showcase" | "--true-color" => {
+            "--no-color"
+            | "--list-devices"
+            | "--sweep"
+            | "--no-ambient"
+            | "--reduced-motion"
+            | "--no-personal-model"
+            | "--train"
+            | "--showcase"
+            | "--true-color" => {
                 if inline.is_some() {
                     return Err(format!("{flag} takes no value"));
                 }
                 match flag.as_str() {
                     "--no-color" => a.no_color = true,
+                    "--no-personal-model" => a.personal_model = AutoOff::Off,
                     "--list-devices" => a.list_devices = true,
                     "--sweep" => a.waterfall = WaterfallMode::Sweep,
                     "--no-ambient" => a.no_ambient = true,

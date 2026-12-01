@@ -10,6 +10,7 @@ mod linux_pipe;
 mod macos;
 mod park;
 pub mod playback;
+pub(crate) mod probe;
 #[cfg(any(target_os = "macos", test))]
 mod queue;
 
@@ -172,10 +173,22 @@ pub struct AudioSource {
 
 impl AudioSource {
     pub fn open(file: Option<&Path>, device: Option<&str>) -> Result<Self, String> {
-        Self::open_typed(file, device).map_err(|e| e.to_string())
+        Self::open_expected(file, device, None)
     }
 
-    fn open_typed(file: Option<&Path>, device: Option<&str>) -> Result<Self, AudioError> {
+    pub(crate) fn open_expected(
+        file: Option<&Path>,
+        device: Option<&str>,
+        expected: Option<&AudioFormat>,
+    ) -> Result<Self, String> {
+        Self::open_typed(file, device, expected).map_err(|e| e.to_string())
+    }
+
+    fn open_typed(
+        file: Option<&Path>,
+        device: Option<&str>,
+        expected: Option<&AudioFormat>,
+    ) -> Result<Self, AudioError> {
         if file.is_some() && device.is_some() {
             return Err(AudioError::Format(
                 "file input conflicts with --device".into(),
@@ -188,7 +201,10 @@ impl AudioSource {
         } else {
             #[cfg(target_os = "macos")]
             {
-                let capture = macos::Capture::open(device)?;
+                let pinned = expected
+                    .and_then(|format| format.device_id.as_deref())
+                    .or(device);
+                let capture = macos::Capture::open_checked(pinned, expected)?;
                 let format = capture.format.clone();
                 (Source::Microphone(capture), format)
             }
@@ -206,6 +222,9 @@ impl AudioSource {
                 ));
             }
         };
+        if let Some(expected) = expected {
+            probe::verify_input(expected, &format)?;
+        }
         let resampler =
             Resampler16k::new(format.sample_rate).map_err(|e| AudioError::Format(e.to_string()))?;
         Ok(Self {

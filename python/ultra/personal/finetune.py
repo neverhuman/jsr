@@ -282,6 +282,7 @@ def finetune_personal(
     cfg: PersonalTrainConfig,
     *,
     wise_alphas: tuple[float, ...] = (),
+    progress: Callable[[dict], None] | None = None,
 ) -> dict:
     """Run one complete personal multi-rate adaptation round from a verified float master `.pt`."""
     validate_train_config(cfg)
@@ -409,6 +410,9 @@ def finetune_personal(
 
         loss_history.append(float(loss.detach().cpu()))
         ctc_masked_total += int(out["ctc_masked"])
+        if progress is not None:
+            progress({"step": step, "steps": cfg.steps, "loss": loss_history[-1],
+                      "elapsed_sec": time.monotonic() - started, "device": str(device)})
 
     # Merge FP32 LoRA back into standard nn.Linear weights (both live and EMA).
     model_cpu = model.to("cpu")

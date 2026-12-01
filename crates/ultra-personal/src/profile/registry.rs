@@ -80,12 +80,24 @@ impl ProfileStore {
         self.write_profile(record)
     }
 
-    fn write_profile(&self, record: &ProfileRecord) -> Result<PathBuf, ProfileError> {
+    pub(super) fn write_profile(&self, record: &ProfileRecord) -> Result<PathBuf, ProfileError> {
         let dir = self.profile_dir(&record.profile_id)?;
         storage::private_dir(&dir.join("audio").join("pcm16k"))?;
         storage::private_dir(&dir.join("snapshots"))?;
         storage::private_dir(&dir.join("gens"))?;
         let path = storage::confined_path(&dir, Path::new("profile.json"))?;
+        if path.exists() {
+            let previous = self.load_profile(&record.profile_id)?;
+            if previous.device != record.device
+                || previous.speaker_id != record.speaker_id
+                || previous.chain_revision_id != record.chain_revision_id
+            {
+                return Err(storage::invalid(
+                    "profile identifier collision; existing profile retained",
+                )
+                .into());
+            }
+        }
         storage::check_failure("profile_sync")?;
         storage::atomic_replace(&path, &serde_json::to_vec_pretty(record)?)?;
         Ok(dir)
@@ -99,7 +111,8 @@ impl ProfileStore {
         }
         let bytes = fs::read(path)?;
         let record: ProfileRecord = serde_json::from_slice(&bytes)?;
-        if record.profile_id != profile_id
+        if record.schema_version != 1
+            || record.profile_id != profile_id
             || record.device.chain_revision_id() != record.chain_revision_id
         {
             return Err(ProfileError::InvalidId(profile_id.to_owned()));
@@ -132,6 +145,41 @@ impl ProfileStore {
         Ok(out)
     }
 
+    /// Read-only, exact capture-chain lookup. Ambiguous identities never select by list order.
+    pub fn find_matching_profile(
+        &self,
+        device: &DeviceIdentity,
+        speaker_id: Option<&str>,
+    ) -> Result<Option<ProfileRecord>, ProfileError> {
+        if device
+            .device_id
+            .as_deref()
+            .is_none_or(|id| id.trim().is_empty())
+        {
+            return Err(storage::invalid("stable microphone identity is required").into());
+        }
+        let revision = device.chain_revision_id();
+        let mut found = None;
+        for profile in self.list_profiles()? {
+            if speaker_id.is_some_and(|speaker| profile.speaker_id != speaker) {
+                continue;
+            }
+            if profile.chain_revision_id == revision {
+                if profile.device != *device {
+                    return Err(storage::invalid("microphone chain hash collision").into());
+                }
+                if found.is_some() {
+                    return Err(storage::invalid(
+                        "ambiguous exact microphone profiles; choose --profile",
+                    )
+                    .into());
+                }
+                found = Some(profile);
+            }
+        }
+        Ok(found)
+    }
+
     /// Find an existing profile matching exact L1 `chain_revision_id`, or create a new isolated one.
     pub fn open_or_create_for_device(
         &self,
@@ -148,14 +196,26 @@ impl ProfileStore {
                 "stable microphone hardware identity is unavailable".into(),
             ));
         }
-        let target_rev = device.chain_revision_id();
-        for prof in self.list_profiles()? {
-            if prof.chain_revision_id == target_rev && prof.speaker_id == speaker_id {
-                return Ok(prof);
-            }
+        if let Some(profile) = self.find_matching_profile(&device, Some(speaker_id))? {
+            return Ok(profile);
         }
         let rec = ProfileRecord::new(speaker_id, device, now_ms);
-        self.save_profile(&rec)?;
+        let dir = self.profile_dir(&rec.profile_id)?;
+        let _lease = storage::WriterLease::acquire(&dir)?;
+        if dir.join("profile.json").try_exists()? {
+            let existing = self.load_profile(&rec.profile_id)?;
+            if existing.speaker_id == rec.speaker_id
+                && existing.device == rec.device
+                && existing.chain_revision_id == rec.chain_revision_id
+            {
+                return Ok(existing);
+            }
+            return Err(storage::invalid(
+                "profile identifier collision; existing profile retained",
+            )
+            .into());
+        }
+        self.write_profile(&rec)?;
         Ok(rec)
     }
 }

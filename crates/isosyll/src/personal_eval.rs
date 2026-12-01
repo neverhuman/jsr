@@ -14,7 +14,7 @@ use ultra_eval::corpus::MacroWeights;
 use ultra_eval::score::{score_rate_slices, score_report, ScoreRecord};
 use ultra_personal::{sha256_hex, storage};
 
-mod inputs;
+pub(crate) mod inputs;
 use inputs::{Clip, ModelIdentity};
 
 pub(super) struct EvalArgs {

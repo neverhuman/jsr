@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ultra_personal::{DataSplit, SnapshotManifest};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct Row {
+pub(crate) struct Row {
     pub utt_id: String,
     pub profile_id: String,
     pub session_id: String,
@@ -22,7 +22,7 @@ pub(super) struct Row {
 }
 
 #[derive(Clone, Serialize)]
-pub(super) struct Clip {
+pub(crate) struct Clip {
     pub row: Row,
     pub cluster: String,
     #[serde(skip)]
@@ -30,7 +30,7 @@ pub(super) struct Clip {
 }
 
 #[derive(Serialize)]
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
     pub root: PathBuf,
     pub manifest_sha256: String,
     pub ledger_sha256: String,
@@ -53,7 +53,7 @@ fn bytes(root: &Path, manifest: &SnapshotManifest, name: &str) -> Result<Vec<u8>
     Ok(data)
 }
 
-pub(super) fn snapshot(root: &Path) -> Result<Snapshot, String> {
+pub(crate) fn snapshot(root: &Path) -> Result<Snapshot, String> {
     let path = storage::confined_path(root, Path::new("MANIFEST.json")).map_err(err)?;
     let original = fs::read(&path).map_err(err)?;
     ultra_personal::verify_portable_snapshot(root).map_err(err)?;
@@ -157,8 +157,8 @@ pub(super) fn cluster(clips: &mut [Clip]) {
     }
 }
 
-#[derive(Clone, Serialize, PartialEq, Eq)]
-pub(super) struct ModelIdentity {
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct ModelIdentity {
     pub root: PathBuf,
     pub manifest_sha256: String,
     pub files: usize,
@@ -186,7 +186,7 @@ fn inventory(root: &Path, dir: &Path, names: &mut BTreeSet<String>) -> Result<()
     Ok(())
 }
 
-pub(super) fn model(root: &Path) -> Result<ModelIdentity, String> {
+pub(crate) fn model(root: &Path) -> Result<ModelIdentity, String> {
     let path = storage::confined_path(root, Path::new("MANIFEST")).map_err(err)?;
     let original = fs::read(&path).map_err(err)?;
     let parsed = crate::model::parse_manifest(std::str::from_utf8(&original).map_err(err)?)?;
@@ -226,7 +226,7 @@ pub(super) fn model(root: &Path) -> Result<ModelIdentity, String> {
     })
 }
 
-pub(super) fn postflight(snapshot: &Snapshot, models: &[ModelIdentity]) -> Result<(), String> {
+pub(crate) fn postflight(snapshot: &Snapshot, models: &[ModelIdentity]) -> Result<(), String> {
     ultra_personal::verify_portable_snapshot(&snapshot.root).map_err(err)?;
     let path = snapshot.root.join("MANIFEST.json");
     if crate::model::sha256_file(&path).map_err(err)? != snapshot.manifest_sha256 {

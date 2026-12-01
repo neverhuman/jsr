@@ -43,7 +43,7 @@ impl AudioSource {
                 let id = self.format.device_id.as_deref().ok_or_else(|| {
                     AudioError::Backend("original microphone has no stable identity".into())
                 })?;
-                let reopened = macos::Capture::open(Some(id))?;
+                let reopened = macos::Capture::open_checked(Some(id), Some(&self.format))?;
                 if !same_input_format(&self.format, &reopened.format) {
                     return Err(AudioError::Backend(
                         "microphone identity or native format changed; source remains parked"

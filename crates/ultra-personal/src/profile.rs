@@ -75,6 +75,10 @@ pub use sig::AcousticSignature;
 
 pub use lock_state::ProfileMatchState;
 mod lock_state;
+mod model_binding;
+pub use model_binding::{
+    ModelBinding, ModelEvaluationProof, ModelRateEvidence, ModelUpdateOutcome,
+};
 
 /// Active adapted model generation metadata for a specific `(mic_profile, rate_bucket)`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,6 +87,9 @@ pub struct ActiveModelSlot {
     pub model_dir: PathBuf,
     pub dev_wer: Option<f64>,
     pub updated_at_ms: u64,
+    /// Legacy slots without verified provenance remain visible but are never auto-selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<ModelBinding>,
 }
 
 /// Persisted microphone-locked personal profile (`profile.json`).

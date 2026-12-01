@@ -41,8 +41,9 @@ pub use matcher::{
     MIN_CAPTURE_VOICED_SEC,
 };
 pub use profile::{
-    AcousticSignature, ActiveModelSlot, DeviceIdentity, ProfileError, ProfileMatchState,
-    ProfileRecord, ProfileStore,
+    AcousticSignature, ActiveModelSlot, DeviceIdentity, ModelBinding, ModelEvaluationProof,
+    ModelRateEvidence, ModelUpdateOutcome, ProfileError, ProfileMatchState, ProfileRecord,
+    ProfileStore,
 };
 pub use rate::{
     estimate_voiced_duration_sec, measure_rate, RateBucket, RateMetrics, RatePolicy,

@@ -13,7 +13,7 @@ for argument in "$@"; do
 done
 personal_root=${ISOSYLL_PERSONAL_DIR:-$HOME/Library/Application Support/isosyll/personal}
 model=${ISOSYLL_MODEL:-$HOME/.local/share/isosyll/model}
-model_explicit=${ISOSYLL_MODEL:-}
+model_explicit=
 forward=()
 while (($#)); do
     case "$1" in
@@ -30,12 +30,14 @@ while (($#)); do
     esac
 done
 personal_root=$(python3 "$helper" path "$personal_root" "$repo")
-if [[ -z $model_explicit && ! -f $model/MANIFEST ]]; then
+if [[ -z $model_explicit && -z ${ISOSYLL_MODEL:-} && ! -f $model/MANIFEST ]]; then
     # Existing verified fallback stays usable; print its exact location below.
     model="$repo/target/host-tune/mac-20261129/download/isosyll-model"
 fi
 [[ $model == /* ]] || { echo 'Model path must be absolute' >&2; exit 1; }
 [[ -t 0 && -t 1 ]] || { echo 'Run this launcher directly in Terminal, without piping its output.' >&2; exit 1; }
 "$binary" model verify --model "$model" >/dev/null
-printf 'Executable: %s\nModel: %s\nPersonal data: %s\n' "$binary" "$model" "$personal_root" >&2
-exec "$binary" tui --model "$model" --personal-dir "$personal_root" ${forward[@]+"${forward[@]}"}
+printf 'Executable: %s\nBaseline: %s\nPersonal data: %s\n' "$binary" "$model" "$personal_root" >&2
+model_flag=--baseline-model
+[[ -z $model_explicit ]] || model_flag=--model
+exec "$binary" tui "$model_flag" "$model" --personal-dir "$personal_root" ${forward[@]+"${forward[@]}"}

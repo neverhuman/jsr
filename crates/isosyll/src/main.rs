@@ -110,6 +110,8 @@ USAGE:
     isosyll personal snapshot-verify DIR
     isosyll personal snapshot-import DIR --out FRESH_DIR
     isosyll personal evaluate --snapshot DIR --baseline MODEL [--candidate MODEL] --out FRESH_DIR
+    isosyll personal model-activate --profile ID --evaluation DIR [--rate all|normal|fast|turbo]
+    isosyll personal model-deactivate --profile ID [--rate all|normal|fast|turbo]
 
 Profiles are isolated per microphone hardware & acoustic signature under
 $ISOSYLL_PERSONAL_DIR (default: XDG data dir / macOS Application Support).
@@ -127,7 +129,10 @@ USAGE:
     isosyll tui [AUDIO] [OPTIONS]
 
 OPTIONS:
-    --model DIR         verified v4.2.0 model directory
+    --model DIR         pin an explicit verified model; bypass microphone routing
+    --baseline-model DIR fallback when no microphone model is registered
+    --personal-model auto|off  exact-microphone model selection (default auto)
+    --no-personal-model use the fallback baseline; disable microphone routing
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
     --list-devices      list input devices without opening the TUI
     --train             start F7 Self-Train: two separate reads per prompt (opt-in capture)

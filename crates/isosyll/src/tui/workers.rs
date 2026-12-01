@@ -4,6 +4,7 @@ use super::session::{
     final_worker, refine_snapshot, source_worker, Control, TapControl, Visual, Wire,
 };
 use crate::args::{AutoOff, TuiArgs};
+use crate::audio::AudioFormat;
 use crate::monitor::{Monitor, ENERGY_SCOPE};
 use crate::stream::Segmenter;
 use crossbeam_channel::{bounded, Receiver, Sender};
@@ -25,6 +26,8 @@ pub(super) struct Prepared {
     pub segmenter: Segmenter,
     pub engine: Engine,
     pub cfg: CommitConfig,
+    pub expected_input: Option<AudioFormat>,
+    pub model_status: String,
 }
 
 pub(super) struct Workers {
@@ -60,6 +63,18 @@ pub(super) fn preflight(args: &TuiArgs) -> Result<Option<bool>, String> {
     Ok(None)
 }
 
+pub(super) fn enter_terminal(
+    diagnostics: &mut Option<File>,
+    monitor: &Monitor,
+) -> Result<super::terminal::TerminalGuard, String> {
+    startup(
+        diagnostics,
+        monitor,
+        "enter_terminal",
+        super::terminal::TerminalGuard::enter().map_err(|e| e.to_string()),
+    )
+}
+
 pub(super) fn prepare(args: &TuiArgs) -> Result<Prepared, String> {
     // Collect startup/model-loading cost, independently of all display clocks.
     let resource_start = Instant::now();
@@ -69,12 +84,19 @@ pub(super) fn prepare(args: &TuiArgs) -> Result<Prepared, String> {
         ..Default::default()
     });
     let mut diagnostics = create(args.diagnostics.as_deref())?;
+    let choice = startup(
+        &mut diagnostics,
+        &monitor,
+        "select_personal_model",
+        super::startup_model::choose(args),
+    )?;
     let dir = startup(
         &mut diagnostics,
         &monitor,
         "resolve_model",
-        crate::resolve_model(args.model.as_deref()).map_err(|e| e.to_string()),
+        crate::resolve_model(choice.path.as_deref()).map_err(|e| e.to_string()),
     )?;
+    choice.verify(&dir)?;
     let mut segmenter = startup(
         &mut diagnostics,
         &monitor,
@@ -83,6 +105,8 @@ pub(super) fn prepare(args: &TuiArgs) -> Result<Prepared, String> {
     )?;
     segmenter.set_token_confidence(true);
     let (engine, cfg) = segmenter.refiner(args.threads);
+    choice.verify(&dir)?;
+    let model_status = choice.status(&dir, args);
     let output = startup(
         &mut diagnostics,
         &monitor,
@@ -94,6 +118,7 @@ pub(super) fn prepare(args: &TuiArgs) -> Result<Prepared, String> {
         json!({"kind":"session", "exploratory":true, "build":run_info::build_identity(),
         "binary_sha256":run_info::exe_sha256(), "model_manifest_sha256":crate::model::sha256_file(&dir.manifest()).ok(),
         "threads":args.threads, "power":args.power.to_string(), "policy":"stream/live-model/c16-B16",
+        "model_selection":model_status, "personal_model_profile":choice.selected.as_ref().map(|selection| &selection.profile_id),
         "energy_scope":ENERGY_SCOPE,"sleep":format!("{:?}",args.sleep),"history":format!("{:?}",args.history),"publishable_receipt":null}),
     )?;
     Ok(Prepared {
@@ -104,6 +129,8 @@ pub(super) fn prepare(args: &TuiArgs) -> Result<Prepared, String> {
         segmenter,
         engine,
         cfg,
+        expected_input: choice.expected_input,
+        model_status,
     })
 }
 
@@ -112,6 +139,7 @@ pub(super) fn spawn(
     segmenter: Segmenter,
     engine: Engine,
     cfg: CommitConfig,
+    expected_input: Option<AudioFormat>,
     tier: u8,
     layer_stride: u8,
 ) -> Workers {
@@ -144,6 +172,7 @@ pub(super) fn spawn(
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             source_worker(
                 args_copy,
+                expected_input,
                 segmenter,
                 finals,
                 controls,
