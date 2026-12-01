@@ -38,7 +38,7 @@ impl ArchFamily {
 
     /// True if native pure-Rust SafeTensors inference is implemented in this crate.
     pub fn rust_native_supported(self) -> bool {
-        matches!(self, Self::Whisper)
+        matches!(self, Self::Whisper | Self::Qwen3Asr)
     }
 }
 
@@ -106,13 +106,10 @@ pub const LEADERBOARD_MODELS: &[TeacherModelSpec] = &[
         required_files: &[
             "config.json",
             "generation_config.json",
-            "preprocessor_config.json",
+            "processor_config.json",
+            "chat_template.jinja",
             "tokenizer.json",
             "tokenizer_config.json",
-            "vocab.json",
-            "added_tokens.json",
-            "special_tokens_map.json",
-            "merges.txt",
             "model.safetensors",
         ],
         notes: "Rank #3 overall & #1 Apache-2.0 single model (Qwen3-ASR 1.7B fine-tune)",
@@ -129,13 +126,10 @@ pub const LEADERBOARD_MODELS: &[TeacherModelSpec] = &[
         required_files: &[
             "config.json",
             "generation_config.json",
-            "preprocessor_config.json",
+            "processor_config.json",
+            "chat_template.jinja",
             "tokenizer.json",
             "tokenizer_config.json",
-            "vocab.json",
-            "added_tokens.json",
-            "special_tokens_map.json",
-            "merges.txt",
             "model.safetensors",
         ],
         notes: "Rank #5 overall; Apache-2.0 Qwen3-ASR 1.7B family",
@@ -152,13 +146,10 @@ pub const LEADERBOARD_MODELS: &[TeacherModelSpec] = &[
         required_files: &[
             "config.json",
             "generation_config.json",
-            "preprocessor_config.json",
+            "processor_config.json",
+            "chat_template.jinja",
             "tokenizer.json",
             "tokenizer_config.json",
-            "vocab.json",
-            "added_tokens.json",
-            "special_tokens_map.json",
-            "merges.txt",
             "model.safetensors",
         ],
         notes: "Rank #9 overall; upstream Apache-2.0 Qwen3-ASR 1.7B base",
@@ -267,7 +258,15 @@ pub const LEADERBOARD_MODELS: &[TeacherModelSpec] = &[
         commercial_ok: false,
         arch: ArchFamily::Qwen3Asr,
         approx_gib: 4.30,
-        required_files: &[],
+        required_files: &[
+            "config.json",
+            "generation_config.json",
+            "processor_config.json",
+            "chat_template.jinja",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model.safetensors",
+        ],
         notes: "Non-commercial #1 single model (5.52% WER); requires --allow-noncommercial",
     },
 ];

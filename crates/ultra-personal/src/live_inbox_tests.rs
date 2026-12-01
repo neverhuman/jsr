@@ -414,3 +414,80 @@ fn auto_admit_prunes_temporary_live_wav_while_keeping_ledger_wav() {
     );
     assert!(mat2.captures[0].high_value_error);
 }
+
+#[test]
+fn two_family_teacher_consensus_waits_for_both_and_flags_consensus_or_split() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ledger = ProfileLedger::open(tmp.path()).unwrap();
+    let mut inbox = LiveInboxStore::open(tmp.path()).unwrap();
+    let pcm = synthetic_pcm(2.0);
+    let cap = inbox
+        .capture_clip(
+            "s1",
+            1,
+            0,
+            pcm.len() as u64,
+            "I'M TEACHING A CLASS TO DAY",
+            0.80,
+            0.60,
+            &pcm,
+            1_000,
+        )
+        .unwrap()
+        .unwrap();
+
+    let cfg2 = AgreementConfig {
+        required_teachers: 2,
+        ..AgreementConfig::default()
+    };
+    let s1 = LiveTeacherScore::from_inference(
+        &cap,
+        "thewhisper-large-v3-turbo",
+        "rev_w",
+        "int8",
+        "I'm teaching a class today.",
+        0.95,
+        0.88,
+        Some(0.01),
+        1.0,
+        200,
+        1_200,
+    );
+    LiveInboxStore::append_teacher_score(tmp.path(), &s1).unwrap();
+    let (auto1, flag1) = inbox
+        .reconcile_scores(&mut ledger, "s1", "ben--bose", "c1", &cfg2, 1_300)
+        .unwrap();
+    assert!(auto1.is_empty() && flag1.is_empty());
+    assert_eq!(inbox.counts(&cfg2).queued, 1);
+
+    // Second independent teacher (Qwen3-ASR) agrees with Whisper -> 2/2 consensus vs Fast!
+    let s2 = LiveTeacherScore::from_inference(
+        &cap,
+        "musci-qwen3-asr",
+        "rev_q",
+        "int8",
+        "I'm teaching a class today.",
+        0.97,
+        0.90,
+        Some(0.01),
+        1.0,
+        180,
+        1_400,
+    );
+    LiveInboxStore::append_teacher_score(tmp.path(), &s2).unwrap();
+    let (_, flag2) = inbox
+        .reconcile_scores(&mut ledger, "s1", "ben--bose", "c1", &cfg2, 1_500)
+        .unwrap();
+    assert_eq!(flag2.len(), 1);
+    let diffs = inbox.pending_diffs(&cfg2);
+    assert_eq!(diffs.len(), 1);
+    match &diffs[0].state {
+        LiveClipState::FlaggedDiff {
+            consensus, reason, ..
+        } => {
+            assert_eq!(*consensus, Some((2, 2)));
+            assert!(reason.contains("2/2 teachers agree"));
+        }
+        other => panic!("expected FlaggedDiff, got {other:?}"),
+    }
+}

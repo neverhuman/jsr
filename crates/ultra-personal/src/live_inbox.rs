@@ -204,6 +204,7 @@ impl LiveWorkerStatus {
 /// Thresholds controlling automatic Fast==Teacher training admission vs. TUI diff flagging.
 #[derive(Debug, Clone)]
 pub struct AgreementConfig {
+    pub required_teachers: usize,
     pub min_words: usize,
     pub min_duration_sec: f32,
     pub max_duration_sec: f32,
@@ -219,6 +220,7 @@ pub struct AgreementConfig {
 impl Default for AgreementConfig {
     fn default() -> Self {
         Self {
+            required_teachers: 1,
             min_words: 3,
             min_duration_sec: 0.7,
             max_duration_sec: 22.0,
@@ -282,9 +284,21 @@ pub fn evaluate_agreement(
         .fold(0.0_f32, f32::max);
 
     if max_wer > 0.0 {
+        let reason = match teacher_consensus_ratio(scores) {
+            Some((agree, total)) if agree == total => {
+                format!(
+                    "{agree}/{total} teachers agree vs fast ({:.0}% WER)",
+                    max_wer * 100.0
+                )
+            }
+            Some((agree, total)) => {
+                format!("teachers split ({agree}/{total}) — listen [Space]")
+            }
+            None => format!("fast vs teacher differ ({:.0}% WER)", max_wer * 100.0),
+        };
         return AgreementOutcome::FlaggedDiff {
             wer: max_wer,
-            reason: format!("fast vs teacher differ ({:.0}% WER)", max_wer * 100.0),
+            reason,
         };
     }
     if cap.word_count < cfg.min_words {
@@ -341,6 +355,7 @@ pub enum LiveClipState {
         model_id: String,
         wer: f64,
         mean_prob: f32,
+        consensus: Option<(usize, usize)>,
         reason: String,
     },
     UserAdmitted {
@@ -371,6 +386,20 @@ pub struct LiveInboxCounts {
     pub discarded: usize,
 }
 
+/// Count how many distinct offline teachers agree on the same normalized transcript (`>= 2` only).
+pub fn teacher_consensus_ratio(scores: &[LiveTeacherScore]) -> Option<(usize, usize)> {
+    if scores.len() < 2 {
+        return None;
+    }
+    let mut counts: std::collections::BTreeMap<Vec<String>, usize> =
+        std::collections::BTreeMap::new();
+    for s in scores {
+        *counts.entry(normalise_words(&s.teacher_text)).or_insert(0) += 1;
+    }
+    let max_agree = counts.values().copied().max().unwrap_or(1);
+    Some((max_agree, scores.len()))
+}
+
 pub(super) fn classify_clip_state(
     cap: &LiveClipCapture,
     scores: &[LiveTeacherScore],
@@ -393,7 +422,7 @@ pub(super) fn classify_clip_state(
             },
         };
     }
-    if scores.is_empty() {
+    if scores.len() < cfg.required_teachers.max(1) {
         return LiveClipState::Queued;
     }
     let latest = &scores[scores.len() - 1];
@@ -403,6 +432,7 @@ pub(super) fn classify_clip_state(
             model_id: latest.model_id.clone(),
             wer,
             mean_prob: latest.teacher_mean_prob,
+            consensus: teacher_consensus_ratio(scores),
             reason,
         },
         AgreementOutcome::SkipNoise { reason } => LiveClipState::Discarded { reason },

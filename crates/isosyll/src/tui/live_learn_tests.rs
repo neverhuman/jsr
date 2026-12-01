@@ -519,3 +519,100 @@ fn low_confidence_snippets_surface_immediately_sorted_lowest_first_and_are_edita
     assert_eq!(app.live_learn.profile_train_count, 1);
     assert_eq!(app.live_learn.counts.low_conf, 0);
 }
+
+#[test]
+fn models_overlay_plus_toggles_two_family_consensus_and_renders_2_of_2_badge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::new(
+        "Bose NC 700 HP".into(),
+        "16000 Hz · 1ch · f32".into(),
+        "v4.2.0".into(),
+        "test".into(),
+        PowerMode::Auto,
+        false,
+    );
+    app.train_cfg = TrainUiConfig {
+        personal_dir: Some(tmp.path().to_path_buf()),
+        ..TrainUiConfig::default()
+    };
+    app.live_learn.cfg.auto_pull = false;
+    app.live_learn
+        .set_enabled(true, &app.train_cfg, None, &app.source, 1_000);
+    app.live_learn.models_overlay_open = true;
+    app.live_learn.model_rows = vec![
+        super::TeacherModelRow {
+            rank: 2,
+            alias: "thewhisper-large-v3-turbo".into(),
+            wer_pct: 5.65,
+            approx_gib: 3.05,
+            license: "CC-BY-4.0".into(),
+            arch: "whisper".into(),
+            native_rust_supported: true,
+            status: "ready".into(),
+            error: None,
+        },
+        super::TeacherModelRow {
+            rank: 3,
+            alias: "musci-qwen3-asr".into(),
+            wer_pct: 5.70,
+            approx_gib: 3.85,
+            license: "Apache-2.0".into(),
+            arch: "qwen3_asr".into(),
+            native_rust_supported: true,
+            status: "ready".into(),
+            error: None,
+        },
+    ];
+    app.live_learn.model_selected = 1;
+    app.live_learn
+        .handle_models_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
+    assert_eq!(
+        app.live_learn.cfg.teacher_model,
+        "thewhisper-large-v3-turbo,musci-qwen3-asr"
+    );
+    assert_eq!(app.live_learn.agreement_cfg.required_teachers, 2);
+
+    // Capture a clip and feed matching scores from both Whisper + Qwen3-ASR -> renders ★2/2!
+    let dir = app.live_learn.profile_dir.clone().unwrap();
+    let pcm = synthetic_pcm(2.0);
+    app.live_learn.on_live_clip(
+        1,
+        0,
+        pcm.len() as u64,
+        "I'M TEACHING A CLASS TO DAY",
+        &[],
+        &pcm,
+        1_200,
+    );
+    app.live_learn.flush_writer();
+    let inbox = LiveInboxStore::open(&dir).unwrap();
+    let cap = &inbox.captures()[0];
+    for (m, rev) in [
+        ("thewhisper-large-v3-turbo", "rev_w"),
+        ("musci-qwen3-asr", "rev_q"),
+    ] {
+        let sc = LiveTeacherScore::from_inference(
+            cap,
+            m,
+            rev,
+            "int8",
+            "I'm teaching a class today.",
+            0.96,
+            0.90,
+            Some(0.01),
+            1.0,
+            200,
+            1_400,
+        );
+        LiveInboxStore::append_teacher_score(&dir, &sc).unwrap();
+    }
+    app.live_learn.models_overlay_open = false;
+    app.live_learn.tick(false, 3_000);
+    app.live_learn.open_drawer(3_100);
+    let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
+    let mut renderer = Renderer::default();
+    term.draw(|f| renderer.draw(f, &app)).unwrap();
+    let screen = buffer_text(&term);
+    assert!(screen.contains("★2/2"));
+    assert!(screen.contains("2/2 teachers agree"));
+}

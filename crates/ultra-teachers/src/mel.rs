@@ -106,6 +106,82 @@ impl WhisperMelFrontend {
         }
         mel
     }
+
+    /// Compute variable-length `[n_mels, padded_frames]` log-Mel features matching
+    /// `Qwen3ASRFeatureExtractor` (`min_samples=8000`, `n_fft=400`, `hop=160`, center reflect-pad,
+    /// drop final STFT frame, Slaney log10 + `(x + 4) / 4`, right-pad to a multiple of `pad_multiple`).
+    /// Returns `(mel_row_major, valid_frames, padded_frames)`.
+    pub fn compute_variable_len(
+        &self,
+        pcm_16k: &[i16],
+        min_samples: usize,
+        pad_multiple: usize,
+    ) -> (Vec<f32>, usize, usize) {
+        let len = pcm_16k.len().max(min_samples).min(WHISPER_CHUNK_SAMPLES);
+        let mut samples = vec![0.0_f32; len];
+        let copy_len = pcm_16k.len().min(len);
+        for (dst, &s) in samples[..copy_len].iter_mut().zip(&pcm_16k[..copy_len]) {
+            *dst = f32::from(s) / 32768.0;
+        }
+        let valid_frames = len / WHISPER_HOP;
+        let mult = pad_multiple.max(1);
+        let rem = valid_frames % mult;
+        let padded_frames = if rem == 0 {
+            valid_frames
+        } else {
+            valid_frames + (mult - rem)
+        };
+
+        let pad = WHISPER_N_FFT / 2;
+        let mut padded = vec![0.0_f32; len + 2 * pad];
+        padded[pad..pad + len].copy_from_slice(&samples);
+        for i in 0..pad {
+            let src = (pad - i).min(len - 1);
+            padded[i] = padded[pad + src];
+            let tail_src = len.saturating_sub(2 + i);
+            padded[pad + len + i] = padded[pad + tail_src];
+        }
+
+        let mut planner = FftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(WHISPER_N_FFT);
+        let mut scratch = vec![Complex::new(0.0_f32, 0.0_f32); WHISPER_N_FFT];
+        let mut power = vec![0.0_f32; self.n_bins];
+
+        let mut mel = vec![0.0_f32; self.n_mels * padded_frames];
+        let mut global_max = f32::NEG_INFINITY;
+
+        for frame in 0..valid_frames {
+            let start = frame * WHISPER_HOP;
+            for i in 0..WHISPER_N_FFT {
+                scratch[i] = Complex::new(padded[start + i] * self.window[i], 0.0);
+            }
+            fft.process(&mut scratch);
+            for (b, c) in scratch[..self.n_bins].iter().enumerate() {
+                power[b] = c.re * c.re + c.im * c.im;
+            }
+            for m in 0..self.n_mels {
+                let frow = &self.mel_filters[m * self.n_bins..(m + 1) * self.n_bins];
+                let mut acc = 0.0_f32;
+                for (fv, pv) in frow.iter().zip(power.iter()) {
+                    acc += fv * pv;
+                }
+                let log_val = acc.max(1e-10).log10();
+                if log_val > global_max {
+                    global_max = log_val;
+                }
+                mel[m * padded_frames + frame] = log_val;
+            }
+        }
+
+        let floor = global_max - 8.0;
+        for m in 0..self.n_mels {
+            let row = &mut mel[m * padded_frames..m * padded_frames + valid_frames];
+            for v in row {
+                *v = (v.max(floor) + 4.0) * 0.25;
+            }
+        }
+        (mel, valid_frames, padded_frames)
+    }
 }
 
 /// Slaney-normalized Mel filterbank matching `librosa.filters.mel(..., norm="slaney")` / Whisper.
