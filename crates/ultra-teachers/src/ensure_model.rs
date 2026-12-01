@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::download::{
     download_model_with_progress, ensure_outside_git_repo, locate_downloaded_model,
-    DownloadedModelMeta,
+    locate_downloaded_model_in_dirs, DownloadedModelMeta,
 };
 use crate::model_identity::verify_downloaded_model;
 use crate::registry::{TeacherModelSpec, LEADERBOARD_MODELS};
@@ -71,11 +71,32 @@ pub fn check_model_availability(spec: &TeacherModelSpec, models_dir: &Path) -> M
     }
 }
 
-/// Inspect every registered leaderboard model under `models_dir` (read-only).
-pub fn inspect_model_inventory(models_dir: &Path) -> Vec<ModelInventoryRow> {
+/// Check whether `spec` is present under any candidate local directory and matches its SHA-256 manifest.
+pub fn check_model_availability_in_dirs(
+    spec: &TeacherModelSpec,
+    dirs: &[PathBuf],
+) -> ModelAvailability {
+    let Some(dir) = locate_downloaded_model_in_dirs(spec, dirs) else {
+        return ModelAvailability::Missing {
+            alias: spec.alias,
+            approx_gib: spec.approx_gib,
+            license: spec.license,
+        };
+    };
+    match verify_downloaded_model(spec, &dir) {
+        Ok(meta) => ModelAvailability::Ready { dir, meta },
+        Err(err) => ModelAvailability::Corrupt {
+            dir,
+            reason: err.to_string(),
+        },
+    }
+}
+
+/// Inspect every registered leaderboard model across `dirs` (read-only).
+pub fn inspect_model_inventory_in_dirs(dirs: &[PathBuf]) -> Vec<ModelInventoryRow> {
     LEADERBOARD_MODELS
         .iter()
-        .map(|spec| match check_model_availability(spec, models_dir) {
+        .map(|spec| match check_model_availability_in_dirs(spec, dirs) {
             ModelAvailability::Ready { dir, meta } => ModelInventoryRow {
                 rank: spec.leaderboard_rank,
                 alias: spec.alias.to_owned(),
@@ -125,16 +146,16 @@ pub fn inspect_model_inventory(models_dir: &Path) -> Vec<ModelInventoryRow> {
         .collect()
 }
 
-/// Ensure a native-Rust teacher model is present and verified under `models_dir`.
-///
-/// - If present & verified: returns immediately with zero network traffic.
-/// - If present & corrupt: fails closed without silently overwriting or trusting damaged files.
-/// - If missing & `auto_pull == true`: pulls from Hugging Face Hub (enforcing outside-git,
-///   license, and 1.5x disk-space checks), verifies `MANIFEST.sha256`, and returns the directory.
-/// - If missing & `auto_pull == false`: returns an actionable configuration error.
-pub fn ensure_model_ready<F>(
+/// Inspect every registered leaderboard model under `models_dir` (read-only).
+pub fn inspect_model_inventory(models_dir: &Path) -> Vec<ModelInventoryRow> {
+    inspect_model_inventory_in_dirs(&[models_dir.to_path_buf()])
+}
+
+/// Ensure a native-Rust teacher model is present across `search_dirs`, downloading into
+/// `search_dirs[0]` when missing and `auto_pull == true`.
+pub fn ensure_model_ready_in_dirs<F>(
     spec: &TeacherModelSpec,
-    models_dir: &Path,
+    search_dirs: &[PathBuf],
     auto_pull: bool,
     allow_noncommercial: bool,
     token: Option<&str>,
@@ -143,16 +164,19 @@ pub fn ensure_model_ready<F>(
 where
     F: FnMut(&str),
 {
+    let models_dir = search_dirs
+        .first()
+        .ok_or_else(|| TeacherError::Config("no teacher models directory configured".into()))?;
     if !spec.arch.rust_native_supported() {
         return Err(TeacherError::Config(format!(
-            "model '{}' ({}) is registered for Phase 2/3 pure-Rust inference; use `thewhisper-large-v3-turbo` today",
+            "model '{}' ({}) is scheduled for Phase 3 pure-Rust inference; native Rust models ready today: thewhisper-large-v3-turbo, musci-qwen3-asr, orukqwen-asr-1.7b, qwen3-asr-1.7b, oruk-fourier-2b",
             spec.alias,
             spec.arch.as_str()
         )));
     }
     ensure_outside_git_repo(models_dir)?;
     on_status(&format!("Checking local model {}…", spec.alias));
-    match check_model_availability(spec, models_dir) {
+    match check_model_availability_in_dirs(spec, search_dirs) {
         ModelAvailability::Ready { dir, meta } => Ok((dir, meta)),
         ModelAvailability::Corrupt { dir, reason } => Err(TeacherError::Format(format!(
             "refusing to use damaged model directory '{}': {reason}",
@@ -189,4 +213,26 @@ where
             Ok((dest, meta))
         }
     }
+}
+
+/// Ensure a native-Rust teacher model is present and verified under `models_dir`.
+pub fn ensure_model_ready<F>(
+    spec: &TeacherModelSpec,
+    models_dir: &Path,
+    auto_pull: bool,
+    allow_noncommercial: bool,
+    token: Option<&str>,
+    on_status: F,
+) -> Result<(PathBuf, DownloadedModelMeta), TeacherError>
+where
+    F: FnMut(&str),
+{
+    ensure_model_ready_in_dirs(
+        spec,
+        &[models_dir.to_path_buf()],
+        auto_pull,
+        allow_noncommercial,
+        token,
+        on_status,
+    )
 }

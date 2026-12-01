@@ -3,12 +3,143 @@
 
 use std::path::PathBuf;
 
-use crate::download::resolve_hf_token;
-use crate::ensure_model::{ensure_model_ready, inspect_model_inventory};
+use crate::download::locate_downloaded_model_in_dirs;
+use crate::ensure_model::{ensure_model_ready_in_dirs, inspect_model_inventory_in_dirs};
+use crate::hf_auth::{
+    clear_hf_token_at, default_hf_token_path, ensure_or_prompt_hf_token, hf_auth_status,
+    prompt_and_save_hf_token, read_token_from_stdin, save_hf_token,
+};
 use crate::live_queue::{run_live_queue_cli, LiveQueueConfig};
 use crate::math::PrecisionMode;
-use crate::registry::{lookup_model, resolve_models_dir};
+use crate::registry::{lookup_model, resolve_models_dir, search_models_dirs, LEADERBOARD_MODELS};
 use crate::TeacherError;
+
+/// Handle `ultra-teacher list [--models-dir DIR] [--json]`.
+pub fn cmd_list(args: &[String]) -> Result<(), TeacherError> {
+    let override_dir = flag_path(args, "--models-dir");
+    let models_dir = resolve_models_dir(override_dir.as_ref());
+    let search_dirs = search_models_dirs(override_dir.as_ref());
+    if has_flag(args, "--json") {
+        let rows: Vec<serde_json::Value> = LEADERBOARD_MODELS
+            .iter()
+            .map(|m| {
+                serde_json::json!({
+                    "rank": m.leaderboard_rank,
+                    "alias": m.alias,
+                    "repo_id": m.repo_id,
+                    "wer_pct": m.leaderboard_avg_wer_pct,
+                    "license": m.license,
+                    "commercial_ok": m.commercial_ok,
+                    "arch": m.arch.as_str(),
+                    "approx_gib": m.approx_gib,
+                    "native_rust_now": m.arch.rust_native_supported(),
+                    "downloaded_dir": locate_downloaded_model_in_dirs(m, &search_dirs).map(|p| p.display().to_string()),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    println!(
+        "{:<4} {:<28} {:>6} {:>7} {:<13} {:<10} {:<8} Status",
+        "Rank", "Alias", "WER%", "GiB", "License", "Arch", "Rust"
+    );
+    for m in LEADERBOARD_MODELS {
+        let rank = if m.leaderboard_rank == 0 {
+            "NC*".to_owned()
+        } else {
+            format!("#{}", m.leaderboard_rank)
+        };
+        let status = match locate_downloaded_model_in_dirs(m, &search_dirs) {
+            Some(p) => format!("downloaded ({})", p.display()),
+            None => "not downloaded".to_owned(),
+        };
+        println!(
+            "{:<4} {:<28} {:>5.2}% {:>6.2} {:<13} {:<10} {:<8} {}",
+            rank,
+            m.alias,
+            m.leaderboard_avg_wer_pct,
+            m.approx_gib,
+            m.license,
+            m.arch.as_str(),
+            if m.arch.rust_native_supported() {
+                "ready"
+            } else {
+                "phase3"
+            },
+            status
+        );
+    }
+    let auth = hf_auth_status(None, &models_dir);
+    println!("\nModels root: {}", models_dir.display());
+    println!(
+        "HF token   : {}",
+        if auth.configured {
+            auth.source
+        } else {
+            "not set (run `ultra-teacher auth` or press [D] -> [h] in isosyll)".to_owned()
+        }
+    );
+    Ok(())
+}
+
+/// Handle `ultra-teacher auth [--status] [--json] [--clear] [--stdin] [--token-file PATH] [--models-dir DIR]`.
+pub fn cmd_auth(args: &[String]) -> Result<(), TeacherError> {
+    let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
+    let token_file = flag_path(args, "--hf-token-file").or_else(|| flag_path(args, "--token-file"));
+    let as_json = has_flag(args, "--json");
+
+    if has_flag(args, "--clear") {
+        let removed = clear_hf_token_at(&default_hf_token_path())?;
+        if as_json {
+            println!("{}", serde_json::json!({ "cleared": removed }));
+        } else if removed {
+            println!("Removed saved Hugging Face token.");
+        } else {
+            println!("No saved Hugging Face token found.");
+        }
+        return Ok(());
+    }
+    if has_flag(args, "--stdin") {
+        let tok = read_token_from_stdin()?;
+        let dst = save_hf_token(&tok)?;
+        if as_json {
+            let st = hf_auth_status(None, &models_dir);
+            println!("{}", serde_json::to_string_pretty(&st)?);
+        } else {
+            println!(
+                "Saved Hugging Face token securely (0600) to {}",
+                dst.display()
+            );
+        }
+        return Ok(());
+    }
+    if let Some(src) = token_file.as_ref().filter(|_| !has_flag(args, "--status")) {
+        let raw = std::fs::read_to_string(src)?;
+        let dst = save_hf_token(&raw)?;
+        println!(
+            "Saved Hugging Face token securely (0600) to {}",
+            dst.display()
+        );
+        return Ok(());
+    }
+    if has_flag(args, "--status") {
+        let st = hf_auth_status(token_file.as_deref(), &models_dir);
+        if as_json {
+            println!("{}", serde_json::to_string_pretty(&st)?);
+        } else {
+            println!(
+                "HF token    : {}",
+                if st.configured { &st.source } else { "not set" }
+            );
+            println!("Token path  : {}", st.token_path);
+            println!("Models root : {}", st.models_dir);
+        }
+        return Ok(());
+    }
+    let _ = prompt_and_save_hf_token()?;
+    Ok(())
+}
 
 fn has_flag(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
@@ -25,8 +156,8 @@ fn flag_path(args: &[String], flag: &str) -> Option<PathBuf> {
 /// Handle `ultra-teacher ensure-model <alias> [--models-dir DIR] [--no-auto-pull] [--allow-noncommercial] [--json]`.
 pub fn cmd_ensure_model(args: &[String]) -> Result<(), TeacherError> {
     if has_flag(args, "--inventory") {
-        let root = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
-        let rows = inspect_model_inventory(&root);
+        let dirs = search_models_dirs(flag_path(args, "--models-dir").as_ref());
+        let rows = inspect_model_inventory_in_dirs(&dirs);
         println!("{}", serde_json::to_string_pretty(&rows)?);
         return Ok(());
     }
@@ -36,14 +167,15 @@ pub fn cmd_ensure_model(args: &[String]) -> Result<(), TeacherError> {
         .map(String::as_str)
         .unwrap_or("thewhisper-large-v3-turbo");
     let spec = lookup_model(alias)?;
-    let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
+    let search_dirs = search_models_dirs(flag_path(args, "--models-dir").as_ref());
     let auto_pull = !has_flag(args, "--no-auto-pull");
     let allow_nc = has_flag(args, "--allow-noncommercial");
     let token_file = flag_path(args, "--hf-token-file");
-    let token = resolve_hf_token(token_file.as_deref());
-    let (dir, meta) = ensure_model_ready(
+    let allow_prompt = auto_pull && !has_flag(args, "--no-prompt") && !has_flag(args, "--json");
+    let token = ensure_or_prompt_hf_token(token_file.as_deref(), allow_prompt)?;
+    let (dir, meta) = ensure_model_ready_in_dirs(
         spec,
-        &models_dir,
+        &search_dirs,
         auto_pull,
         allow_nc,
         token.as_deref(),

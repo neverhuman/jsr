@@ -8,7 +8,8 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ultra_personal::{LiveClipState, LiveClipSummary};
 
 use super::io_worker::{
-    locate_teacher_binary, query_teacher_inventory, spawn_teacher_worker, stop_teacher_worker,
+    locate_teacher_binary, query_hf_auth_status, query_teacher_inventory, save_hf_token_via_cli,
+    spawn_teacher_worker, stop_teacher_worker,
 };
 use super::{LiveLearnOutcome, LiveLearnState};
 
@@ -211,6 +212,8 @@ impl LiveLearnState {
     pub fn open_models_overlay(&mut self) -> LiveLearnOutcome {
         self.models_overlay_open = true;
         self.drawer_open = false;
+        self.hf_token_prompt = false;
+        self.hf_token_buf.clear();
         self.refresh_model_inventory();
         LiveLearnOutcome {
             dirty: true,
@@ -220,6 +223,7 @@ impl LiveLearnState {
     }
 
     pub fn refresh_model_inventory(&mut self) {
+        self.hf_auth = query_hf_auth_status(self.cfg.teacher_models_dir.as_deref());
         match query_teacher_inventory(self.cfg.teacher_models_dir.as_deref()) {
             Ok(rows) => {
                 if let Some(pos) = rows.iter().position(|r| r.alias == self.cfg.teacher_model) {
@@ -237,12 +241,24 @@ impl LiveLearnState {
     }
 
     pub fn handle_models_key(&mut self, key: KeyEvent) -> LiveLearnOutcome {
+        if self.hf_token_prompt {
+            return self.handle_hf_token_prompt_key(key);
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('D') => {
                 self.models_overlay_open = false;
                 LiveLearnOutcome {
                     dirty: true,
                     ..LiveLearnOutcome::default()
+                }
+            }
+            KeyCode::Char('h') => {
+                self.hf_token_prompt = true;
+                self.hf_token_buf.clear();
+                LiveLearnOutcome {
+                    dirty: true,
+                    toast: Some("Paste Hugging Face token (input masked) and press Enter".into()),
+                    pause_mic: None,
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => {
@@ -343,6 +359,60 @@ impl LiveLearnState {
                     dirty: true,
                     toast: Some(toast),
                     pause_mic: None,
+                }
+            }
+            _ => LiveLearnOutcome::default(),
+        }
+    }
+
+    fn handle_hf_token_prompt_key(&mut self, key: KeyEvent) -> LiveLearnOutcome {
+        match key.code {
+            KeyCode::Esc => {
+                self.hf_token_prompt = false;
+                self.hf_token_buf.clear();
+                LiveLearnOutcome {
+                    dirty: true,
+                    toast: Some("HF token entry cancelled".into()),
+                    pause_mic: None,
+                }
+            }
+            KeyCode::Enter => {
+                let raw = std::mem::take(&mut self.hf_token_buf);
+                self.hf_token_prompt = false;
+                let res = save_hf_token_via_cli(&raw, self.cfg.teacher_models_dir.as_deref());
+                drop(raw);
+                match res {
+                    Ok(st) => {
+                        let path = st.token_path.clone();
+                        self.hf_auth = Some(st);
+                        if self.active {
+                            let _ = self.restart_worker();
+                        }
+                        LiveLearnOutcome {
+                            dirty: true,
+                            toast: Some(format!("Saved HF token privately (0600) to {path}")),
+                            pause_mic: None,
+                        }
+                    }
+                    Err(err) => LiveLearnOutcome {
+                        dirty: true,
+                        toast: Some(err),
+                        pause_mic: None,
+                    },
+                }
+            }
+            KeyCode::Backspace => {
+                self.hf_token_buf.pop();
+                LiveLearnOutcome {
+                    dirty: true,
+                    ..LiveLearnOutcome::default()
+                }
+            }
+            KeyCode::Char(c) if !c.is_control() && self.hf_token_buf.len() < 512 => {
+                self.hf_token_buf.push(c);
+                LiveLearnOutcome {
+                    dirty: true,
+                    ..LiveLearnOutcome::default()
                 }
             }
             _ => LiveLearnOutcome::default(),

@@ -616,3 +616,51 @@ fn models_overlay_plus_toggles_two_family_consensus_and_renders_2_of_2_badge() {
     assert!(screen.contains("★2/2"));
     assert!(screen.contains("2/2 teachers agree"));
 }
+
+#[test]
+fn models_overlay_shows_resolved_dir_and_masks_hf_token_prompt() {
+    let mut app = App::new(
+        "Bose NC 700 HP".into(),
+        "16000 Hz · 1ch · f32".into(),
+        "v4.2.0".into(),
+        "test".into(),
+        PowerMode::Auto,
+        false,
+    );
+    app.live_learn.models_overlay_open = true;
+    app.live_learn.hf_auth = Some(super::HfTokenUiStatus {
+        configured: false,
+        source: "not set".to_owned(),
+        token_path: "/Users/test/.local/share/isosyll/hf_token".to_owned(),
+        models_dir: "/Users/test/.local/share/isosyll/teacher-models".to_owned(),
+    });
+    let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
+    let mut renderer = Renderer::default();
+    term.draw(|f| renderer.draw(f, &app)).unwrap();
+    let before = buffer_text(&term);
+    assert!(before.contains("/Users/test/.local/share/isosyll/teacher-models"));
+    assert!(before.contains("press [h] to paste HF token"));
+
+    let _ = app
+        .live_learn
+        .handle_models_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+    assert!(app.live_learn.hf_token_prompt);
+    for ch in "hf_super_secret_token".chars() {
+        let _ = app
+            .live_learn
+            .handle_models_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    term.draw(|f| renderer.draw(f, &app)).unwrap();
+    let during = buffer_text(&term);
+    assert!(during.contains("••••••"));
+    assert!(
+        !during.contains("hf_super_secret_token"),
+        "HF token plaintext must never be rendered on screen"
+    );
+
+    let _ = app
+        .live_learn
+        .handle_models_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!app.live_learn.hf_token_prompt);
+    assert!(app.live_learn.hf_token_buf.is_empty());
+}

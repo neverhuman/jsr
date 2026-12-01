@@ -30,7 +30,7 @@ use io_worker::{
     open_profile_for_live_learn, stop_teacher_worker, LiveClipWriteJob, LiveClipWriteReceipt,
     LiveClipWriter,
 };
-pub use io_worker::{LiveLearnConfig, LiveLearnOutcome, TeacherModelRow};
+pub use io_worker::{HfTokenUiStatus, LiveLearnConfig, LiveLearnOutcome, TeacherModelRow};
 pub use views::{SnippetFilter, SnippetSort};
 
 pub(super) const ECHO_GUARD_MS: u64 = 350;
@@ -48,6 +48,9 @@ pub struct LiveLearnState {
     pub model_selected: usize,
     pub model_rows: Vec<TeacherModelRow>,
     pub model_inventory_err: Option<String>,
+    pub hf_auth: Option<HfTokenUiStatus>,
+    pub hf_token_prompt: bool,
+    pub hf_token_buf: String,
     pub profile_id: Option<String>,
     pub profile_dir: Option<PathBuf>,
     pub chain_revision_id: Option<String>,
@@ -93,6 +96,9 @@ impl Default for LiveLearnState {
             model_selected: 0,
             model_rows: Vec::new(),
             model_inventory_err: None,
+            hf_auth: None,
+            hf_token_prompt: false,
+            hf_token_buf: String::new(),
             profile_id: None,
             profile_dir: None,
             chain_revision_id: None,

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -218,6 +219,15 @@ impl LiveClipWriter {
     }
 }
 
+/// Non-secret HF token & resolved local models directory returned by `ultra-teacher auth --status --json`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HfTokenUiStatus {
+    pub configured: bool,
+    pub source: String,
+    pub token_path: String,
+    pub models_dir: String,
+}
+
 /// Summary row deserialized from `ultra-teacher ensure-model --inventory`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TeacherModelRow {
@@ -342,4 +352,54 @@ pub(super) fn query_teacher_inventory(
         return Err(format!("inventory query failed: {}", stderr.trim()));
     }
     serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid inventory JSON: {e}"))
+}
+
+/// Query non-secret HF auth status & exact resolved local models directory.
+pub(super) fn query_hf_auth_status(models_dir: Option<&Path>) -> Option<HfTokenUiStatus> {
+    let bin = locate_teacher_binary()?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("auth").arg("--status").arg("--json");
+    if let Some(mdir) = models_dir {
+        cmd.arg("--models-dir").arg(mdir);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+/// Save an HF token privately (`0600`) by piping strictly via stdin to `ultra-teacher auth --stdin --json`.
+pub(super) fn save_hf_token_via_cli(
+    token: &str,
+    models_dir: Option<&Path>,
+) -> Result<HfTokenUiStatus, String> {
+    let bin = locate_teacher_binary()
+        .ok_or_else(|| "ultra-teacher binary not found next to isosyll or in PATH".to_owned())?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("auth")
+        .arg("--stdin")
+        .arg("--json")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(mdir) = models_dir {
+        cmd.arg("--models-dir").arg(mdir);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to launch ultra-teacher auth: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(token.as_bytes())
+            .map_err(|e| format!("failed to send token to ultra-teacher auth: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("ultra-teacher auth wait failed: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("HF token rejected: {}", stderr.trim()));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid auth JSON: {e}"))
 }
