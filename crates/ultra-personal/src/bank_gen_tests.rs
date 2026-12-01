@@ -167,7 +167,7 @@ fn prompt_category_parse_and_cycle_roundtrip() {
 
 #[test]
 fn train_session_auto_loads_personal_bank_jsonl_and_supports_endless_refill() {
-    use crate::bank::load_personal_bank_jsonl;
+    use crate::bank::load_personal_bank_jsonl_verified;
     use crate::profile::{DeviceIdentity, ProfileStore};
     use crate::session::TrainSession;
 
@@ -192,7 +192,7 @@ fn train_session_auto_loads_personal_bank_jsonl_and_supports_endless_refill() {
         r#"{"display_text":"Custom personal phrase about 42 benchmarks.","source":"notes"}"#;
     std::fs::write(&bank_path, format!("{custom_line}\n")).unwrap();
 
-    let loaded = load_personal_bank_jsonl(&bank_path);
+    let loaded = load_personal_bank_jsonl_verified(&bank_path).unwrap();
     assert_eq!(loaded.len(), 1);
     assert_eq!(
         loaded[0].spoken_text,

@@ -4,13 +4,15 @@ duration-aware audio-second replay sampler (fixes row-group vs audio-second skew
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
-import os
+import hashlib
 import random
+import math
 from typing import Sequence
 import wave
 
 import numpy as np
+
+from .snapshot import confined_path, verify_snapshot
 
 SAMPLE_RATE = 16000
 
@@ -84,17 +86,25 @@ class PersonalUtterance:
     high_value_error: bool = False
     is_replay: bool = False
     is_speed_bridge: bool = False
+    audio_sha256: str = ""
+    session_id: str = ""
+    profile_id: str = ""
 
 
-def read_wav_pcm16_mono(path: str) -> np.ndarray:
-    """Read 16 kHz mono PCM16 WAV into float32 numpy array in [-1, 1]."""
+def read_wav_pcm16_mono(path: str, *, expected_pcm_sha256: str | None = None) -> np.ndarray:
+    """Decode owned PCM, checking admitted identity before conversion or augmentation."""
     with wave.open(path, "rb") as wf:
         ch = wf.getnchannels()
         sr = wf.getframerate()
         sw = wf.getsampwidth()
-        if ch != 1 or sr != SAMPLE_RATE or sw != 2:
+        if ch != 1 or sr != SAMPLE_RATE or sw != 2 or wf.getcomptype() != "NONE":
             raise ValueError(f"{path}: expected 16kHz mono PCM16, got ch={ch} sr={sr} sw={sw}")
-        raw = wf.readframes(wf.getnframes())
+        count = wf.getnframes()
+        raw = wf.readframes(count)
+        if not count or len(raw) != count * 2:
+            raise ValueError(f"{path}: empty or truncated PCM16 data")
+    if expected_pcm_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_pcm_sha256:
+        raise ValueError(f"{path}: admitted PCM SHA256 mismatch")
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
 
 
@@ -111,32 +121,30 @@ def load_snapshot_utterances(
     snapshot_dir: str,
     split: str = "train",
 ) -> list[PersonalUtterance]:
-    """Load utterances from a Rust-exported `snapshots/<id>/meta.jsonl`."""
-    meta_path = os.path.join(snapshot_dir, "meta.jsonl")
-    if not os.path.isfile(meta_path):
-        raise FileNotFoundError(f"snapshot meta.jsonl not found: {meta_path}")
+    """Load one split from a verified portable snapshot, resolving relative WAVs beneath it."""
+    if split not in ("train", "dev", "seal"):
+        raise ValueError(f"invalid split: {split}")
+    root, rows = verify_snapshot(snapshot_dir)
     out: list[PersonalUtterance] = []
-    with open(meta_path, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            row = json.loads(line)
-            if row.get("split") != split:
-                continue
-            out.append(
-                PersonalUtterance(
-                    utt_id=str(row["utt_id"]),
-                    audio_path=str(row["audio_path"]),
-                    text=str(row["text"]),
-                    split=str(row["split"]),
-                    measured_rate=str(row.get("measured_rate", "normal")),
-                    voiced_sec=float(row.get("voiced_sec", row.get("total_sec", 1.0))),
-                    total_sec=float(row.get("total_sec", row.get("voiced_sec", 1.0))),
-                    label_weight=float(row.get("label_weight", 1.0)),
-                    high_value_error=bool(row.get("high_value_error", False)),
-                )
+    for row in rows:
+        if row["split"] != split:
+            continue
+        out.append(
+            PersonalUtterance(
+                utt_id=str(row["utt_id"]),
+                audio_path=str(confined_path(root, row["audio_path"])),
+                text=str(row["text"]),
+                split=str(row["split"]),
+                measured_rate=str(row["measured_rate"]),
+                voiced_sec=float(row["voiced_sec"]),
+                total_sec=float(row["total_sec"]),
+                label_weight=float(row["label_weight"]),
+                high_value_error=bool(row.get("high_value_error", False)),
+                audio_sha256=str(row["audio_sha256"]),
+                session_id=str(row["session_id"]),
+                profile_id=str(row["profile_id"]),
             )
+        )
     return out
 
 
@@ -167,6 +175,9 @@ def select_utterances_for_rate(
             high_value_error=u.high_value_error,
             is_replay=False,
             is_speed_bridge=True,
+            audio_sha256=u.audio_sha256,
+            session_id=u.session_id,
+            profile_id=u.profile_id,
         )
         for u in utterances
         if u.measured_rate in pol["bridge_buckets"]
@@ -198,13 +209,19 @@ class DurationReplaySampler:
             raise ValueError("DurationReplaySampler requires at least one primary personal utterance")
         if rate_profile not in RATE_POLICIES:
             raise ValueError(f"unknown rate_profile '{rate_profile}'")
+        if not math.isfinite(personal_share) or not 0.0 < personal_share <= 1.0:
+            raise ValueError("personal_share must be in (0, 1]")
+        if not math.isfinite(batch_sec) or batch_sec <= 0 or max_batch < 1:
+            raise ValueError("batch_sec and max_batch must be positive")
+        if any(u.split != "train" for u in (*primary, *bridge, *replay)):
+            raise ValueError("only split=train utterances may enter the training sampler")
         self.primary = list(primary)
         self.bridge = list(bridge)
         self.replay = list(replay)
         self.rate_profile = rate_profile
         self.policy = RATE_POLICIES[rate_profile]
-        self.personal_share = 1.0 if not self.replay else max(0.1, min(1.0, float(personal_share)))
-        self.batch_sec = max(2.0, float(batch_sec))
+        self.personal_share = 1.0 if not self.replay else float(personal_share)
+        self.batch_sec = float(batch_sec)
         self.max_batch = max(1, int(max_batch))
         self.rng = random.Random(seed)
 

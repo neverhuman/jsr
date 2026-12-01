@@ -113,7 +113,11 @@ impl PromptCategory {
     /// True if `item` matches this active prompt focus filter.
     pub fn matches_item(self, item: &PromptItem) -> bool {
         match self {
-            Self::AutoMix | Self::PersonalOnly => true,
+            Self::AutoMix => true,
+            Self::PersonalOnly => {
+                !item.source.starts_with("gen_")
+                    && !item.source.starts_with("generated_reading_v1:")
+            }
             Self::Questions => {
                 item.source == "gen_questions" || item.display_text.trim_end().ends_with('?')
             }
@@ -124,7 +128,9 @@ impl PromptCategory {
             Self::Contractions => item.source == "gen_contractions",
             Self::NumbersAndDates => item.source == "gen_numbers",
             Self::TechAndDictation => item.source == "gen_tech",
-            Self::ErrorDrills => item.tier == PromptTier::ErrorDrill,
+            Self::ErrorDrills => {
+                item.tier == PromptTier::ErrorDrill || item.source == "gen_minimal_pairs"
+            }
         }
     }
 }

@@ -76,11 +76,15 @@ pub(super) fn build_app(args: &TuiArgs, monitor: &Monitor) -> App {
         undo_window_ms: args.undo_window_ms,
         personal_dir: args.personal_dir.clone(),
     };
+    app.train_requested = args.train;
+    if args.train {
+        app.set_view(ViewMode::Train);
+    }
     app.resources = monitor.snapshot();
     app
 }
 
-pub(super) fn apply_source_ready(app: &mut App, args: &TuiArgs, format: &AudioFormat, now: u64) {
+pub(super) fn apply_source_ready(app: &mut App, _args: &TuiArgs, format: &AudioFormat, now: u64) {
     app.source = format.label.clone();
     app.input_format = format!(
         "{} Hz · {}ch · {}",
@@ -104,7 +108,7 @@ pub(super) fn apply_source_ready(app: &mut App, args: &TuiArgs, format: &AudioFo
             "downmix".to_owned()
         },
     });
-    if args.train {
+    if app.train_requested {
         app.ensure_train_session(now);
         app.set_view(ViewMode::Train);
     }
@@ -144,8 +148,9 @@ impl LoopHousekeeping {
         history: &HistoryLoader,
         terminal: &mut TerminalGuard,
         tap_ctrl: &TapControl,
-        control_tx: &crossbeam_channel::Sender<Control>,
+        _control_tx: &crossbeam_channel::Sender<Control>,
         ui_timings: &UiTimings,
+        quitting: bool,
     ) -> u64 {
         // Adaptive governor 500 ms observation tick.
         if now.saturating_sub(self.gov_window_ms) >= 500 {
@@ -205,7 +210,15 @@ impl LoopHousekeeping {
         tap_ctrl
             .attn_layer
             .store(app.attn_layer.min(255) as u8, Ordering::Relaxed);
-        let train_on = app.view == ViewMode::Train && app.train.is_some();
+        let train_on = app.view == ViewMode::Train
+            && app.training_enabled()
+            && !quitting
+            && !app.train_scores.is_holding_input();
+        if !train_on && !quitting && !app.train_scores.is_holding_input() {
+            if let Ok(mut bridge) = tap_ctrl.training.lock() {
+                bridge.request(None);
+            }
+        }
         tap_ctrl.train_active.store(train_on, Ordering::Relaxed);
         let want_hangover = if let Some(t) = app.train.as_ref().filter(|_| train_on) {
             t.hangover_ms()
@@ -213,7 +226,7 @@ impl LoopHousekeeping {
             600
         };
         tap_ctrl.hangover_ms.store(want_hangover, Ordering::Relaxed);
-        let voice_armed = app.voice.is_enabled();
+        let voice_armed = app.voice.is_enabled() && !app.train_scores.is_holding_input();
         let macro_fp = app.voice.macros.lexical_fingerprint();
         if voice_armed != self.last_voice_armed || (voice_armed && macro_fp != self.last_macro_fp) {
             self.last_voice_armed = voice_armed;
@@ -228,16 +241,6 @@ impl LoopHousekeeping {
             }
             tap_ctrl.voice_lex_epoch.fetch_add(1, Ordering::Release);
         }
-        if let Some(train) = app.train.as_mut() {
-            match train.tick_commits(now) {
-                Ok(committed) if !committed.is_empty() => schedule.mark_input_dirty(),
-                Ok(_) => {}
-                Err(e) => {
-                    app.set_toast(format!("Self-Train save error: {e}"));
-                    schedule.mark_input_dirty();
-                }
-            }
-        }
         // Auto-close `[s]` Recordings Review if user navigated away from `F7 Train`.
         if app.train_scores.open && app.view != ViewMode::Train {
             app.train_scores.close_view(now, None);
@@ -246,19 +249,23 @@ impl LoopHousekeeping {
         if scores_dirty {
             schedule.mark_input_dirty();
         }
-        if let Some(paused) = pause_cmd {
-            let _ = control_tx.try_send(Control::Pause(paused));
-        }
+        debug_assert!(
+            pause_cmd.is_none(),
+            "review must use acknowledged park/resume"
+        );
         let want_mouse = app.view == ViewMode::Train && app.train_scores.open;
         if want_mouse != self.last_mouse_capture {
             self.last_mouse_capture = want_mouse;
             terminal.set_mouse_capture(want_mouse);
         }
-        if let Some(ev) = app.voice.on_tick(now) {
+        if let Some(ev) = (!app.train_scores.is_holding_input())
+            .then(|| app.voice.on_tick(now))
+            .flatten()
+        {
             voice_exec::execute_voice_event(&ev, app, schedule, history, terminal);
             schedule.mark_input_dirty();
         }
-        if voice_exec::tick_choreography(app, now) {
+        if !app.train_scores.is_holding_input() && voice_exec::tick_choreography(app, now) {
             schedule.mark_input_dirty();
         }
         if app.snapshot_flash_until_ms.is_some_and(|until| now > until) {

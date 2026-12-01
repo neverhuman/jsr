@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::TeacherError;
 
-/// Default data-drive root for all downloaded teacher weights (never root `/`, never git).
+/// Default Linux data-drive root. macOS uses the user's durable Application Support root.
 pub const DEFAULT_MODELS_DIR: &str = "/mnt/xbabe3-external/jsr/teacher-models";
 
 /// Open-weight model architecture family.
@@ -287,16 +287,79 @@ pub fn lookup_model(name: &str) -> Result<&'static TeacherModelSpec, TeacherErro
     )))
 }
 
-/// Resolve the local models root directory (`--models-dir` > `JSR_TEACHER_MODELS_DIR` > data drive).
+/// Resolve weights outside the checkout: explicit option, environment, then host default.
+/// macOS defaults to `~/Library/Application Support/isosyll/teacher-models`;
+/// other hosts retain the data-drive default. A missing/relative macOS HOME fails
+/// into `/var/empty`, rather than silently placing large weights in the checkout.
 pub fn resolve_models_dir(override_dir: Option<&PathBuf>) -> PathBuf {
+    models_dir_from_values(
+        override_dir,
+        std::env::var("JSR_TEACHER_MODELS_DIR").ok().as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn models_dir_from_values(
+    override_dir: Option<&PathBuf>,
+    environment: Option<&str>,
+    home: Option<&std::ffi::OsStr>,
+    macos: bool,
+) -> PathBuf {
     if let Some(p) = override_dir {
         return p.clone();
     }
-    if let Ok(env) = std::env::var("JSR_TEACHER_MODELS_DIR") {
+    if let Some(env) = environment {
         let trimmed = env.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
         }
     }
+    if macos {
+        let home = home
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| PathBuf::from("/var/empty"));
+        return home.join("Library/Application Support/isosyll/teacher-models");
+    }
     PathBuf::from(DEFAULT_MODELS_DIR)
+}
+
+#[cfg(test)]
+mod directory_tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn overrides_keep_precedence_on_both_hosts() {
+        let explicit = PathBuf::from("/private/explicit teachers");
+        for macos in [false, true] {
+            assert_eq!(
+                models_dir_from_values(Some(&explicit), Some("/environment"), None, macos),
+                explicit
+            );
+            assert_eq!(
+                models_dir_from_values(None, Some(" /environment "), None, macos),
+                PathBuf::from("/environment")
+            );
+        }
+    }
+
+    #[test]
+    fn durable_defaults_preserve_linux_and_handle_missing_mac_home() {
+        assert_eq!(
+            models_dir_from_values(None, Some("  "), Some(OsStr::new("/Users/speaker")), true),
+            PathBuf::from("/Users/speaker/Library/Application Support/isosyll/teacher-models")
+        );
+        assert_eq!(
+            models_dir_from_values(None, None, None, false),
+            PathBuf::from(DEFAULT_MODELS_DIR)
+        );
+        for home in [None, Some(OsStr::new("relative"))] {
+            assert_eq!(
+                models_dir_from_values(None, None, home, true),
+                PathBuf::from("/var/empty/Library/Application Support/isosyll/teacher-models")
+            );
+        }
+    }
 }

@@ -100,6 +100,9 @@ pub struct App {
     pub train_cfg: TrainUiConfig,
     pub train_device: Option<DeviceIdentity>,
     pub train: Option<TrainSession>,
+    pub train_requested: bool,
+    pub train_error: Option<String>,
+    pub(super) train_recovery: Option<super::training::FailedTrainingTake>,
     pub train_profile_overlay: bool,
     pub train_scores: super::train_scores::TrainScoresState,
     pub voice: VoiceRouter,
@@ -196,6 +199,9 @@ impl App {
             train_cfg: TrainUiConfig::default(),
             train_device: None,
             train: None,
+            train_requested: false,
+            train_error: None,
+            train_recovery: None,
             train_profile_overlay: false,
             train_scores: super::train_scores::TrainScoresState::default(),
             voice: VoiceRouter::new(VoiceMode::Off),
@@ -238,9 +244,15 @@ impl App {
         if self.governor.requested < required {
             self.governor.set_requested(required);
         }
+        if self.view == ViewMode::Train
+            && view != ViewMode::Train
+            && !self.train_scores.is_holding_input()
+        {
+            self.cancel_training();
+        }
         self.view = view;
         self.resource_history = view == ViewMode::Resources;
-        self.voice.held_in_train = view == ViewMode::Train;
+        self.voice.held_in_train = view == ViewMode::Train || self.train_scores.is_holding_input();
         if view != ViewMode::Night {
             self.auto_night_active = false;
         }
@@ -303,6 +315,17 @@ impl App {
     /// Lazily open the microphone-locked `TrainSession` only when the user explicitly opts in
     /// via `--train`, `F7`, or `t`. Preserves zero-disk-write privacy for normal dictation.
     pub fn ensure_train_session(&mut self, now_ms: u64) {
+        if self.train_scores.is_holding_input() {
+            self.set_toast("Input parked · c Record · p dictation · s Review");
+            return;
+        }
+        if self.train_error.is_some() {
+            self.set_toast(
+                "Training is paused after a storage failure; dictation remains available",
+            );
+            return;
+        }
+        self.train_requested = true;
         if self.train.is_some() {
             return;
         }
@@ -310,19 +333,22 @@ impl App {
             Some(dir) => ProfileStore::new(dir),
             None => ProfileStore::new(ProfileStore::default_root()),
         };
+        let data_root = store.root().display().to_string();
         let device = match &self.train_device {
             Some(d) => d.clone(),
-            None => DeviceIdentity {
-                os: std::env::consts::OS.to_owned(),
-                backend: "default".to_owned(),
-                device_id: None,
-                device_name: self.source.clone(),
-                sample_rate_hz: 16_000,
-                channels: 1,
-                sample_format: "i16".to_owned(),
-                channel_policy: "mono".to_owned(),
-            },
+            None => {
+                self.set_toast("ARMING · waiting for audio device readiness");
+                return;
+            }
         };
+        if device
+            .device_id
+            .as_deref()
+            .is_none_or(|id| id.trim().is_empty())
+        {
+            self.set_toast("Training unavailable: stable microphone identity is missing");
+            return;
+        }
         let speaker = match std::env::var("USER") {
             Ok(v) if !v.is_empty() => v,
             _ => match std::env::var("USERNAME") {
@@ -349,7 +375,7 @@ impl App {
                 self.set_toast(msg);
             }
             Err(e) => {
-                self.set_toast(format!("Self-Train init failed: {e}"));
+                self.pause_training(format!("Cannot open training data at {data_root}: {e}"));
             }
         }
     }
@@ -391,12 +417,12 @@ impl App {
     }
 
     pub fn toggle_resources(&mut self) {
-        self.resource_history = !self.resource_history;
-        self.view = if self.resource_history {
+        let next = if !self.resource_history {
             ViewMode::Resources
         } else {
             ViewMode::Cockpit
         };
+        self.set_view(next);
     }
 
     /// Selection never reads the filesystem; the orchestrator submits this path to its loader.

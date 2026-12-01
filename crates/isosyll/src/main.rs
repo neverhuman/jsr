@@ -6,6 +6,7 @@ mod decode;
 mod model;
 mod monitor;
 mod personal;
+mod personal_eval;
 mod segment;
 mod sleep;
 mod stream;
@@ -30,7 +31,7 @@ USAGE:
     isosyll transcribe <AUDIO>... [--mode final|live] [--json] [--model DIR] [--threads N] [--rms-norm]
     isosyll stream <AUDIO> [--model DIR] [--speed X]
     isosyll tui [AUDIO] [--model DIR] [--power auto|eco|performance] [--train]
-    isosyll personal <profiles|bank-import|snapshot> [OPTIONS]
+    isosyll personal <profiles|bank-import|snapshot|snapshot-verify|snapshot-import|evaluate> [OPTIONS]
     isosyll model verify [--model DIR]
     isosyll build-info
     isosyll --version | -V
@@ -105,10 +106,18 @@ isosyll personal - microphone-locked personal self-training datasets & multi-rat
 USAGE:
     isosyll personal profiles [--personal-dir DIR] [--json]
     isosyll personal bank-import --profile ID <FILE>... [--max-sentences N] [--personal-dir DIR]
-    isosyll personal snapshot --profile ID [--id SNAP_ID] [--json] [--personal-dir DIR]
+    isosyll personal snapshot --profile ID [--id SNAP_ID] [--portable-out FRESH_DIR] [--json] [--personal-dir DIR]
+    isosyll personal snapshot-verify DIR
+    isosyll personal snapshot-import DIR --out FRESH_DIR
+    isosyll personal evaluate --snapshot DIR --baseline MODEL [--candidate MODEL] --out FRESH_DIR
 
 Profiles are isolated per microphone hardware & acoustic signature under
 $ISOSYLL_PERSONAL_DIR (default: XDG data dir / macOS Application Support).
+Portable snapshots copy verified WAVs and provenance; imports require a new destination.
+Without --portable-out, snapshots are retained under <personal-dir>/datasets/<profile>/<id>.
+Raw recordings, withdrawn WAVs and existing snapshots are retained; no automatic cleanup runs.
+Evaluation uses the dev partition and live decoder, with private intended-prompt WER receipts.
+Undo after a durable save withdraws that take from future snapshots. Existing files remain retained.
 ";
 
 const TUI_HELP: &str = "\
@@ -121,7 +130,7 @@ OPTIONS:
     --model DIR         verified v4.2.0 model directory
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
     --list-devices      list input devices without opening the TUI
-    --train             start directly in the F7 Self-Train rapid-read pane (opt-in capture)
+    --train             start F7 Self-Train: two separate reads per prompt (opt-in capture)
     --voice-control     enable Voice Pilot TUI driving (default: off; --voice-control=off|pilot|wake; V cycles)
     --voice-macros PATH custom voice_macros.toml for single-word paths, tours & aliases (W init, R reload)
     --profile ID|auto   microphone training profile ID (default auto by device signature)
@@ -136,7 +145,7 @@ OPTIONS:
     --sweep             start spectral waterfall in low-bandwidth ECG sweep mode
     --no-ambient        disable automatic Night Ambient mode after 20s of silence
     --reduced-motion    disable animations and Cinema cell FX
-    --power MODE        auto (50ms, default), eco, or performance; display only
+    --power MODE        auto (tier/governor cadence, default), eco, or performance; display only
     --sleep auto|off    speech-triggered ASR sleep (default auto)
     --history auto|off  automatic resource metrics history (default auto)
     --threads N         inference matrix threads (default 1)
@@ -150,7 +159,9 @@ No AUDIO selects the default microphone. Requires a terminal on stdin/stdout.
 Keys: [/] or 0-5 visual level, v visual settings, V Voice Pilot, F1-F7/Tab views, F9 FLOW showcase, +/- timeline zoom, t Self-Train pane,
 T theme, C colormap, w scroll/sweep, b braille/blocks, a auto-governor, s spectrum,
 y copy, Space freeze, p pause, PgDn older/PgUp newer, g newest, m resources, n night, ? help, q finish.
-In F7 Self-Train: u/Bksp undo save, k/Enter keep, r redo, j/Right skip, f cycle rate, d mic info, +/- hangover.
+In F7 Self-Train: matches above 30% auto-accept after the utterance.
+Read each prompt twice; both clips are kept separately before advancing.
+u/Bksp undo and go back, k/Enter keep, r redo, j/Right skip, f cycle rate, d mic info, +/- hangover.
 Resource metrics save automatically; --history off disables disk history. No audio/text is saved
 unless --output or F7 Self-Train is explicitly enabled.
 TUI final refinement follows `stream` (root live model, c16/B16), distinct from

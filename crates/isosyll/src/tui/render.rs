@@ -42,6 +42,7 @@ pub struct Renderer {
     resources: ResourceChartCache,
     lut_kind: Option<ColormapKind>,
     lut: [[u8; 3]; 256],
+    pub(super) train_prompt_drawn: bool,
 }
 
 impl Default for Renderer {
@@ -51,12 +52,14 @@ impl Default for Renderer {
             resources: ResourceChartCache::default(),
             lut_kind: None,
             lut: [[0; 3]; 256],
+            train_prompt_drawn: false,
         }
     }
 }
 
 impl Renderer {
     pub fn draw(&mut self, frame: &mut Frame<'_>, app: &App) {
+        self.train_prompt_drawn = false;
         if self.lut_kind != Some(app.colormap) {
             self.lut = app.colormap.build_lut();
             self.lut_kind = Some(app.colormap);
@@ -67,6 +70,7 @@ impl Renderer {
             &self.lut,
             &mut self.transcript,
             &mut self.resources,
+            &mut self.train_prompt_drawn,
         );
     }
 }
@@ -82,6 +86,7 @@ fn draw_frame(
     lut: &[[u8; 3]; 256],
     cache: &mut TranscriptViewportCache,
     resource_cache: &mut ResourceChartCache,
+    train_prompt_drawn: &mut bool,
 ) {
     let p = Palette::for_app(app);
     let full_area = frame.area();
@@ -153,7 +158,7 @@ fn draw_frame(
             ])
             .split(area);
         draw_header(frame, parts[0], app, p);
-        draw_train_view(frame, parts[1], app, p);
+        *train_prompt_drawn = draw_train_view(frame, parts[1], app, p);
         draw_footer(frame, parts[2], app, p);
     } else if matches!(app.view, ViewMode::XRay | ViewMode::Lens | ViewMode::Beam) {
         let parts = Layout::default()
@@ -194,6 +199,9 @@ fn draw_frame(
                 .border_style(Style::default().fg(p.green).add_modifier(Modifier::BOLD)),
             full_area,
         );
+    }
+    if app.help || app.visual_drawer || app.train_profile_overlay {
+        *train_prompt_drawn = false;
     }
     // Reset every cell, including blank canvas cells, for a complete monochrome fallback.
     if app.no_color {

@@ -8,6 +8,10 @@ never change either decoder policy.
 
 ## Build and launch
 
+For personal capture, portable datasets, installation and the xbabe3 training
+workflow, see [Personal capture on Mac, training on xbabe3](personal-mac-xbabe3.md).
+Its operational helpers live under `ops/personal/` in both host checkouts.
+
 Use rustup 1.95.0. `rtk just mac-tui-build` builds a local native thin-LTO executable.
 The recipes explicitly override `CARGO_TARGET_DIR` to this checkout's `target/`;
 the committed Linux data-drive configuration remains intact. No machine-wide

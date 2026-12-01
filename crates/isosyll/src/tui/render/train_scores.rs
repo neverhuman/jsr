@@ -1,6 +1,6 @@
 //! Renderer for `F7 Train` `[s]` Issue-Ranked Recordings & Teacher Scores Review.
 //! Records exact clickable hitboxes for every visible row and action button into
-//! `app.train_scores.hitboxes` so 1-click preview, re-record, and withdraw work cleanly.
+//! `app.train_scores.hitboxes`. Row selection never starts audio.
 #![forbid(unsafe_code)]
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -19,10 +19,10 @@ pub(super) fn draw_train_scores_view(frame: &mut Frame<'_>, area: Rect, app: &Ap
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
+            Constraint::Length(6),
+            Constraint::Min(4),
+            Constraint::Length(7),
             Constraint::Length(3),
-            Constraint::Min(8),
-            Constraint::Length(8),
-            Constraint::Length(2),
         ])
         .split(area);
 
@@ -71,10 +71,26 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
         Span::styled(format!("Pass: {pass}  "), Style::default().fg(p.green)),
         Span::styled("│ ", Style::default().fg(p.muted)),
         Span::styled(worker_badge, Style::default().fg(p.foreground)),
-        Span::styled("  │ MIC PAUSED", Style::default().fg(p.yellow)),
     ]);
+    let output = scores.player.device.as_ref().map_or_else(
+        || "Output: waiting for parked input / explicit output selection".to_owned(),
+        |device| {
+            format!(
+                "Output: {} · {}",
+                sanitize_display(&device.label),
+                sanitize_display(&device.id)
+            )
+        },
+    );
+    let lines = vec![line,
+        Line::styled(sanitize_display(&scores.phase), Style::default().fg(p.yellow)),
+        Line::styled(output, Style::default().fg(p.cyan)),
+        Line::styled(scores.error.as_deref().map(sanitize_display).unwrap_or_else(||
+            "Training clips only · intended-prompt agreement; references are not verified verbatim.".into()),
+            Style::default().fg(if scores.error.is_some() {p.red} else {p.muted})),
+    ];
     frame.render_widget(
-        Paragraph::new(line)
+        Paragraph::new(lines)
             .block(p.block(" F7 SELF-TRAIN · [s] RECORDINGS & TEACHER SCORES (ISSUES FIRST) "))
             .style(p.text()),
         area,
@@ -83,7 +99,7 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
 
 fn draw_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette, hb: &mut ScoreHitboxes) {
     let scores = &app.train_scores;
-    let block = p.block(" RECORDINGS · click any row to preview audio · ↑/↓ or wheel to scroll ");
+    let block = p.block(" RECORDINGS · click to select · Enter/Space play · ↑/↓ or wheel ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height < 2 || inner.width < 20 {
@@ -94,7 +110,7 @@ fn draw_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette, hb: &mut 
     let hdr = Line::from(vec![Span::styled(
         format!(
             " {:<15} {:>6} {:>5} {:>5} {:<6} {}",
-            "VERDICT", "WER", "CONF", "MINW", "RATE", "PROMPT → TEACHER HYP"
+            "AGREEMENT", "P-WER", "PROB", "MINW", "RATE", "PROMPT → TEACHER HYP"
         ),
         Style::default().fg(p.muted).add_modifier(Modifier::BOLD),
     )]);
@@ -195,7 +211,7 @@ fn format_list_row(
 }
 
 fn draw_detail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
-    let block = p.block(" SELECTED RECORDING · TEACHER COMPARISON & CONFIDENCE ");
+    let block = p.block(" SELECTED · TEACHER AGREEMENT / TOKEN PROBABILITY ");
     let Some(rec) = app.train_scores.selected_row() else {
         frame.render_widget(
             Paragraph::new("  Select a recording to inspect prompt vs teacher transcripts.")
@@ -266,7 +282,7 @@ fn draw_detail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
                 ),
                 Span::styled(
                     format!(
-                        "{}  [WER {:.1}% · conf {:.0}% · min {:.0}%]{weak_suffix}",
+                        "{}  [prompt WER {:.1}% · token {:.0}% · min {:.0}%]{weak_suffix}",
                         sanitize_display(&c.teacher_hyp),
                         c.wer_vs_prompt * 100.0,
                         c.mean_token_prob * 100.0,
@@ -296,12 +312,12 @@ fn draw_action_bar(
 ) {
     let playing = app.train_scores.player.is_playing();
     let preview_lbl = if playing {
-        " [Space] ■ Stop "
+        " [Space] Stop "
     } else {
-        " [Space] ▶ Preview "
+        " [Space] Play "
     };
-    let rerecord_lbl = " [r] ● Re-Record ";
-    let withdraw_lbl = " [x] ✗ Withdraw ";
+    let rerecord_lbl = " [r] Re-read ";
+    let withdraw_lbl = " [x] Withdraw ";
     let filter_lbl = " [f] Filter ";
     let close_lbl = " [Esc/s] Back ";
 
@@ -354,7 +370,17 @@ fn draw_action_bar(
         Span::raw(" "),
         Span::styled(close_lbl, Style::default().fg(p.muted)),
     ]);
-    frame.render_widget(Paragraph::new(line).style(p.text()), area);
+    frame.render_widget(
+        Paragraph::new(vec![
+            line,
+            Line::styled(
+                " c Record · p Dictation · o Output · leaving this view keeps input parked",
+                Style::default().fg(p.yellow),
+            ),
+        ])
+        .style(p.text()),
+        area,
+    );
 }
 
 fn verdict_color(v: SanityVerdict, p: Palette) -> Color {
@@ -377,3 +403,7 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
         out
     }
 }
+
+#[cfg(test)]
+#[path = "train_scores_tests.rs"]
+mod tests;

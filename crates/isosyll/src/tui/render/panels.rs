@@ -235,7 +235,15 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
             .as_deref()
             .or(app.sleep.warning.as_deref())
     };
-    let first = if let Some(toast) = app.active_toast() {
+    let first = if app.train_error.is_some() {
+        Line::styled(
+            format!(
+                " Training paused · {} unsaved · F7 details · dictation continues",
+                app.training_pending_count()
+            ),
+            Style::default().fg(p.red).add_modifier(Modifier::BOLD),
+        )
+    } else if let Some(toast) = app.active_toast() {
         Line::styled(
             format!(" ★ {toast}"),
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
@@ -288,10 +296,16 @@ pub(super) fn draw_footer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palet
             Style::default().fg(p.red),
         )
     };
-    let controls = if app.resource_history || app.view == ViewMode::Resources {
+    let controls = if app.view == ViewMode::Train {
+        if area.width >= 110 {
+            " Read twice · >30% auto-accept · u/Backspace undo/go back · F7 exit · j skip · f rate · q finish"
+        } else {
+            " Read twice · >30% auto-accept · u/Backspace undo/go back · q finish"
+        }
+    } else if app.resource_history || app.view == ViewMode::Resources {
         " ←/→ sessions · m cockpit · [/] visuals · v settings · Space freeze · p pause · q finish"
     } else if area.width >= 110 {
-        " [/] 0-5 visuals · v settings · F9 FLOW · F1-F7 views · T theme · C map · w sweep · m resources · n night · y copy · ? help · q finish"
+        " [/] 0-5 visuals · v settings · F9 FLOW · F1-F7 views · t Train · T theme · C map · w sweep · m resources · n night · y copy · ? help · q finish"
     } else {
         " [/] visuals · v settings · m resources · ? help · q finish"
     };
@@ -371,6 +385,12 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, _app: &App, p: Palett
         Line::from(" F1-F7 / Tab      Switch view (Cockpit/X-Ray/Lens/Beam/Resources/Night/Train)"),
         Line::from(" F9              FLOW showcase (V5/Ocean); +/- zoom 2–20s, F1 cockpit"),
         Line::from(" ↑/↓ in X-Ray    Scroll encoder stages; inspectors enable required visual tier"),
+        Line::from(" v                Open Visual Settings Drawer (tier, theme, governor)"),
+        Line::from(" F7 / t           Arm Train; leaving Train cancels unsaved takes"),
+        Line::from(" Train >30%       Auto-accept at utterance end; u/Backspace undo/go back"),
+        Line::from(" Train read twice Each prompt needs two separate accepted readings"),
+        Line::from(" Train k/r/j/f    Keep / Redo / Skip / Rate; d mic, +/- hangover"),
+        Line::from(" Saved Undo       Withdraw from future datasets; durable files retained"),
         Line::from(" T / C            Cycle OKLab Theme / Cycle 256-entry Mel Colormap"),
         Line::from(" w / b / a        Scroll↔Sweep / Braille↔Blocks / Auto-Governor"),
         Line::from(" s / m / n        Toggle spectrum / Resource history / Night ambient"),

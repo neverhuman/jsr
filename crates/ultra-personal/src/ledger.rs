@@ -7,14 +7,21 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::storage::{self, WriterLease};
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use thiserror::Error;
-use ultra_frontend::write_wav_pcm16;
 
 use crate::bank::{DataSplit, PromptTier, SamplingKind};
 use crate::matcher::PendingSave;
 use crate::rate::{RateBucket, RateMetrics};
 use crate::text::sha256_hex;
+
+mod export;
+mod verify;
+use verify::{expected_profile, validate_payload};
+pub(crate) use verify::{read_verified_entries, strict_wav_pcm};
 
 /// Errors returned by ledger persistence or snapshot export.
 #[derive(Debug, Error)]
@@ -25,6 +32,10 @@ pub enum LedgerError {
     Json(#[from] serde_json::Error),
     #[error("frontend WAV write error: {0}")]
     Frontend(#[from] ultra_frontend::FrontendError),
+    #[error("personal data integrity failure: {0}")]
+    Integrity(String),
+    #[error("uncertain durable commit; reconcile before retry or export: {0}")]
+    Uncertain(String),
     #[error("ledger hash chain broken at line {line}: expected {expected}, found {found}")]
     HashChain {
         line: usize,
@@ -35,6 +46,7 @@ pub enum LedgerError {
 
 /// Durable accepted utterance record written to `ledger.jsonl`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CaptureRecord {
     pub utt_id: String,
     pub attempt_id: u64,
@@ -64,7 +76,7 @@ pub struct CaptureRecord {
 
 /// Append-only ledger event payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LedgerPayload {
     CaptureCommit(Box<CaptureRecord>),
     Undo {
@@ -89,6 +101,7 @@ pub enum LedgerPayload {
 
 /// Hash-chained JSONL envelope persisted one line per event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LedgerEntry {
     pub seq: u64,
     pub prev_sha256: String,
@@ -107,40 +120,59 @@ pub struct MaterializedDataset {
 }
 
 /// Event-sourced dataset ledger anchored to one microphone profile directory.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ProfileLedger {
     profile_dir: PathBuf,
     ledger_path: PathBuf,
     last_seq: u64,
     last_sha256: String,
+    _lease: WriterLease,
+    uncertain: bool,
 }
 
 impl ProfileLedger {
     pub fn open(profile_dir: impl Into<PathBuf>) -> Result<Self, LedgerError> {
         let profile_dir = profile_dir.into();
-        fs::create_dir_all(profile_dir.join("audio").join("pcm16k"))?;
-        fs::create_dir_all(profile_dir.join("snapshots"))?;
-        let ledger_path = profile_dir.join("ledger.jsonl");
-
-        let mut last_seq = 0u64;
-        let mut last_sha256 = "0".repeat(64);
-
-        if ledger_path.exists() {
-            let content = fs::read_to_string(&ledger_path)?;
-            for (idx, line) in content.lines().enumerate() {
-                if line.trim().is_empty() {
-                    continue;
+        let lease = WriterLease::acquire(&profile_dir)?;
+        storage::private_dir(&profile_dir.join("audio").join("pcm16k"))?;
+        storage::private_dir(&profile_dir.join("snapshots"))?;
+        let ledger_path = storage::confined_path(&profile_dir, Path::new("ledger.jsonl"))?;
+        let entries = read_verified_entries(&ledger_path, Some(&profile_dir))?;
+        let last_seq = entries.last().map_or(0, |e| e.seq);
+        let last_sha256 = entries
+            .last()
+            .map_or_else(|| "0".repeat(64), |e| e.entry_sha256.clone());
+        let marker = profile_dir.join("UNCERTAIN.json");
+        if marker.exists() {
+            let pending: serde_json::Value = serde_json::from_slice(&fs::read(&marker)?)?;
+            let take_id = pending.as_str();
+            let recovered_take = take_id.filter(|id| *id != "append").filter(|id| {
+                entries.iter().any(
+                    |e| matches!(&e.payload, LedgerPayload::CaptureCommit(r) if r.utt_id == *id),
+                )
+            });
+            let absent_take = take_id.is_some_and(|id| {
+                id != "append"
+                    && storage::safe_name(id)
+                    && !profile_dir.join(format!("audio/pcm16k/{id}.wav")).exists()
+            });
+            let recovered_append = pending["seq"].as_u64().is_some_and(|seq| {
+                (last_seq == seq && pending["hash"].as_str() == Some(last_sha256.as_str()))
+                    || last_seq.checked_add(1) == Some(seq)
+            });
+            if recovered_take.is_some() || absent_take || recovered_append {
+                if ledger_path.exists() {
+                    File::open(&ledger_path)?.sync_all()?;
                 }
-                let entry: LedgerEntry = serde_json::from_str(line)?;
-                if entry.prev_sha256 != last_sha256 {
-                    return Err(LedgerError::HashChain {
-                        line: idx + 1,
-                        expected: last_sha256,
-                        found: entry.prev_sha256,
-                    });
+                if let Some(id) = recovered_take {
+                    File::open(profile_dir.join(format!("audio/pcm16k/{id}.wav")))?.sync_all()?;
                 }
-                last_seq = entry.seq;
-                last_sha256 = entry.entry_sha256;
+                storage::sync_dir(&profile_dir.join("audio/pcm16k"))?;
+                storage::sync_dir(&profile_dir)?;
+                fs::remove_file(&marker)?;
+                storage::sync_dir(&profile_dir)?;
+            } else {
+                return Err(LedgerError::Uncertain(pending.to_string()));
             }
         }
 
@@ -149,6 +181,8 @@ impl ProfileLedger {
             ledger_path,
             last_seq,
             last_sha256,
+            _lease: lease,
+            uncertain: false,
         })
     }
 
@@ -170,24 +204,63 @@ impl ProfileLedger {
         chain_revision_id: &str,
         committed_at_ms: u64,
     ) -> Result<CaptureRecord, LedgerError> {
+        self.ensure_certain()?;
+        let entries = read_verified_entries(&self.ledger_path, Some(&self.profile_dir))?;
+        if entries.iter().any(|e| matches!(&e.payload, LedgerPayload::CaptureCommit(r) if r.session_id == session_id && r.attempt_id == pending.attempt_id)) {
+            return Err(LedgerError::Integrity("duplicate session/attempt identity".into()));
+        }
         let pcm_bytes: Vec<u8> = pending
             .pcm_16k
             .iter()
             .flat_map(|s| s.to_le_bytes())
             .collect();
         let audio_sha256 = sha256_hex(&pcm_bytes);
-        let utt_id = format!("u_{}_{}", committed_at_ms, &audio_sha256[..10]);
+        let utt_id = loop {
+            let candidate = storage::random_id("u_")?;
+            if !self
+                .profile_dir
+                .join(format!("audio/pcm16k/{candidate}.wav"))
+                .exists()
+            {
+                break candidate;
+            }
+        };
         let audio_relpath = format!("audio/pcm16k/{utt_id}.wav");
-        let audio_abs = self.profile_dir.join(&audio_relpath);
+        let audio_abs = storage::confined_path(&self.profile_dir, Path::new(&audio_relpath))?;
         let tmp_abs = self
             .profile_dir
-            .join(format!("audio/pcm16k/.{utt_id}.wav.tmp"));
-
-        write_wav_pcm16(&tmp_abs, crate::rate::SAMPLE_RATE_HZ, &pending.pcm_16k)?;
-        if let Ok(f) = File::open(&tmp_abs) {
-            let _ = f.sync_all();
+            .join("audio/pcm16k")
+            .join(storage::random_id(".tmp_")?);
+        let mut wav = Vec::with_capacity(44 + pcm_bytes.len());
+        let data_len = u32::try_from(pcm_bytes.len())
+            .map_err(|_| LedgerError::Integrity("audio too long".into()))?;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&16000u32.to_le_bytes());
+        wav.extend_from_slice(&32000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        wav.extend_from_slice(&pcm_bytes);
+        storage::check_failure("wav_write")?;
+        storage::private_write_new(&tmp_abs, &wav)?;
+        if let Err(error) = storage::check_failure("wav_sync") {
+            fs::remove_file(&tmp_abs)?;
+            return Err(error.into());
         }
-        fs::rename(&tmp_abs, &audio_abs)?;
+        storage::atomic_replace(
+            &self.profile_dir.join("UNCERTAIN.json"),
+            &serde_json::to_vec(&utt_id)?,
+        )?;
+        self.uncertain = true;
+        fs::hard_link(&tmp_abs, &audio_abs)?;
+        fs::remove_file(&tmp_abs)?;
+        storage::sync_dir(audio_abs.parent().expect("audio parent"))?;
 
         let rec = CaptureRecord {
             utt_id,
@@ -214,7 +287,10 @@ impl ProfileLedger {
             audio_sha256,
             committed_at_ms,
         };
-        self.append(LedgerPayload::CaptureCommit(Box::new(rec.clone())))?;
+        self.append_inner(LedgerPayload::CaptureCommit(Box::new(rec.clone())))?;
+        fs::remove_file(self.profile_dir.join("UNCERTAIN.json"))?;
+        storage::sync_dir(&self.profile_dir)?;
+        self.uncertain = false;
         Ok(rec)
     }
 
@@ -241,33 +317,97 @@ impl ProfileLedger {
         })
     }
 
+    pub fn ensure_certain(&self) -> Result<(), LedgerError> {
+        if self.uncertain || self.profile_dir.join("UNCERTAIN.json").exists() {
+            return Err(LedgerError::Uncertain("writer is blocked".into()));
+        }
+        Ok(())
+    }
+
     pub fn append(&mut self, payload: LedgerPayload) -> Result<(), LedgerError> {
+        self.ensure_certain()?;
+        self.append_inner(payload)
+    }
+
+    fn append_inner(&mut self, payload: LedgerPayload) -> Result<(), LedgerError> {
+        let entries = read_verified_entries(&self.ledger_path, Some(&self.profile_dir))?;
+        validate_payload(
+            &payload,
+            &entries,
+            expected_profile(&self.profile_dir)?.as_deref(),
+        )?;
+        if let LedgerPayload::CaptureCommit(rec) = &payload {
+            let wav = fs::read(storage::confined_path(
+                &self.profile_dir,
+                Path::new(&rec.audio_relpath),
+            )?)?;
+            if sha256_hex(&strict_wav_pcm(&wav)?) != rec.audio_sha256 {
+                return Err(LedgerError::Integrity(
+                    "new capture PCM differs from ledger payload".into(),
+                ));
+            }
+        }
         let seq = self.last_seq + 1;
         let prev_sha256 = self.last_sha256.clone();
-        let payload_bytes = serde_json::to_vec(&payload)?;
+        let payload_json =
+            serde_json::value::RawValue::from_string(serde_json::to_string(&payload)?)?;
+        let payload_bytes = payload_json.get().as_bytes();
         let mut hash_input = Vec::with_capacity(prev_sha256.len() + payload_bytes.len() + 16);
         hash_input.extend_from_slice(seq.to_string().as_bytes());
         hash_input.push(b':');
         hash_input.extend_from_slice(prev_sha256.as_bytes());
         hash_input.push(b':');
-        hash_input.extend_from_slice(&payload_bytes);
+        hash_input.extend_from_slice(payload_bytes);
         let entry_sha256 = sha256_hex(&hash_input);
 
-        let entry = LedgerEntry {
+        // Serialize the payload once, then publish exactly the bytes used for its hash.
+        // Re-parsing or re-serializing floating point values is not a ledger hash contract.
+        #[derive(Serialize)]
+        struct StoredEntry<'a> {
+            seq: u64,
+            prev_sha256: &'a str,
+            entry_sha256: &'a str,
+            payload: &'a serde_json::value::RawValue,
+        }
+        let entry = StoredEntry {
             seq,
-            prev_sha256,
-            entry_sha256: entry_sha256.clone(),
-            payload,
+            prev_sha256: &prev_sha256,
+            entry_sha256: &entry_sha256,
+            payload: &payload_json,
         };
         let mut line = serde_json::to_string(&entry)?;
         line.push('\n');
 
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.ledger_path)?;
-        file.write_all(line.as_bytes())?;
-        file.sync_all()?;
+        let marker_path = self.profile_dir.join("UNCERTAIN.json");
+        let owns_marker = !marker_path.exists();
+        if owns_marker {
+            storage::atomic_replace(
+                &marker_path,
+                &serde_json::to_vec(&serde_json::json!({"seq":seq,"hash":entry_sha256}))?,
+            )?;
+            self.uncertain = true;
+        }
+        let result = (|| -> std::io::Result<()> {
+            let mut options = OpenOptions::new();
+            options.create(true).append(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            let mut file = options.open(&self.ledger_path)?;
+            storage::check_failure("ledger_append")?;
+            file.write_all(line.as_bytes())?;
+            storage::check_failure("ledger_sync")?;
+            file.sync_all()?;
+            storage::sync_dir(&self.profile_dir)
+        })();
+        if let Err(e) = result {
+            self.uncertain = true;
+            return Err(LedgerError::Uncertain(e.to_string()));
+        }
+        if owns_marker {
+            fs::remove_file(&marker_path)?;
+            storage::sync_dir(&self.profile_dir)?;
+            self.uncertain = false;
+        }
 
         self.last_seq = seq;
         self.last_sha256 = entry_sha256;
@@ -275,28 +415,37 @@ impl ProfileLedger {
     }
 
     /// Materialize all active (non-undone) captures and rate-bucket counts from `ledger.jsonl`.
+    /// Verified historical labels, including withdrawn captures, for split-safe
+    /// prompt admission. This never rewrites or restores a recording.
+    pub fn capture_history(&self) -> Result<Vec<CaptureRecord>, LedgerError> {
+        self.ensure_certain()?;
+        Ok(
+            read_verified_entries(&self.ledger_path, Some(&self.profile_dir))?
+                .into_iter()
+                .filter_map(|entry| match entry.payload {
+                    LedgerPayload::CaptureCommit(record) => Some(*record),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
     pub fn materialize(&self) -> Result<MaterializedDataset, LedgerError> {
         let mut raw_captures: Vec<CaptureRecord> = Vec::new();
         let mut undone = BTreeSet::new();
         let mut skipped = BTreeSet::new();
 
-        if self.ledger_path.exists() {
-            let content = fs::read_to_string(&self.ledger_path)?;
-            for line in content.lines() {
-                if line.trim().is_empty() {
-                    continue;
+        self.ensure_certain()?;
+        for entry in read_verified_entries(&self.ledger_path, Some(&self.profile_dir))? {
+            match entry.payload {
+                LedgerPayload::CaptureCommit(rec) => raw_captures.push(*rec),
+                LedgerPayload::Undo { target_utt_id, .. } => {
+                    undone.insert(target_utt_id);
                 }
-                let entry: LedgerEntry = serde_json::from_str(line)?;
-                match entry.payload {
-                    LedgerPayload::CaptureCommit(rec) => raw_captures.push(*rec),
-                    LedgerPayload::Undo { target_utt_id, .. } => {
-                        undone.insert(target_utt_id);
-                    }
-                    LedgerPayload::Skip { prompt_id, .. } => {
-                        skipped.insert(prompt_id);
-                    }
-                    LedgerPayload::EvalReceipt { .. } => {}
+                LedgerPayload::Skip { prompt_id, .. } => {
+                    skipped.insert(prompt_id);
                 }
+                LedgerPayload::EvalReceipt { .. } => {}
             }
         }
 
@@ -317,106 +466,18 @@ impl ProfileLedger {
         }
         Ok(mat)
     }
+}
 
-    /// Export a sealed, leak-proof training snapshot under `snapshots/<snapshot_id>/`
-    /// containing `meta.jsonl`, `train.tsv`, `dev_normal.tsv`, `dev_fast.tsv`, `dev_turbo.tsv`,
-    /// `dev_all.tsv`, `seal.tsv`, and `summary.json` ready for `python/ultra/personal/`.
-    pub fn export_snapshot(&self, snapshot_id: &str) -> Result<SnapshotSummary, LedgerError> {
-        let mat = self.materialize()?;
-        let snap_dir = self.profile_dir.join("snapshots").join(snapshot_id);
-        fs::create_dir_all(&snap_dir)?;
-
-        let mut meta_lines = String::new();
-        let mut train_tsv = String::new();
-        let mut dev_all_tsv = String::new();
-        let mut dev_normal_tsv = String::new();
-        let mut dev_fast_tsv = String::new();
-        let mut dev_turbo_tsv = String::new();
-        let mut seal_tsv = String::new();
-
-        let mut counts_by_split: BTreeMap<DataSplit, usize> = BTreeMap::new();
-        let mut counts_by_rate: BTreeMap<RateBucket, usize> = BTreeMap::new();
-
-        for rec in &mat.captures {
-            // Exclude acoustic_drift captures from strict locked-mic training snapshots by default.
-            if rec.acoustic_drift {
-                continue;
-            }
-            let abs_wav = self.profile_dir.join(&rec.audio_relpath);
-            let row = serde_json::json!({
-                "utt_id": rec.utt_id,
-                "session_id": rec.session_id,
-                "profile_id": rec.profile_id,
-                "prompt_id": rec.prompt_id,
-                "family_id": rec.family_id,
-                "split": rec.split,
-                "audio_path": abs_wav,
-                "audio_sha256": rec.audio_sha256,
-                "text": rec.spoken_text,
-                "display_text": rec.display_text,
-                "live_hyp": rec.live_hyp,
-                "final_hyp": rec.final_hyp,
-                "high_value_error": rec.high_value_error,
-                "label_weight": if rec.high_value_error { 1.75 } else { 1.0 },
-                "target_rate": rec.target_rate,
-                "measured_rate": rec.rate.measured_bucket,
-                "wpm": rec.rate.wpm,
-                "syllables_per_sec": rec.rate.syllables_per_sec,
-                "bpe_tokens_per_sec": rec.rate.bpe_tokens_per_sec,
-                "voiced_sec": rec.rate.voiced_sec,
-                "total_sec": rec.rate.total_sec,
-                "ctc_feasible_25hz": rec.rate.ctc_feasible_25hz,
-            });
-            meta_lines.push_str(&serde_json::to_string(&row)?);
-            meta_lines.push('\n');
-
-            let tsv_line = format!(
-                "{}\t{}\t{}\t{}\n",
-                rec.utt_id,
-                abs_wav.display(),
-                rec.spoken_text.replace(['\t', '\n'], " "),
-                rec.rate.measured_bucket.as_str()
-            );
-
-            *counts_by_split.entry(rec.split).or_insert(0) += 1;
-            *counts_by_rate.entry(rec.rate.measured_bucket).or_insert(0) += 1;
-
-            match rec.split {
-                DataSplit::Train => train_tsv.push_str(&tsv_line),
-                DataSplit::Dev => {
-                    dev_all_tsv.push_str(&tsv_line);
-                    match rec.rate.measured_bucket {
-                        RateBucket::Normal | RateBucket::All => dev_normal_tsv.push_str(&tsv_line),
-                        RateBucket::Fast => dev_fast_tsv.push_str(&tsv_line),
-                        RateBucket::Turbo => dev_turbo_tsv.push_str(&tsv_line),
-                    }
-                }
-                DataSplit::Seal => seal_tsv.push_str(&tsv_line),
-            }
-        }
-
-        fs::write(snap_dir.join("meta.jsonl"), meta_lines)?;
-        fs::write(snap_dir.join("train.tsv"), train_tsv)?;
-        fs::write(snap_dir.join("dev_all.tsv"), dev_all_tsv)?;
-        fs::write(snap_dir.join("dev_normal.tsv"), dev_normal_tsv)?;
-        fs::write(snap_dir.join("dev_fast.tsv"), dev_fast_tsv)?;
-        fs::write(snap_dir.join("dev_turbo.tsv"), dev_turbo_tsv)?;
-        fs::write(snap_dir.join("seal.tsv"), seal_tsv)?;
-
-        let summary = SnapshotSummary {
-            snapshot_id: snapshot_id.to_owned(),
-            snapshot_dir: snap_dir.clone(),
-            total_captures: counts_by_split.values().sum(),
-            total_voiced_sec: mat.total_voiced_sec,
-            counts_by_split,
-            counts_by_rate,
-        };
-        fs::write(
-            snap_dir.join("summary.json"),
-            serde_json::to_vec_pretty(&summary)?,
-        )?;
-        Ok(summary)
-    }
+/// Verify a profile's existing ledger, identities and every historical WAV without opening a
+/// writer, creating directories, changing permissions, reconciling journals or rewriting data.
+/// Returns the number of referenced capture WAVs, including retained withdrawn takes.
+pub fn verify_profile_data(profile_dir: &Path) -> Result<usize, LedgerError> {
+    let path = storage::confined_path(profile_dir, Path::new("ledger.jsonl"))?;
+    let entries = read_verified_entries(&path, Some(profile_dir))?;
+    Ok(entries
+        .iter()
+        .filter(|entry| matches!(entry.payload, LedgerPayload::CaptureCommit(_)))
+        .count())
 }
 
 /// Summary of an exported training snapshot.
@@ -431,59 +492,5 @@ pub struct SnapshotSummary {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::bank::PromptItem;
-    use crate::rate::measure_rate;
-
-    #[test]
-    fn ledger_commits_wav_verifies_hash_chain_and_honors_undo_tombstones() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut ledger = ProfileLedger::open(tmp.path()).unwrap();
-        let p = PromptItem::new(
-            PromptTier::CorePhonetic,
-            "test",
-            "Fresh coffee steamed beside the keyboard.",
-            "Fresh coffee steamed beside the keyboard.",
-            None,
-        );
-        let pcm: Vec<i16> = (0..32_000).map(|i| ((i % 200) as i16) * 60).collect();
-        let rate = measure_rate(&p.spoken_text, &pcm);
-        let pending = PendingSave {
-            attempt_id: 7,
-            prompt: p.clone(),
-            live_hyp: "fresh coffee steamed beside the keyboard".into(),
-            final_hyp: None,
-            pcm_16k: pcm,
-            word_sim: 1.0,
-            char_sim: 1.0,
-            rate,
-            target_rate: RateBucket::Normal,
-            high_value_error: false,
-            acoustic_drift: false,
-            note: "clean".into(),
-            captured_at_ms: 1_000,
-            commit_deadline_ms: 5_000,
-        };
-
-        let rec = ledger
-            .commit_pending(&pending, "sess_1", "ben--mic", "abc123", 5_000)
-            .unwrap();
-        assert!(tmp.path().join(&rec.audio_relpath).is_file());
-
-        // Reopen verifies hash chain cleanly.
-        let mut reopened = ProfileLedger::open(tmp.path()).unwrap();
-        assert_eq!(reopened.materialize().unwrap().captures.len(), 1);
-
-        // Export snapshot produces meta.jsonl + split TSVs.
-        let snap = reopened.export_snapshot("snap_001").unwrap();
-        assert_eq!(snap.total_captures, 1);
-        assert!(snap.snapshot_dir.join("meta.jsonl").is_file());
-
-        // Tombstone Undo removes from active materialized dataset without mutating history.
-        reopened
-            .append_undo(&rec.utt_id, &rec.prompt_id, "user_undo", 6_000)
-            .unwrap();
-        assert_eq!(reopened.materialize().unwrap().captures.len(), 0);
-    }
-}
+#[path = "ledger_tests.rs"]
+mod tests;

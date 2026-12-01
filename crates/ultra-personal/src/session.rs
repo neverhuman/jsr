@@ -2,26 +2,39 @@
 //! render-ack arming, live stable-prefix matching, default-save undo grace queue, and telemetry.
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::bank::{builtin_starter_prompts, load_personal_bank_jsonl, PromptItem, PromptScheduler};
+use crate::bank::{builtin_starter_prompts, PromptItem, PromptScheduler, SamplingKind};
 use crate::bank_gen::PromptCategory;
-use crate::ledger::{LedgerError, ProfileLedger};
-use crate::matcher::{MatcherConfig, PendingSaveQueue, StablePrefixTracker};
-use crate::profile::{
-    DeviceIdentity, ProfileError, ProfileMatchState, ProfileRecord, ProfileStore,
+use crate::ledger::{CaptureRecord, LedgerError, ProfileLedger};
+use crate::matcher::{
+    evaluate_attempt, MatchDecision, MatcherConfig, PendingSave, PendingSaveQueue,
+    StablePrefixTracker,
 };
-use crate::rate::{RateBucket, RateMetrics};
+use crate::profile::{
+    AcousticSignature, DeviceIdentity, ProfileError, ProfileMatchState, ProfileRecord, ProfileStore,
+};
+use crate::rate::{measure_rate, RateBucket, RateMetrics};
+use crate::storage;
 use crate::text::WordMatchState;
 
 const LOOKAHEAD_LEN: usize = 3;
 const RECENT_MAX: usize = 16;
 const SPARKLINE_MAX: usize = 40;
 
+pub use context::{TrainingContext, TrainingPhase};
+mod accept;
+mod context;
+mod curriculum;
+mod lifecycle;
+mod repetitions;
+mod review;
+
 /// Summary row shown in the TUI "RECENT SAVED" panel.
 #[derive(Debug, Clone)]
 pub struct RecentSavedItem {
     pub utt_id: String,
+    pub attempt_id: u64,
     pub prompt: PromptItem,
     pub wpm: f32,
     pub measured_bucket: RateBucket,
@@ -46,12 +59,19 @@ pub struct TrainSession {
     match_state: ProfileMatchState,
     ledger: ProfileLedger,
     scheduler: PromptScheduler,
+    curriculum: curriculum::ContinuousCurriculum,
     matcher_cfg: MatcherConfig,
     session_id: String,
+    generation: u64,
+    source_fence: Option<u64>,
+    processing: bool,
+    draining: bool,
     started_at_ms: u64,
 
     /// Top prompt (`[0]`) + up to 2 read-ahead prompts (`[1]`, `[2]`).
     queue: VecDeque<PromptItem>,
+    /// Accepted clips for each prompt in this session, including pending durable saves.
+    accepted_reads: BTreeMap<String, u8>,
     /// Monotonic attempt counter; incremented whenever the top prompt changes.
     attempt_id: u64,
     /// Render-ack handoff: only attempts whose `presented_attempt_id == attempt_id` are armed.
@@ -78,6 +98,7 @@ pub struct TrainSession {
     counts_by_rate: BTreeMap<RateBucket, usize>,
     /// Total accepted takes during this session.
     session_saved: usize,
+    retained_recordings: usize,
     /// Last user-visible feedback message.
     last_notice: Option<TrainNotice>,
     /// Last rejected audio/hyp kept temporarily so `[k]` can force-accept it!
@@ -95,35 +116,62 @@ impl TrainSession {
         undo_window_ms: Option<u64>,
         now_ms: u64,
     ) -> Result<Self, String> {
+        if live_device
+            .device_id
+            .as_ref()
+            .is_none_or(|id| id.trim().is_empty())
+        {
+            return Err("Training requires a stable microphone hardware identity".into());
+        }
         let profile = match explicit_profile {
             Some(id) if !id.eq_ignore_ascii_case("auto") => store
                 .load_profile(id)
                 .map_err(|e: ProfileError| e.to_string())?,
             _ => store
-                .open_or_create_for_device(speaker_id, live_device.clone(), now_ms)
+                .open_or_create_for_device(
+                    speaker_id,
+                    live_device.clone(),
+                    storage::unix_ms().map_err(|e| e.to_string())?,
+                )
                 .map_err(|e: ProfileError| e.to_string())?,
         };
 
+        if profile
+            .verify_device_and_audio(&live_device, None)
+            .is_mismatch()
+        {
+            return Err(
+                "Selected profile does not match the ready microphone hardware identity".into(),
+            );
+        }
         let profile_dir = store
             .profile_dir(&profile.profile_id)
             .map_err(|e| e.to_string())?;
         let ledger = ProfileLedger::open(&profile_dir).map_err(|e: LedgerError| e.to_string())?;
         let materialized = ledger.materialize().map_err(|e| e.to_string())?;
 
-        let mut scheduler = PromptScheduler::new(builtin_starter_prompts(), now_ms ^ 0x51a7_7e01);
+        let bank = curriculum::load_bank(&profile_dir)?;
+        let mut curriculum = curriculum::ContinuousCurriculum::new(&bank, &materialized);
+        let history = ledger.capture_history().map_err(|e| e.to_string())?;
+        curriculum.protect_held_out_history(&history);
+        let retained_recordings = history.len();
+        let mut scheduler = PromptScheduler::new(bank, now_ms ^ 0x51a7_7e01);
         scheduler.set_target_rate(target_rate);
-        let imported = load_personal_bank_jsonl(&profile_dir.join("personal_bank.jsonl"));
-        if !imported.is_empty() {
-            scheduler.add_prompts(imported);
+        for capture in &history {
+            scheduler.register_seen(&capture.prompt_id, &capture.spoken_text);
         }
         for rec in &materialized.captures {
-            let p = PromptItem::new(
-                rec.tier,
-                "ledger",
-                rec.display_text.clone(),
-                rec.spoken_text.clone(),
-                Some(&rec.family_id),
-            );
+            let p = PromptItem {
+                id: rec.prompt_id.clone(),
+                tier: rec.tier,
+                source: "ledger".into(),
+                display_text: rec.display_text.clone(),
+                spoken_text: rec.spoken_text.clone(),
+                family_id: rec.family_id.clone(),
+                split: rec.split,
+                critical_spans: Vec::new(),
+                sampling: rec.sampling,
+            };
             scheduler.mark_completed(&p);
         }
         for skipped in &materialized.skipped_prompt_ids {
@@ -133,12 +181,24 @@ impl TrainSession {
         let mut matcher_cfg = MatcherConfig::default();
         if let Some(ms) = undo_window_ms {
             matcher_cfg.undo_window_clean_ms = ms.clamp(1_000, 15_000);
-            matcher_cfg.undo_window_close_ms = (ms + 1_000).clamp(1_500, 15_000);
+            matcher_cfg.undo_window_close_ms = ms.saturating_add(1_000).clamp(1_500, 15_000);
         }
 
         let match_state = profile.verify_device_and_audio(&live_device, None);
         let hangover_ms = target_rate.policy().completion_hangover_ms;
-        let session_id = format!("sess_{now_ms}");
+        let session_id = loop {
+            let id = storage::random_id("sess_").map_err(|e| e.to_string())?;
+            let sessions = profile_dir.join("sessions");
+            storage::private_dir(&sessions).map_err(|e| e.to_string())?;
+            match storage::private_write_new(&sessions.join(&id), b"") {
+                Ok(()) => {
+                    storage::sync_dir(&sessions).map_err(|e| e.to_string())?;
+                    break id;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        };
 
         let mut sess = Self {
             store,
@@ -147,12 +207,18 @@ impl TrainSession {
             match_state,
             ledger,
             scheduler,
+            curriculum,
             matcher_cfg,
             session_id,
+            generation: 1,
+            source_fence: None,
+            processing: false,
+            draining: false,
             started_at_ms: now_ms,
             queue: VecDeque::new(),
+            accepted_reads: BTreeMap::new(),
             attempt_id: 1,
-            presented_attempt_id: 1,
+            presented_attempt_id: 0,
             target_rate,
             hangover_ms,
             prefix_tracker: StablePrefixTracker::default(),
@@ -164,6 +230,7 @@ impl TrainSession {
             probe_wer_history: VecDeque::new(),
             counts_by_rate: materialized.counts_by_rate,
             session_saved: 0,
+            retained_recordings,
             last_notice: None,
             last_rejected: None,
         };
@@ -245,6 +312,19 @@ impl TrainSession {
         self.session_saved
     }
 
+    /// Durable recordings retained by this profile, including withdrawn takes.
+    pub fn retained_recordings(&self) -> usize {
+        self.retained_recordings
+    }
+
+    pub fn data_directory(&self) -> &std::path::Path {
+        self.store.root()
+    }
+
+    pub fn profile_directory(&self) -> &std::path::Path {
+        self.ledger.profile_dir()
+    }
+
     pub fn probe_wer_history(&self) -> &VecDeque<f64> {
         &self.probe_wer_history
     }
@@ -254,7 +334,18 @@ impl TrainSession {
     }
 
     pub fn remaining_prompts(&self) -> usize {
-        self.scheduler.remaining_count() + self.queue.len()
+        // Visible queue items are already included in the scheduler's candidate count.
+        self.scheduler.remaining_count()
+            + self
+                .queue
+                .iter()
+                .filter(|prompt| !self.scheduler.knows_prompt(&prompt.id))
+                .count()
+    }
+
+    /// New training prompts are generated in bounded batches as the ready pool runs out.
+    pub fn has_continuous_supply(&self) -> bool {
+        self.scheduler.is_endless() && !self.curriculum.is_exhausted()
     }
 
     pub fn is_endless_prompts(&self) -> bool {
@@ -270,9 +361,7 @@ impl TrainSession {
         let next = self.scheduler.category_focus().cycle();
         self.scheduler.set_category_focus(next);
         self.queue.clear();
-        self.attempt_id += 1;
-        self.live_partial.clear();
-        self.last_rejected = None;
+        self.invalidate_contexts();
         self.refill_queue();
         if let Some(top) = self.queue.front().cloned() {
             self.prefix_tracker.reset(&top);
@@ -305,6 +394,7 @@ impl TrainSession {
 
     /// Cycle read-rate target (`Normal` -> `Fast` -> `Turbo` -> `Normal`) and adjust hangover.
     pub fn cycle_target_rate(&mut self) -> RateBucket {
+        self.invalidate_contexts();
         self.target_rate = self.target_rate.cycle_target();
         self.scheduler.set_target_rate(self.target_rate);
         self.hangover_ms = self.target_rate.policy().completion_hangover_ms;
@@ -338,9 +428,6 @@ impl TrainSession {
         }
     }
 }
-
-#[path = "session_actions.rs"]
-mod actions;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]

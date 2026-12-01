@@ -37,7 +37,7 @@ pub(super) fn list_devices() -> Result<Vec<DeviceInfo>, AudioError> {
 }
 
 pub(super) struct Capture {
-    stream: cpal::Stream,
+    stream: Option<cpal::Stream>,
     reader: queue::Reader,
     pub(super) format: AudioFormat,
     paused: bool,
@@ -85,7 +85,7 @@ impl Capture {
                 })?
         };
         let sample_format = config.sample_format();
-        let device_id = device.id().ok().map(|id| id.to_string());
+        let device_id = Some(device.id().map_err(device_error)?.to_string());
         let format = AudioFormat {
             label: device
                 .description()
@@ -128,7 +128,7 @@ impl Capture {
         }?;
         stream.play().map_err(device_error)?;
         Ok(Self {
-            stream,
+            stream: Some(stream),
             reader,
             format,
             paused: false,
@@ -142,9 +142,13 @@ impl Capture {
             return Ok(());
         }
         if paused {
-            self.stream.pause().map_err(device_error)?;
+            if let Some(stream) = &self.stream {
+                stream.pause().map_err(device_error)?;
+            }
         } else {
-            self.stream.play().map_err(device_error)?;
+            if let Some(stream) = &self.stream {
+                stream.play().map_err(device_error)?;
+            }
         }
         self.paused = paused;
         Ok(())
@@ -152,8 +156,12 @@ impl Capture {
 
     pub(super) fn stop(&mut self) -> Result<(), AudioError> {
         if !self.stopped {
-            self.stream.pause().map_err(device_error)?;
             self.stopped = true;
+            if let Some(stream) = self.stream.take() {
+                let result = stream.pause().map_err(device_error);
+                drop(stream);
+                result?;
+            }
         }
         Ok(())
     }
@@ -165,7 +173,10 @@ impl Capture {
     pub(super) fn poll(&mut self) -> Result<NativePoll, AudioError> {
         if self.reader.shared.fault.load(Ordering::Acquire) != 0 && !self.fault_halted {
             // The first fault is retained. Stop hardware before draining its accepted prefix.
-            let _ = self.stream.pause();
+            if let Some(stream) = self.stream.take() {
+                let _ = stream.pause();
+                drop(stream);
+            }
             self.fault_halted = true;
         }
         let max_frames = self.format.sample_rate.div_ceil(50) as usize;

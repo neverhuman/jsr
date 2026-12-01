@@ -35,3 +35,24 @@ research/**/*.npz
 # Large open-weight teacher artifacts must never be checked into git
 *.safetensors
 /teacher-models/
+
+# Private capture/dataset roots: never commit personal audio, labels or models.
+# Production defaults live outside the checkout; these reserve explicit fallbacks.
+/.isosyll-personal/
+/personal-data/
+/personal-datasets/
+/personal-training/
+
+# Personal audio stays on disk and out of source-control publication.
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.aac
+*.ogg
+*.opus
+*.aif
+*.aiff
+*.caf
+*.pcm
+*.s16le

@@ -346,6 +346,51 @@ fn receipts_validate_against_the_schema() {
 }
 
 #[test]
+fn receipt_measurements_preserve_float_bits_through_json_bytes() {
+    let schema = load("receipt.v1.schema.json");
+    let measurements = |r: &Receipt| {
+        [
+            r.audio_seconds,
+            r.process_tree_cpu_seconds.unwrap(),
+            r.chunk_ms.p50.unwrap(),
+            r.chunk_ms.p95.unwrap(),
+            r.chunk_ms.p99.unwrap(),
+        ]
+        .map(f64::to_bits)
+    };
+    let mut seed = 0x3fe3_1415_9265_3589_u64;
+    for sample in 0..256 {
+        let mut values = [0.0_f64; 5];
+        for value in &mut values {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            *value = f64::from_bits((1022_u64 << 52) | (seed & ((1_u64 << 52) - 1)));
+        }
+        values[2..].sort_by(f64::total_cmp);
+        let mut original = receipt(true);
+        original.audio_seconds = values[0];
+        original.process_tree_cpu_seconds = Some(values[1]);
+        original.chunk_ms = ChunkMs {
+            p50: Some(values[2]),
+            p95: Some(values[3]),
+            p99: Some(values[4]),
+        };
+        original.validate_as_evidence().unwrap();
+        let wire = serde_json::to_vec(&original).unwrap();
+        let parsed: Value = serde_json::from_slice(&wire).unwrap();
+        assert!(violations(&schema, &parsed).is_empty());
+        let restored: Receipt = serde_json::from_slice(&wire).unwrap();
+        restored.validate_as_evidence().unwrap();
+        assert_eq!(
+            measurements(&restored),
+            measurements(&original),
+            "sample {sample}"
+        );
+    }
+}
+
+#[test]
 fn honesty_labels_match_the_schema_and_unknown_overlap_does_not_relax_evidence() {
     let schema = load("receipt.v1.schema.json");
     let labels = [

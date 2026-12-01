@@ -11,7 +11,7 @@ from typing import Iterable
 import torch
 from torch import nn
 
-DEFAULT_LORA_TARGETS = ("attn.qkv", "attn.out", "w1", "w2", "joiner.enc_proj")
+DEFAULT_LORA_TARGETS = ("att.qkv", "att.out", "w1", "w2", "joiner.enc_proj")
 
 
 class LoRALinear(nn.Module):
@@ -71,7 +71,7 @@ def inject_lora(
         for child_name, child in list(parent.named_children()):
             full_name = f"{prefix}.{child_name}" if prefix else child_name
             if isinstance(child, nn.Linear) and any(
-                child_name == s or full_name.endswith(f".{s}") for s in suffixes
+                child_name == s or full_name == s or full_name.endswith(f".{s}") for s in suffixes
             ):
                 setattr(parent, child_name, LoRALinear(child, rank=rank, alpha=alpha))
                 replaced.append(full_name)

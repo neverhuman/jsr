@@ -2,6 +2,7 @@
 mod app;
 mod cadence;
 mod export;
+mod finish;
 mod fx;
 pub mod heatmap;
 mod input;
@@ -9,6 +10,7 @@ mod loop_tick;
 mod output;
 mod render;
 mod resource_state;
+mod review_runtime;
 mod sanitize;
 pub mod scheduler;
 mod session;
@@ -19,94 +21,47 @@ pub mod theme;
 pub mod tiers;
 mod timeline;
 mod train_scores;
+mod training;
 mod visual;
 pub mod voice;
 mod voice_exec;
 pub mod voice_macros;
+mod workers;
 
-use std::io::IsTerminal;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread;
+use crossbeam_channel::never;
+use crossterm::event::{Event, KeyEventKind};
+use serde_json::json;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{bounded, never};
-use crossterm::event::{self, Event, KeyEventKind};
-use serde_json::json;
-use ultra_engine::run_info;
-use ultra_engine::Workspace;
-
-use crate::args::{AutoOff, TuiArgs};
-use crate::monitor::{HistoryLoader, Monitor, ENERGY_SCOPE};
-use crate::stream::Segmenter;
+use crate::args::TuiArgs;
+use crate::monitor::HistoryLoader;
 use app::{SourceState, UiEvent};
 use cadence::{UiTimings, VisualClock};
 use input::{control_for_outcome, handle_key, KeyOutcome};
 use loop_tick::{
-    apply_source_ready, build_app, complete_diagnostic_json, dispatch_voice_events,
-    sample_diagnostic_json, LoopHousekeeping,
+    apply_source_ready, build_app, dispatch_voice_events, sample_diagnostic_json, LoopHousekeeping,
 };
-use output::{create, diagnostic, startup};
+use output::{diagnostic, startup};
 use resource_state::{activity, apply_resource, history_result};
 use scheduler::Scheduler;
-use session::{
-    final_worker, refine_snapshot, source_worker, Control, OrderedFinals, TapControl, Visual, Wire,
-};
+use session::{Control, OrderedFinals, Wire};
 use telemetry::{SignalMeter, Spectrum};
 use tiers::ViewMode;
 
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
-
 pub fn run(args: &TuiArgs) -> Result<bool, String> {
-    if args.list_devices {
-        for device in crate::audio::list_devices()? {
-            println!(
-                "{}\t{}{}",
-                device.id,
-                device.name,
-                if device.is_default { " (default)" } else { "" }
-            );
-        }
-        return Ok(true);
+    if let Some(done) = workers::preflight(args)? {
+        return Ok(done);
     }
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return Err("tui requires terminal stdin and stdout; run it in a terminal, or use `isosyll stream AUDIO` / `isosyll transcribe AUDIO` for redirected output".into());
-    }
-    // Collect startup/model-loading cost, independently of all display clocks.
-    let resource_start = Instant::now();
-    let mut monitor = Monitor::start(args.history == AutoOff::Auto);
-    monitor.set_activity(crate::monitor::Activity {
-        model_state: crate::monitor::ModelState::Waking,
-        ..Default::default()
-    });
-    let mut diagnostics = create(args.diagnostics.as_deref())?;
-    let dir = startup(
-        &mut diagnostics,
-        &monitor,
-        "resolve_model",
-        crate::resolve_model(args.model.as_deref()).map_err(|e| e.to_string()),
-    )?;
-    let mut segmenter = startup(
-        &mut diagnostics,
-        &monitor,
-        "load_model",
-        Segmenter::new(&dir, args.threads, false),
-    )?;
-    segmenter.set_token_confidence(true);
-    let (engine, cfg) = segmenter.refiner(args.threads);
-    let mut output = startup(
-        &mut diagnostics,
-        &monitor,
-        "create_output",
-        create(args.output.as_deref()),
-    )?;
-    diagnostic(
-        &mut diagnostics,
-        json!({"kind":"session", "exploratory":true, "build":run_info::build_identity(),
-        "binary_sha256":run_info::exe_sha256(), "model_manifest_sha256":crate::model::sha256_file(&dir.manifest()).ok(),
-        "threads":args.threads, "power":args.power.to_string(), "policy":"stream/live-model/c16-B16",
-        "energy_scope":ENERGY_SCOPE,"sleep":format!("{:?}",args.sleep),"history":format!("{:?}",args.history),"publishable_receipt":null}),
-    )?;
+    let workers::Prepared {
+        resource_start,
+        monitor,
+        mut diagnostics,
+        mut output,
+        segmenter,
+        engine,
+        cfg,
+    } = workers::prepare(args)?;
     let mut app = build_app(args, &monitor);
     let mut terminal = startup(
         &mut diagnostics,
@@ -116,62 +71,15 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     )?;
     let mut renderer = render::Renderer::default();
     let history = HistoryLoader::start();
-    let (tx, mut events) = bounded(64);
-    let (control_tx, controls) = bounded(8);
-    let (keys_tx, keys) = bounded(8);
-    let cancel = Arc::new(AtomicBool::new(false));
-    let stop = Arc::new(AtomicBool::new(false));
-    let visual = Arc::new(Mutex::new(Visual::default()));
-    let tap_ctrl = Arc::new(TapControl::new(
+    let mut workers = workers::spawn(
+        args,
+        segmenter,
+        engine,
+        cfg,
         app.effective_tier().index() as u8,
         app.governor.layer_stride() as u8,
-    ));
-    let mut ws = Workspace::default();
-    let (finals, final_thread) = final_worker(
-        tx.clone(),
-        Arc::clone(&cancel),
-        Arc::clone(&tap_ctrl),
-        move |snapshot| refine_snapshot(&engine, cfg, snapshot, &mut ws),
     );
-    let outstanding = Arc::clone(&finals.outstanding);
-    let (args_copy, visual_copy, tap_copy, cancel_copy, tx_copy) = (
-        args.clone(),
-        Arc::clone(&visual),
-        Arc::clone(&tap_ctrl),
-        Arc::clone(&cancel),
-        tx.clone(),
-    );
-    let stop_copy = Arc::clone(&stop);
-    let panic_events = tx.clone();
-    let source_thread = thread::spawn(move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            source_worker(
-                args_copy,
-                segmenter,
-                finals,
-                controls,
-                tx_copy,
-                visual_copy,
-                tap_copy,
-                cancel_copy,
-                stop_copy,
-            )
-        }));
-        if result.is_err() {
-            let _ = panic_events.send(Wire::Failure("source worker panicked".into()));
-        }
-    });
-    drop(tx);
-    // Blocking OS input; no polling timer. The process exits after the session, so a
-    // thread blocked in read does not delay shutdown or terminal restoration.
-    thread::spawn(move || {
-        while let Ok(input) = event::read() {
-            if keys_tx.send(input).is_err() {
-                break;
-            }
-        }
-    });
-    let start = Instant::now();
+    let start = workers.start;
     let mut schedule = Scheduler::new(args.power, 0);
     let mut meter = SignalMeter::new();
     let mut spectrum = Spectrum::new();
@@ -186,6 +94,8 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
     let mut visual_clock = VisualClock::default();
     let mut ui_timings = UiTimings::new();
     let mut housekeeping = LoopHousekeeping::new();
+    let mut train_prompt_was_visible = false;
+    let mut review = review_runtime::ReviewCoordinator::default();
     let result = (|| -> Result<bool, String> {
         loop {
             let now = start.elapsed().as_millis() as u64;
@@ -195,23 +105,37 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 app.mark_all_incomplete("worker panicked");
                 break;
             }
-            if deadline.is_some_and(|d| Instant::now() >= d) && !(input_done && final_done) {
+            if deadline.is_some_and(|d| Instant::now() >= d)
+                && !(input_done && final_done && !review.session_owned_elsewhere())
+            {
                 failure = Some(
                     "graceful stop exceeded five seconds; unfinished work is incomplete".into(),
                 );
                 app.mark_all_incomplete("shutdown deadline exceeded");
-                cancel.store(true, Ordering::Release);
-                let _ = control_tx.try_send(Control::Cancel);
+                workers.cancel.store(true, Ordering::Release);
+                let _ = workers.control_tx.try_send(Control::Cancel);
                 break;
             }
             if input_done && final_done {
-                deadline = None;
-                if quitting || failure.is_some() {
+                if !review.session_owned_elsewhere() {
+                    deadline = None;
+                }
+                if (quitting || failure.is_some()) && !review.session_owned_elsewhere() {
                     break;
                 }
                 if app.apply(UiEvent::State(SourceState::Finished)) {
                     schedule.mark_input_dirty();
                 }
+            }
+            if review.tick(
+                &mut app,
+                &workers.tap_ctrl,
+                &workers.control_tx,
+                workers.pending_inputs.load(Ordering::Acquire) == 0,
+                quitting,
+                now,
+            )? {
+                schedule.mark_input_dirty();
             }
             let target_fps = housekeeping.tick(
                 now,
@@ -219,9 +143,10 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 &mut schedule,
                 &history,
                 &mut terminal,
-                &tap_ctrl,
-                &control_tx,
+                &workers.tap_ctrl,
+                &workers.control_tx,
                 &ui_timings,
+                quitting,
             );
             let clock_now = start.elapsed();
             let sampling = source_ready
@@ -238,7 +163,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
             let periodic_frame = if let Some(tick) = visual_clock.take_due(clock_now) {
                 visual::sample_latest(
                     &mut app,
-                    &visual,
+                    &workers.visual,
                     &mut meter,
                     &mut spectrum,
                     &mut schedule,
@@ -259,11 +184,48 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 let (bytes, write_ms) = terminal
                     .draw_synchronized(|frame| renderer.draw(frame, &app))
                     .map_err(|e| e.to_string())?;
-                if app.view == ViewMode::Train {
+                if !app.train_scores.is_holding_input()
+                    && app.view == ViewMode::Train
+                    && renderer.train_prompt_drawn
+                    && app.train_error.is_none()
+                {
                     if let Some(train) = app.train.as_mut() {
                         train.mark_presented();
+                        if !quitting {
+                            workers
+                                .tap_ctrl
+                                .training
+                                .lock()
+                                .map_err(|_| "training bridge poisoned")?
+                                .request(train.capture_context(0));
+                        }
+                    }
+                } else if let Some(train) = app
+                    .train
+                    .as_mut()
+                    .filter(|_| !app.train_scores.is_holding_input())
+                {
+                    if train_prompt_was_visible {
+                        train.invalidate_contexts();
+                    }
+                    workers
+                        .tap_ctrl
+                        .training
+                        .lock()
+                        .map_err(|_| "training bridge poisoned")?
+                        .request(None);
+                    if app.view == ViewMode::Train
+                        && !app.help
+                        && !app.visual_drawer
+                        && !app.train_profile_overlay
+                        && app.train_error.is_none()
+                    {
+                        app.set_toast(
+                            "ARMING · enlarge terminal until all three prompts are visible",
+                        );
                     }
                 }
+                train_prompt_was_visible = renderer.train_prompt_drawn;
                 housekeeping.gov_bytes = housekeeping.gov_bytes.saturating_add(bytes);
                 housekeeping.gov_max_write_ms = housekeeping.gov_max_write_ms.max(write_ms);
                 ui_timings.drawn(render_start, start.elapsed(), periodic_frame);
@@ -281,9 +243,9 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
             if app
                 .train
                 .as_ref()
-                .is_some_and(|t| !t.pending_saves().is_empty())
+                .is_some_and(|t| !t.pending_saves().is_empty() && app.train_error.is_none())
                 || app.train_scores.open
-                || app.train_scores.resume_mic_at_ms.is_some()
+                || app.train_scores.is_holding_input()
                 || app.voice.has_pending_prefix()
                 || app.voice_choreo.is_active()
                 || app.snapshot_flash_until_ms.is_some()
@@ -292,28 +254,39 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 wait = Some(wait.map_or(grace_tick, |v| v.min(grace_tick)));
             }
             let timer = wait.map(crossbeam_channel::after).unwrap_or_else(never);
-            crossbeam_channel::select! {
-                recv(keys) -> key => match key.map_err(|_| "terminal input closed")? {
+            // Process queued input before expiration; use its original read timestamp.
+            crossbeam_channel::select_biased! {
+                recv(workers.keys) -> key => {
+                    let (received_at, event) = key.map_err(|_| "terminal input closed")?;
+                    app.now_ms = received_at.saturating_duration_since(start).as_millis() as u64;
+                    match event {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
                         let outcome = handle_key(
                             key, &mut app, &mut schedule, &history, &mut terminal,
                             input_done, final_done, quitting,
                         )?;
+                        match &outcome {
+                            KeyOutcome::Stop => workers.stop.store(true, Ordering::Release),
+                            KeyOutcome::Cancel => workers.cancel.store(true, Ordering::Release),
+                            _ => {}
+                        }
                         if let Some(ctrl) = control_for_outcome(&outcome) {
-                            let _ = control_tx.try_send(ctrl);
+                            let _ = workers.control_tx.try_send(ctrl);
                         }
                         match outcome {
                             KeyOutcome::Break => break,
                             KeyOutcome::Cancel => {
                                 failure = Some("session cancelled".into());
                                 quitting = true;
-                                cancel.store(true, Ordering::Release);
-                                deadline = Some(Instant::now() + DRAIN_TIMEOUT);
+                                workers.cancel.store(true, Ordering::Release);
+                                deadline = Some(Instant::now() + finish::DRAIN_TIMEOUT);
                             }
                             KeyOutcome::Stop => {
                                 quitting = true;
-                                deadline = Some(Instant::now() + DRAIN_TIMEOUT);
-                                stop.store(true, Ordering::Release);
+                                if let Some(train) = app.train.as_mut() { train.begin_drain(); }
+                                workers.tap_ctrl.training.lock().map_err(|_| "training bridge poisoned")?.begin_drain();
+                                deadline = Some(Instant::now() + finish::DRAIN_TIMEOUT);
+                                workers.stop.store(true, Ordering::Release);
                             }
                             KeyOutcome::Continue | KeyOutcome::Pause(_) => {}
                         }
@@ -329,14 +302,23 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     }
                     Event::Mouse(mouse) if app.view == ViewMode::Train && app.train_scores.open => {
                         if let Some(p) = train_scores::dispatch_mouse(&mut app, mouse) {
-                            let _ = control_tx.try_send(Control::Pause(p));
+                            let _ = workers.control_tx.try_send(Control::Pause(p));
                         }
                         schedule.mark_input_dirty();
                     }
                     Event::Resize(_, _) => schedule.mark_input_dirty(),
                     _ => {}
+                    }
+                    app.now_ms = now;
+                    if !app.train_scores.is_holding_input() && (app.view != ViewMode::Train || !app.train_requested || failure.is_some()) {
+                        workers.tap_ctrl.training.lock().map_err(|_| "training bridge poisoned")?.request(None);
+                    }
+                    workers.pending_inputs.fetch_sub(1, Ordering::AcqRel);
                 },
-                recv(events) -> message => match message {
+                recv(workers.events) -> message => {
+                    let now = start.elapsed().as_millis() as u64;
+                    app.now_ms = now;
+                    match message {
                     Ok(Wire::Ui(event)) => {
                         if quitting && matches!(event,UiEvent::State(SourceState::Listening | SourceState::Paused)) { continue; }
                         match &event {
@@ -348,19 +330,19 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                             UiEvent::Incomplete { id,.. } => ordered.complete(*id, None, &mut output)?,
                             UiEvent::Partial { id, text } => {
                                 schedule.activity(now);
-                                if app.view == ViewMode::Train {
+                                if app.view == ViewMode::Train && app.train_error.is_none() {
                                     if let Some(train) = app.train.as_mut() {
                                         train.on_live_partial(text);
                                     }
                                 }
-                                if app.voice.is_enabled() {
+                                if app.voice.is_enabled() && !app.train_scores.is_holding_input() {
                                     let fired = app.voice.on_partial(*id, text, now);
                                     dispatch_voice_events(&fired, &mut app, &mut schedule, &history, &mut terminal);
                                 }
                             }
                             UiEvent::Endpoint { id, provisional, .. } => {
                                 schedule.activity(now);
-                                if app.voice.is_enabled() {
+                                if app.voice.is_enabled() && !app.train_scores.is_holding_input() {
                                     let fired = app.voice.on_endpoint(*id, provisional, now);
                                     dispatch_voice_events(&fired, &mut app, &mut schedule, &history, &mut terminal);
                                 }
@@ -375,15 +357,50 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                             "source_end_sample":source_end_sample,
                             "resource_elapsed_s":observed_at.saturating_duration_since(resource_start).as_secs_f64()}))?;
                     }
-                    Ok(Wire::TrainSegment { text, pcm_16k }) => {
-                        if app.view == ViewMode::Train {
-                            if let Some(train) = app.train.as_mut() {
-                                if let Err(e) = train.on_segment_complete(&text, pcm_16k, now) {
-                                    app.set_toast(format!("Self-Train error: {e}"));
-                                }
+                    Ok(Wire::TrainSegment { take, text, pcm_16k }) => {
+                        let received_now = start.elapsed().as_millis() as u64;
+                        app.receive_training_take(take, text, pcm_16k, received_now);
+                        schedule.mark_input_dirty();
+                    }
+                    Ok(Wire::TrainReady(context)) => {
+                        if let Some(train) = app.train.as_mut().filter(|_| app.train_error.is_none()) {
+                            if train.capture_context(0).is_some_and(|current| training::same_attempt(&current, &context)) {
+                                train.mark_source_ready(context.source_fence);
                                 schedule.mark_input_dirty();
                             }
                         }
+                    }
+                    Ok(Wire::TrainProcessing(context)) => {
+                        if let Some(train) = app.train.as_mut().filter(|_| app.train_error.is_none()) {
+                            train.mark_processing(&context);
+                            schedule.mark_input_dirty();
+                        }
+                    }
+                    Ok(Wire::TrainEarlySpeech) => {
+                        if let Some(train) = app.train.as_mut().filter(|_| app.train_error.is_none()) {
+                            train.invalidate_contexts();
+                            train.note_early_speech();
+                        }
+                        schedule.mark_input_dirty();
+                    }
+                    Ok(Wire::Parked(token)) => {
+                        review.parked(token);
+                        app.apply(UiEvent::State(SourceState::Paused));
+                        schedule.set_paused(true);
+                        schedule.mark_input_dirty();
+                    }
+                    Ok(Wire::Resumed { token, format, opened_at }) => {
+                        if review.resumed(&mut app, token) {
+                            apply_source_ready(&mut app, args, &format, now);
+                            diagnostic(&mut diagnostics,json!({"kind":"input_resumed","resource_elapsed_s":opened_at.saturating_duration_since(resource_start).as_secs_f64(),"sample_rate":format.sample_rate,"channels":format.channels,"format":format.sample_format,"microphone":format.is_microphone}))?;
+                            app.apply(UiEvent::State(SourceState::Listening));
+                            schedule.set_paused(false);
+                            schedule.mark_input_dirty();
+                        }
+                    }
+                    Ok(Wire::ResumeFailed { token, reason }) => {
+                        review.resume_failed(&mut app, token, reason);
+                        schedule.mark_input_dirty();
                     }
                     Ok(Wire::Ready(format, opened_at)) => {
                         source_ready = true;
@@ -394,22 +411,26 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     Ok(Wire::InputDone) => {
                         input_done = true;
                         if !app.frozen {
-                            visual::sample_latest(&mut app, &visual, &mut meter, &mut spectrum, &mut schedule,
+                            visual::sample_latest(&mut app, &workers.visual, &mut meter, &mut spectrum, &mut schedule,
                                 now, &mut last_visual_packet, &mut fft_analyses);
                         }
-                        deadline.get_or_insert(Instant::now() + DRAIN_TIMEOUT);
+                        deadline.get_or_insert(Instant::now() + finish::DRAIN_TIMEOUT);
                     }
                     Ok(Wire::RefinerDone) => final_done = true,
                     Ok(Wire::Failure(reason)) => {
+                        app.cancel_training();
+                        workers.tap_ctrl.training.lock().map_err(|_| "training bridge poisoned")?.request(None);
+                        workers.cancel.store(true, Ordering::Release);
                         if reason.contains("panicked") { failure=Some(reason); app.mark_all_incomplete("worker panicked"); break; }
-                        failure.get_or_insert(reason.clone()); quitting = true; stop.store(true, Ordering::Release); let _ = control_tx.try_send(Control::Stop);
+                        failure.get_or_insert(reason.clone()); quitting = true; workers.stop.store(true, Ordering::Release); let _ = workers.control_tx.try_send(Control::Stop);
                         app.apply(UiEvent::Warning(reason));
                         if app.state != SourceState::Cancelled { app.apply(UiEvent::State(SourceState::Failed)); }
-                        deadline.get_or_insert(Instant::now() + DRAIN_TIMEOUT); schedule.mark_input_dirty();
+                        deadline.get_or_insert(Instant::now() + finish::DRAIN_TIMEOUT); schedule.mark_input_dirty();
                     }
                     Err(_) => {
                         if !(input_done && final_done) { failure.get_or_insert("ASR worker disconnected unexpectedly".into()); quitting=true; app.mark_all_incomplete("worker disconnected"); }
-                        input_done = true; final_done = true; events=never();
+                        input_done = true; final_done = true; workers.events=never();
+                    }
                     }
                 },
                 recv(history.results) -> result => {
@@ -417,7 +438,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     schedule.mark_input_dirty();
                 },
                 recv(resource_events) -> _ => {
-                    let (sleep, captured, published_at) = visual.lock().map(|v| (v.sleep.refreshed(),v.samples_16k,v.published_at)).unwrap_or_default();
+                    let (sleep, captured, published_at) = workers.visual.lock().map(|v| (v.sleep.refreshed(),v.samples_16k,v.published_at)).unwrap_or_default();
                     monitor.set_activity(activity(&sleep, captured));
                     let resource = monitor.snapshot();
                     if apply_resource(&mut app, &resource, sleep, ui_timings.snapshot()) {
@@ -438,51 +459,41 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 },
                 recv(timer) -> _ => {}
             }
-            app.metrics.queued_refinements = outstanding.load(Ordering::Acquire);
+            // A key queued before a pending deadline must be handled before any save.
+            // Freeze expiration time before inspecting receipts: later input cannot
+            // precede a deadline already expired at this instant.
+            let commit_now = start.elapsed().as_millis() as u64;
+            if workers.pending_inputs.load(Ordering::Acquire) == 0
+                && failure.is_none()
+                && app.tick_training_commits(commit_now)
+            {
+                schedule.mark_input_dirty();
+            }
+            if app.train_error.is_some() {
+                workers
+                    .tap_ctrl
+                    .train_active
+                    .store(false, Ordering::Release);
+                workers
+                    .tap_ctrl
+                    .training
+                    .lock()
+                    .map_err(|_| "training bridge poisoned")?
+                    .request(None);
+            }
+            app.metrics.queued_refinements = workers.outstanding.load(Ordering::Acquire);
         }
         Ok(failure.is_none())
     })();
-    // Flush any remaining default-save pending takes cleanly before shutdown.
-    if let Some(train) = app.train.as_mut() {
-        let now = start.elapsed().as_millis() as u64;
-        let _ = train.flush_pending(now);
+    finish::Finalization {
+        app: &mut app,
+        diagnostics: &mut diagnostics,
+        monitor,
+        terminal,
+        workers,
+        ui_timings,
+        ordered,
+        fft_analyses,
     }
-    // Every error path also cancels acquisition; no source survives terminal cleanup.
-    cancel.store(true, Ordering::Release);
-    if !result.as_ref().is_ok_and(|ok| *ok) {
-        app.mark_all_incomplete("session incomplete");
-    }
-    let _ = control_tx.try_send(Control::Cancel);
-    let stats = visual.lock().map(|v| v.clone()).unwrap_or_default();
-    app.metrics.ui_timing = ui_timings.snapshot();
-    diagnostic(
-        &mut diagnostics,
-        complete_diagnostic_json(
-            &stats,
-            result.as_ref().is_ok_and(|v| *v),
-            &failure,
-            outstanding.load(Ordering::Acquire),
-            &ordered,
-            &app,
-            fft_analyses,
-        ),
-    )?;
-    if source_thread.is_finished() {
-        let _ = source_thread.join();
-    }
-    if final_thread.is_finished() {
-        let _ = final_thread.join();
-    }
-    drop(terminal);
-    monitor.set_activity(activity(&stats.sleep, stats.samples_16k));
-    monitor.set_complete(result.as_ref().is_ok_and(|v| *v));
-    let resources = monitor.finish();
-    diagnostic(
-        &mut diagnostics,
-        json!({"kind":"resource_complete","energy_scope":ENERGY_SCOPE,"resources":resources}),
-    )?;
-    match result {
-        Ok(false) => Err(failure.unwrap_or_else(|| "session incomplete".into())),
-        other => other,
-    }
+    .finish(result, failure)
 }

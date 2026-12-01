@@ -101,6 +101,16 @@ impl Segmenter {
         self.hangover_samples = (clamped * DEFAULT_SAMPLE_RATE as u64).div_ceil(1000);
     }
 
+    /// Actual retained PCM boundary, which diverges from logical segment start
+    /// after idle trimming. Reading this watermark never copies audio or resets ASR.
+    pub(crate) fn retained_start_sample(&self) -> u64 {
+        self.sample_origin
+            + self
+                .sess
+                .total_samples()
+                .saturating_sub(self.sess.buffered_samples() as u64)
+    }
+
     fn endpoint(&mut self, out: &mut Vec<SegAction>) -> Result<(), String> {
         let mut snap = self.sess.take_commit_snapshot().map_err(e2s)?;
         snap.start_sample += self.sample_origin;

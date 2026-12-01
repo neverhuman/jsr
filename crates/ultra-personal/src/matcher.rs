@@ -10,6 +10,16 @@ use crate::bank::PromptItem;
 use crate::rate::{measure_rate, RateBucket, RateMetrics};
 use crate::text::{align_words, char_similarity, normalise_words, WordAlignment, WordMatchState};
 
+/// A spoken match strictly above this score advances with an Undo grace window.
+pub const AUTO_ACCEPT_MIN_SCORE: f64 = 0.30;
+/// Reject accidental blips using real voiced audio, independently of the selected speaking rate.
+pub const MIN_CAPTURE_VOICED_SEC: f32 = 0.25;
+
+/// Shared score for displayed live matches and final acceptance.
+pub fn acceptance_score(word_sim: f64, char_sim: f64) -> f64 {
+    word_sim.max(char_sim).clamp(0.0, 1.0)
+}
+
 /// Configurable acceptance & default-save grace-window timings.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MatcherConfig {
@@ -78,12 +88,12 @@ pub fn clipping_fraction(pcm_16k: &[i16]) -> f32 {
     clipped as f32 / pcm_16k.len() as f32
 }
 
-/// Evaluate a finished utterance against the top prompt (and 2 lookahead prompts if top fails).
+/// Evaluate the strongest of the visibly frozen top prompt and two lookahead prompts.
 pub fn evaluate_attempt(
     queue: &[PromptItem],
     hypothesis: &str,
     pcm_16k: &[i16],
-    target_rate: RateBucket,
+    _target_rate: RateBucket,
     cfg: &MatcherConfig,
 ) -> MatchDecision {
     let Some(top) = queue.first() else {
@@ -96,7 +106,6 @@ pub fn evaluate_attempt(
     };
 
     let top_rate = measure_rate(&top.spoken_text, pcm_16k);
-    let policy = target_rate.policy();
 
     // Pre-flight audio quality gates.
     let clip = clipping_fraction(pcm_16k);
@@ -108,7 +117,7 @@ pub fn evaluate_attempt(
             rate: top_rate,
         };
     }
-    if top_rate.voiced_sec < policy.min_voiced_sec {
+    if top_rate.voiced_sec < MIN_CAPTURE_VOICED_SEC {
         return MatchDecision::RejectHold {
             reason: format!(
                 "too brief ({:.2}s voiced) — read again",
@@ -119,89 +128,52 @@ pub fn evaluate_attempt(
             rate: top_rate,
         };
     }
-    if top_rate.wpm > policy.max_plausible_wpm {
-        return MatchDecision::RejectHold {
-            reason: format!(
-                "implausibly short for prompt ({:.0} WPM > {:.0} cap)",
-                top_rate.wpm, policy.max_plausible_wpm
-            ),
-            word_sim: 0.0,
-            char_sim: 0.0,
-            rate: top_rate,
-        };
-    }
-
-    // Score top prompt first.
-    let (top_al, top_csim) = score_pair(&top.spoken_text, hypothesis);
-    let top_wsim = top_al.edits.similarity();
-    let top_missed = missed_ref_words(&top.spoken_text, &top_al);
-
-    if top_wsim >= cfg.zone_a_word_sim || top_csim >= cfg.zone_a_char_sim {
-        return MatchDecision::AcceptClean {
-            queue_index: 0,
-            word_sim: top_wsim,
-            char_sim: top_csim,
-            rate: top_rate,
-            missed_words: top_missed,
-        };
-    }
-
-    // Zone B: Close / High-Value Error on top prompt.
-    // Crucially: in Fast/Turbo mode, if the reader spoke clearly at plausible duration and
-    // the unadapted base model dropped words (even down to char_sim >= 0.45, or >= 0.30 with
-    // strong voiced duration match in Turbo), accept by default with the 5s undo countdown!
-    let plausible_turbo_fast = target_rate == RateBucket::Turbo
-        && top_rate.voiced_sec >= 0.65
-        && top_rate.wpm >= 160.0
-        && top_rate.wpm <= policy.max_plausible_wpm
-        && top_csim >= 0.30;
-
-    if top_csim >= policy.zone_b_char_sim_min || plausible_turbo_fast {
-        let reason = if plausible_turbo_fast && top_csim < policy.zone_b_char_sim_min {
-            format!(
-                "turbo fast-read capture ({:.0} WPM, base model missed words)",
-                top_rate.wpm
-            )
-        } else {
-            format!(
-                "close match ({:.0}% char / {:.0}% word — high-value diff)",
-                top_csim * 100.0,
-                top_wsim * 100.0
-            )
-        };
-        return MatchDecision::AcceptCloseHighValue {
-            queue_index: 0,
-            word_sim: top_wsim,
-            char_sim: top_csim,
-            rate: top_rate,
-            missed_words: top_missed,
-            reason,
-        };
-    }
-
-    // 2-Prompt Lookahead: if reader accidentally skipped top prompt and read #2 or #3 cleanly!
-    for (look_idx, p) in queue.iter().enumerate().take(3).skip(1) {
-        let (al, csim) = score_pair(&p.spoken_text, hypothesis);
-        let wsim = al.edits.similarity();
-        if wsim >= cfg.zone_a_word_sim || csim >= cfg.zone_a_char_sim {
-            return MatchDecision::AcceptClean {
-                queue_index: look_idx,
-                word_sim: wsim,
-                char_sim: csim,
-                rate: measure_rate(&p.spoken_text, pcm_16k),
-                missed_words: missed_ref_words(&p.spoken_text, &al),
-            };
+    // Pick the strongest visibly frozen prompt, retaining the top prompt on equal scores.
+    // This matters with a permissive threshold: a weak top match must not steal a clear read-ahead.
+    let mut best = None;
+    for (queue_index, prompt) in queue.iter().enumerate().take(3) {
+        let (alignment, char_sim) = score_pair(&prompt.spoken_text, hypothesis);
+        let word_sim = alignment.edits.similarity();
+        let score = acceptance_score(word_sim, char_sim);
+        if best
+            .as_ref()
+            .is_none_or(|(_, _, _, _, previous)| score > *previous)
+        {
+            best = Some((queue_index, alignment, word_sim, char_sim, score));
         }
     }
-
-    MatchDecision::RejectHold {
-        reason: format!(
-            "did not match top prompt ({:.0}% char) — read again, [k] keep, [j] skip",
-            top_csim * 100.0
-        ),
-        word_sim: top_wsim,
-        char_sim: top_csim,
-        rate: top_rate,
+    let (queue_index, alignment, word_sim, char_sim, score) = best.expect("nonempty prompt queue");
+    let prompt = &queue[queue_index];
+    let rate = measure_rate(&prompt.spoken_text, pcm_16k);
+    if score <= AUTO_ACCEPT_MIN_SCORE {
+        return MatchDecision::RejectHold {
+            reason: format!(
+                "{:.0}% match — auto-accept needs above 30%; [k] keep or read again",
+                score * 100.0
+            ),
+            word_sim,
+            char_sim,
+            rate,
+        };
+    }
+    let missed_words = missed_ref_words(&prompt.spoken_text, &alignment);
+    if word_sim >= cfg.zone_a_word_sim || char_sim >= cfg.zone_a_char_sim {
+        MatchDecision::AcceptClean {
+            queue_index,
+            word_sim,
+            char_sim,
+            rate,
+            missed_words,
+        }
+    } else {
+        MatchDecision::AcceptCloseHighValue {
+            queue_index,
+            word_sim,
+            char_sim,
+            rate,
+            missed_words,
+            reason: format!("{:.0}% match — accepted with [u] Undo", score * 100.0),
+        }
     }
 }
 
@@ -229,7 +201,7 @@ pub struct StablePrefixTracker {
     prompt_id: String,
     prev_states: Vec<WordMatchState>,
     stable_states: Vec<WordMatchState>,
-    live_word_sim: f64,
+    live_match_score: f64,
     reached_tail: bool,
 }
 
@@ -239,7 +211,7 @@ impl StablePrefixTracker {
         self.prompt_id = prompt.id.clone();
         self.prev_states = vec![WordMatchState::Pending; n];
         self.stable_states = vec![WordMatchState::Pending; n];
-        self.live_word_sim = 0.0;
+        self.live_match_score = 0.0;
         self.reached_tail = false;
     }
 
@@ -250,7 +222,10 @@ impl StablePrefixTracker {
         let ref_w = normalise_words(&prompt.spoken_text);
         let hyp_w = normalise_words(live_partial);
         let al = align_words(&ref_w, &hyp_w);
-        self.live_word_sim = al.edits.similarity();
+        self.live_match_score = acceptance_score(
+            al.edits.similarity(),
+            char_similarity(&prompt.spoken_text, live_partial),
+        );
         self.reached_tail = al.trailing_deletions <= 1 && !hyp_w.is_empty();
 
         if self.stable_states.len() != al.ref_states.len() {
@@ -272,7 +247,7 @@ impl StablePrefixTracker {
     }
 
     pub fn live_similarity(&self) -> f64 {
-        self.live_word_sim
+        self.live_match_score
     }
 
     pub fn reached_tail(&self) -> bool {
@@ -347,6 +322,28 @@ impl PendingSaveQueue {
             }
         }
         false
+    }
+
+    /// Inspect the next commit without removing it; removal follows durable acknowledgment only.
+    pub fn front(&self) -> Option<&PendingSave> {
+        self.items.front()
+    }
+
+    pub fn acknowledge_front(&mut self) -> Option<PendingSave> {
+        self.items.pop_front()
+    }
+
+    pub(crate) fn ready_index(&self, now_ms: u64, all: bool) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|p| all || p.commit_deadline_ms <= now_ms)
+    }
+
+    pub(crate) fn at(&self, index: usize) -> Option<&PendingSave> {
+        self.items.get(index)
+    }
+    pub(crate) fn acknowledge(&mut self, index: usize) -> Option<PendingSave> {
+        self.items.remove(index)
     }
 
     /// Drain all items whose undo countdown expired at or before `now_ms` (default = SAVE!).

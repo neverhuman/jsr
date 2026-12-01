@@ -1,6 +1,5 @@
-//! Acoustic microphone signature (Hann-windowed 8-band Goertzel spectral fingerprint & gate honesty).
+//! Acoustic microphone signature; hardware identity remains a separate check.
 #![forbid(unsafe_code)]
-
 use super::ProfileMatchState;
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct AcousticSignature {
     /// Group 1: 8-band log-energy spectral envelope on voiced frames (0..8 kHz).
     pub speech_band_db: [f32; 8],
-    /// Group 2: Approximate -35 dB high-frequency bandwidth rolloff (Hz, catches 3.4k HFP drops).
+    /// Group 2: Speech-dependent -35 dB bandwidth rolloff (Hz), used as an advisory only.
     pub bw_rolloff_hz: f32,
     /// Group 3: Noise-floor & hardware/OS noise-canceller gate statistics.
     pub noise_floor_dbfs: f32,
@@ -218,13 +217,14 @@ impl AcousticSignature {
         self.sample_count += other.sample_count;
     }
 
-    /// Compare a live take's acoustic signature against this calibrated profile reference.
+    /// Compare speech acoustics for advisory feedback; hardware identity is checked separately.
     pub fn compare(&self, live: &Self) -> ProfileMatchState {
-        // Categorical bandwidth collapse check (e.g. Bluetooth HFP call-codec 3.4 kHz drop).
+        // Speech bandwidth varies with phonemes and noise cancellation. It cannot establish a device change.
         if self.bw_rolloff_hz > 3_500.0 && live.bw_rolloff_hz < self.bw_rolloff_hz * 0.65 {
-            return ProfileMatchState::Mismatch {
+            return ProfileMatchState::AcousticAdvisory {
+                score: 0.0,
                 reason: format!(
-                    "bandwidth dropped {:.1} kHz -> {:.1} kHz",
+                    "speech bandwidth changed {:.1} kHz -> {:.1} kHz",
                     self.bw_rolloff_hz / 1000.0,
                     live.bw_rolloff_hz / 1000.0
                 ),
@@ -254,7 +254,7 @@ impl AcousticSignature {
 
         if score >= 0.72 && gain_delta_db <= 10.0 && spec_rms_db <= 9.0 {
             ProfileMatchState::Locked { score }
-        } else if score >= 0.40 {
+        } else {
             let reason = if gain_delta_db > 8.0 {
                 format!("level shift {gain_delta_db:+.1} dB")
             } else if gate_delta > 0.30 {
@@ -262,13 +262,7 @@ impl AcousticSignature {
             } else {
                 format!("spectral tilt shift ({spec_rms_db:.1} dB)")
             };
-            ProfileMatchState::SoftDrift { score, reason }
-        } else {
-            ProfileMatchState::Mismatch {
-                reason: format!(
-                    "acoustic mismatch (spec {spec_rms_db:.1} dB, level {gain_delta_db:.1} dB)"
-                ),
-            }
+            ProfileMatchState::AcousticAdvisory { score, reason }
         }
     }
 }

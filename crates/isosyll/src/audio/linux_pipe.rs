@@ -22,6 +22,7 @@ pub(super) struct PipeCapture {
     stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
+    overrun: Arc<AtomicBool>,
 }
 
 impl PipeCapture {
@@ -45,6 +46,8 @@ impl PipeCapture {
         let paused = Arc::new(AtomicBool::new(false));
         let stop_r = Arc::clone(&stop);
         let paused_r = Arc::clone(&paused);
+        let overrun = Arc::new(AtomicBool::new(false));
+        let overrun_r = Arc::clone(&overrun);
 
         let reader = thread::spawn(move || {
             let mut raw = [0u8; PIPE_BYTES_PER_PACKET];
@@ -76,16 +79,17 @@ impl PipeCapture {
                             }))
                             .is_err()
                         {
-                            // Drop oldest pressure on UI pause/stall without blocking reader forever.
-                            let _ = tx.send(Err(AudioError::Backend(
-                                "Linux microphone pipe overrun".into(),
-                            )));
+                            // Never block shutdown behind a full queue. Retain the
+                            // fault separately, then drain the accepted prefix.
+                            overrun_r.store(true, Ordering::Release);
                             break;
                         }
                     }
                     Err(e) => {
-                        if !stop_r.load(Ordering::Acquire) {
-                            let _ = tx.send(Err(AudioError::Io(e.to_string())));
+                        if !stop_r.load(Ordering::Acquire)
+                            && tx.try_send(Err(AudioError::Io(e.to_string()))).is_err()
+                        {
+                            overrun_r.store(true, Ordering::Release);
                         }
                         break;
                     }
@@ -111,6 +115,7 @@ impl PipeCapture {
             stop,
             paused,
             reader: Some(reader),
+            overrun,
         })
     }
 
@@ -121,7 +126,13 @@ impl PipeCapture {
 
     pub(super) fn stop(&mut self) -> Result<(), AudioError> {
         self.stop.store(true, Ordering::Release);
+        self.paused.store(false, Ordering::Release);
         self.kill_child();
+        if let Some(reader) = self.reader.take() {
+            reader
+                .join()
+                .map_err(|_| AudioError::Backend("Linux capture reader panicked".into()))?;
+        }
         Ok(())
     }
 
@@ -137,6 +148,9 @@ impl PipeCapture {
             Ok(Ok(batch)) => Ok(NativePoll::Batch(batch)),
             Ok(Err(e)) => Err(e),
             Err(TryRecvError::Empty) => Ok(NativePoll::Wait(Duration::from_millis(10))),
+            Err(TryRecvError::Disconnected) if self.overrun.load(Ordering::Acquire) => {
+                Err(AudioError::Backend("Linux microphone pipe overrun".into()))
+            }
             Err(TryRecvError::Disconnected) => Ok(NativePoll::Eof),
         }
     }
@@ -178,6 +192,52 @@ fn which_exists(bin: &str) -> bool {
 }
 
 fn build_command(device: Option<&str>) -> Result<(&'static str, Command, String), AudioError> {
+    if let Some((backend, target)) = device
+        .and_then(|id| id.split_once(':'))
+        .filter(|(backend, _)| matches!(*backend, "pipewire" | "pulse" | "alsa"))
+    {
+        let (tool, args, flag) = match backend {
+            "pipewire" => (
+                "pw-cat",
+                vec![
+                    "--record",
+                    "--raw",
+                    "--rate",
+                    "16000",
+                    "--channels",
+                    "1",
+                    "--format",
+                    "s16",
+                ],
+                "--target",
+            ),
+            "pulse" => (
+                "parec",
+                vec!["--format=s16le", "--rate=16000", "--channels=1", "--raw"],
+                "--device",
+            ),
+            "alsa" => (
+                "arecord",
+                vec!["-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"],
+                "-D",
+            ),
+            _ => return Err(AudioError::Backend("unknown Linux device backend".into())),
+        };
+        if target.is_empty() || !which_exists(tool) {
+            return Err(AudioError::Backend(
+                "original Linux capture backend/device unavailable".into(),
+            ));
+        }
+        let mut command = Command::new(tool);
+        command.args(args);
+        if target != "default" {
+            command.args([flag, target]);
+        }
+        if backend == "pipewire" {
+            command.arg("-");
+        }
+        return Ok((tool, command, device.unwrap_or_default().to_owned()));
+    }
     if which_exists("pw-cat") {
         let mut cmd = Command::new("pw-cat");
         cmd.args([

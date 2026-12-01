@@ -121,7 +121,15 @@ impl WordEdits {
 
     /// Clamped `[0.0, 1.0]` similarity `1 - WER`.
     pub fn similarity(&self) -> f64 {
-        (1.0 - self.wer()).clamp(0.0, 1.0)
+        if self.ref_words == 0 {
+            if self.hyp_words == 0 {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            self.ref_words.saturating_sub(self.errors()) as f64 / self.ref_words as f64
+        }
     }
 }
 
@@ -263,7 +271,7 @@ pub fn char_similarity(reference: &str, hypothesis: &str) -> f64 {
         return if h.is_empty() { 1.0 } else { 0.0 };
     }
     let dist = char_edit_distance(&r, &h);
-    (1.0 - (dist as f64 / r_len as f64)).clamp(0.0, 1.0)
+    r_len.saturating_sub(dist) as f64 / r_len as f64
 }
 
 /// Deterministic English syllable estimator for real-time speaking-rate telemetry (SPS).

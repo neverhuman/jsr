@@ -8,6 +8,7 @@ mod file;
 mod linux_pipe;
 #[cfg(target_os = "macos")]
 mod macos;
+mod park;
 pub mod playback;
 #[cfg(any(target_os = "macos", test))]
 mod queue;
@@ -161,6 +162,12 @@ pub struct AudioSource {
     input_frames: u64,
     eof: bool,
     flushed: bool,
+    parked: bool,
+    output_samples: u64,
+    epoch_output_start: u64,
+    epoch_native_start: u64,
+    native_frame_base: u64,
+    fence_floor: u64,
 }
 
 impl AudioSource {
@@ -210,6 +217,12 @@ impl AudioSource {
             input_frames: 0,
             eof: false,
             flushed: false,
+            parked: false,
+            output_samples: 0,
+            epoch_output_start: 0,
+            epoch_native_start: 0,
+            native_frame_base: 0,
+            fence_floor: 0,
         })
     }
 
@@ -260,11 +273,26 @@ impl AudioSource {
         }
     }
 
+    /// First 16 kHz sample safely beyond native audio already accepted by the device.
+    /// Includes samples waiting in packetisation and the resampler's lookahead because
+    /// the watermark is calculated from native input, rather than emitted packets.
+    pub(crate) fn training_fence_16k(&self) -> u64 {
+        self.epoch_output_start
+            .saturating_add(native_fence_16k(
+                self.input_frames.saturating_sub(self.epoch_native_start),
+                self.backlog_frames(),
+                self.resampler.delay_input_samples(),
+                self.format.sample_rate,
+            ))
+            .max(self.fence_floor)
+    }
+
     pub fn poll(&mut self) -> Result<AudioPoll, AudioError> {
         self.poll_at(Instant::now())
     }
 
     fn packet(&mut self, count: usize) -> AudioPoll {
+        self.output_samples = self.output_samples.saturating_add(count as u64);
         AudioPoll::Packet(AudioPacket {
             pcm: self.pending.drain(..count).collect(),
             native: self.levels,
@@ -290,6 +318,7 @@ impl AudioSource {
                 });
             }
             let native = match &mut self.source {
+                Source::File(_) if self.parked => Ok(NativePoll::Eof),
                 Source::File(f) => f.poll(now),
                 #[cfg(target_os = "macos")]
                 Source::Microphone(c) => c.poll(),
@@ -299,7 +328,7 @@ impl AudioSource {
             match native {
                 NativePoll::Batch(b) => {
                     self.levels = NativeLevels::measure(&b.pcm, b.clipped);
-                    self.input_frames = b.frames;
+                    self.input_frames = self.native_frame_base.saturating_add(b.frames);
                     self.pending.extend(self.resampler.push(&b.pcm));
                 }
                 NativePoll::Wait(wait) => return Ok(AudioPoll::Wait(wait)),
@@ -308,6 +337,13 @@ impl AudioSource {
             }
         }
     }
+}
+
+fn native_fence_16k(consumed: u64, backlog: usize, delay: usize, rate: u32) -> u64 {
+    let native = consumed
+        .saturating_add(backlog as u64)
+        .saturating_add(delay as u64);
+    native.saturating_mul(16_000).div_ceil(u64::from(rate))
 }
 
 pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
@@ -332,6 +368,17 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn training_fence_covers_native_backlog_and_resampler_at_capture_rates() {
+        for rate in [16_000, 44_100, 48_000] {
+            let delay = if rate == 16_000 { 0 } else { 16 };
+            let fence = native_fence_16k(rate as u64, rate as usize / 2, delay, rate);
+            assert!(fence >= 24_000);
+            assert!(fence <= 24_016);
+            assert_eq!(native_fence_16k(0, 0, 0, rate), 0);
+        }
+    }
 
     #[test]
     fn source_conflict_precedes_device_access() {

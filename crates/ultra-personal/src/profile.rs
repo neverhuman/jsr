@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::rate::RateBucket;
+use crate::storage;
 use crate::text::sha256_hex;
 
 /// Errors returned by personal profile storage and acoustic locking.
@@ -52,8 +53,10 @@ impl DeviceIdentity {
             "sample_format": self.sample_format,
             "channel_policy": self.channel_policy,
         });
-        let bytes = serde_json::to_vec(&canonical).unwrap_or_default();
-        sha256_hex(&bytes)[..16].to_owned()
+        // A JSON Value always has a compact representation. Never replace an
+        // identity with the empty-byte hash if a fallible serializer is added.
+        let bytes = canonical.to_string();
+        sha256_hex(bytes.as_bytes())[..16].to_owned()
     }
 
     /// URL/filesystem-safe slug derived from speaker + mic name + chain revision prefix.
@@ -70,33 +73,8 @@ impl DeviceIdentity {
 mod sig;
 pub use sig::AcousticSignature;
 
-/// Live microphone & acoustic lock state displayed in the TUI Self-Train header.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum ProfileMatchState {
-    Uncalibrated,
-    Locked { score: f32 },
-    SoftDrift { score: f32, reason: String },
-    Mismatch { reason: String },
-}
-
-impl ProfileMatchState {
-    pub fn is_mismatch(&self) -> bool {
-        matches!(self, Self::Mismatch { .. })
-    }
-
-    pub fn is_drift(&self) -> bool {
-        matches!(self, Self::SoftDrift { .. })
-    }
-
-    pub fn badge(&self) -> String {
-        match self {
-            Self::Uncalibrated => "CALIBRATING".to_owned(),
-            Self::Locked { score } => format!("LOCKED {:.0}%", score * 100.0),
-            Self::SoftDrift { reason, .. } => format!("DRIFT: {reason}"),
-            Self::Mismatch { reason } => format!("MISMATCH: {reason}"),
-        }
-    }
-}
+pub use lock_state::ProfileMatchState;
+mod lock_state;
 
 /// Active adapted model generation metadata for a specific `(mic_profile, rate_bucket)`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -164,125 +142,8 @@ impl ProfileRecord {
     }
 }
 
-/// Filesystem registry managing strictly isolated per-microphone profiles.
-#[derive(Debug, Clone)]
-pub struct ProfileStore {
-    root: PathBuf,
-}
-
-impl ProfileStore {
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
-    }
-
-    /// Resolve default personal data root: `$ISOSYLL_PERSONAL_DIR` -> OS standard user data dir.
-    pub fn default_root() -> PathBuf {
-        if let Ok(p) = std::env::var("ISOSYLL_PERSONAL_DIR") {
-            if !p.trim().is_empty() {
-                return PathBuf::from(p);
-            }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            if let Ok(home) = std::env::var("HOME") {
-                return PathBuf::from(home)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("isosyll")
-                    .join("personal");
-            }
-        }
-        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-            if !xdg.trim().is_empty() {
-                return PathBuf::from(xdg).join("isosyll").join("personal");
-            }
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("isosyll")
-                .join("personal");
-        }
-        PathBuf::from(".isosyll-personal")
-    }
-
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    pub fn profiles_dir(&self) -> PathBuf {
-        self.root.join("profiles")
-    }
-
-    pub fn profile_dir(&self, profile_id: &str) -> Result<PathBuf, ProfileError> {
-        validate_profile_id(profile_id)?;
-        Ok(self.profiles_dir().join(profile_id))
-    }
-
-    /// Save `profile.json` atomically (`tmp` + `rename`) and ensure profile subdirectories exist.
-    pub fn save_profile(&self, record: &ProfileRecord) -> Result<PathBuf, ProfileError> {
-        let dir = self.profile_dir(&record.profile_id)?;
-        fs::create_dir_all(dir.join("audio").join("pcm16k"))?;
-        fs::create_dir_all(dir.join("snapshots"))?;
-        fs::create_dir_all(dir.join("gens"))?;
-        let path = dir.join("profile.json");
-        let tmp = dir.join("profile.json.tmp");
-        let bytes = serde_json::to_vec_pretty(record)?;
-        fs::write(&tmp, bytes)?;
-        fs::rename(&tmp, &path)?;
-        Ok(dir)
-    }
-
-    pub fn load_profile(&self, profile_id: &str) -> Result<ProfileRecord, ProfileError> {
-        let dir = self.profile_dir(profile_id)?;
-        let path = dir.join("profile.json");
-        if !path.exists() {
-            return Err(ProfileError::NotFound(profile_id.to_owned()));
-        }
-        let bytes = fs::read(path)?;
-        Ok(serde_json::from_slice(&bytes)?)
-    }
-
-    pub fn list_profiles(&self) -> Result<Vec<ProfileRecord>, ProfileError> {
-        let dir = self.profiles_dir();
-        if !dir.exists() {
-            return Ok(Vec::new());
-        }
-        let mut out = Vec::new();
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let path = entry.path().join("profile.json");
-            if path.is_file() {
-                if let Ok(bytes) = fs::read(&path) {
-                    if let Ok(rec) = serde_json::from_slice::<ProfileRecord>(&bytes) {
-                        out.push(rec);
-                    }
-                }
-            }
-        }
-        out.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
-        Ok(out)
-    }
-
-    /// Find an existing profile matching exact L1 `chain_revision_id`, or create a new isolated one.
-    pub fn open_or_create_for_device(
-        &self,
-        speaker_id: &str,
-        device: DeviceIdentity,
-        now_ms: u64,
-    ) -> Result<ProfileRecord, ProfileError> {
-        let target_rev = device.chain_revision_id();
-        for prof in self.list_profiles()? {
-            if prof.chain_revision_id == target_rev && prof.speaker_id == speaker_id {
-                return Ok(prof);
-            }
-        }
-        let rec = ProfileRecord::new(speaker_id, device, now_ms);
-        self.save_profile(&rec)?;
-        Ok(rec)
-    }
-}
+pub use registry::ProfileStore;
+mod registry;
 
 fn validate_profile_id(id: &str) -> Result<(), ProfileError> {
     if id.is_empty()
