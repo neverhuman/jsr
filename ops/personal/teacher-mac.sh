@@ -18,7 +18,8 @@ list reports registry/cache presence; verify hashes the retained pinned model as
 watch explicitly starts CPU teacher checks of active Train recordings only. Ctrl-C stops it.
 PROFILE_ID resolves to PERSONAL_ROOT/profiles/PROFILE_ID, never an exported snapshot.
 The personal root defaults to ~/Library/Application Support/isosyll/personal.
-The model root defaults to ~/Library/Application Support/isosyll/teacher-models.
+The preferred model root is ~/.local/share/isosyll/teacher-models.
+Existing caches in macOS Application Support are discovered automatically.
 ISOSYLL_PERSONAL_DIR, JSR_TEACHER_MODELS_DIR, and ULTRA_TEACHER_BIN override defaults.
 No download, benchmark, playback, training, capture, cleanup, or activation is implicit.
 USAGE
@@ -44,7 +45,7 @@ esac
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail 'this helper requires an Apple silicon Mac'
 [[ ${HOME:-} == /* ]] || fail 'an absolute HOME is required'
 binary=${ULTRA_TEACHER_BIN:-$repo/target/aarch64-apple-darwin/release/ultra-teacher}
-models=${JSR_TEACHER_MODELS_DIR:-$HOME/Library/Application Support/isosyll/teacher-models}
+models=${JSR_TEACHER_MODELS_DIR:-}
 personal=${ISOSYLL_PERSONAL_DIR:-$HOME/Library/Application Support/isosyll/personal}
 model=thewhisper-large-v3-turbo
 precision=int8
@@ -107,17 +108,21 @@ fi
 
 absolute_path "$binary"
 [[ -f $binary && -x $binary ]] || fail 'native binary missing; run teacher-mac.sh build in the coordinated build slot'
-outside_checkout "$models"
+models_args=()
+if [[ -n $models ]]; then
+    outside_checkout "$models"
+    models_args=(--models-dir "$models")
+fi
 [[ $model =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail 'use a registry model alias'
 case "$precision" in int8|f32) ;; *) fail 'precision must be int8 or f32' ;; esac
 [[ $threads =~ ^[1-9][0-9]{0,2}$ ]] || fail 'threads must be 1..128'
 ((threads <= 128)) || fail 'threads must be 1..128'
 [[ $poll =~ ^[1-9][0-9]{0,4}$ ]] || fail 'poll-ms must be 200..60000'
 ((poll >= 200 && poll <= 60000)) || fail 'poll-ms must be 200..60000'
-printf 'Executable: %s\nTeacher models: %s\n' "$binary" "$models" >&2
+printf 'Executable: %s\nTeacher models: %s\n' "$binary" "${models:-automatic discovery (preferred ~/.local/share/isosyll/teacher-models)}" >&2
 case "$action" in
-    list) exec "$binary" list --models-dir "$models" ;;
-    verify) exec "$binary" verify-model "$model" --models-dir "$models" ;;
+    list) exec "$binary" list ${models_args[@]+"${models_args[@]}"} ;;
+    verify) exec "$binary" verify-model "$model" ${models_args[@]+"${models_args[@]}"} ;;
     watch)
         outside_checkout "$personal"
         profile=$personal/profiles/$profile_id
@@ -127,7 +132,7 @@ case "$action" in
             [[ ! -e $profile/$marker && ! -L $profile/$marker ]] || fail 'portable or uncertain profiles are not queue inputs'
         done
         printf 'Native profile: %s\nExplicit Train-only CPU watch; Ctrl-C stops it.\n' "$profile" >&2
-        exec "$binary" queue --profile "$profile" --model "$model" --models-dir "$models" \
+        exec "$binary" queue --profile "$profile" --model "$model" ${models_args[@]+"${models_args[@]}"} \
             --precision "$precision" --threads "$threads" --poll-ms "$poll" --watch
         ;;
 esac

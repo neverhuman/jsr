@@ -5,18 +5,19 @@
 #![forbid(unsafe_code)]
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ultra_frontend::read_audio_16k_mono;
 use ultra_teachers::benchmark::{format_markdown_report, run_personal_benchmark, BenchmarkSplit};
-use ultra_teachers::download::{download_model, locate_downloaded_model, resolve_hf_token};
+use ultra_teachers::download::{download_model, locate_downloaded_model_in_dirs};
+use ultra_teachers::hf_auth::ensure_or_prompt_hf_token;
 use ultra_teachers::infer::{load_teacher_engine, TeacherEngine};
 use ultra_teachers::math::PrecisionMode;
 use ultra_teachers::model_identity::verify_downloaded_model;
 use ultra_teachers::profile_input::validate_native_profile;
 use ultra_teachers::registry::{
-    lookup_model, resolve_models_dir, TeacherModelSpec, LEADERBOARD_MODELS,
+    lookup_model, resolve_models_dir, search_models_dirs, TeacherModelSpec,
 };
 use ultra_teachers::safetensors_io::{repack_safetensors, StDtype};
 use ultra_teachers::sanity::{run_queue_once, run_queue_watch, spot_check_cli};
@@ -41,12 +42,15 @@ fn run() -> Result<(), TeacherError> {
         return Ok(());
     }
     match args[0].as_str() {
-        "list" => cmd_list(&args[1..]),
+        "auth" => ultra_teachers::live_queue_cli::cmd_auth(&args[1..]),
+        "list" => ultra_teachers::live_queue_cli::cmd_list(&args[1..]),
         "download" => cmd_download(&args[1..]),
+        "ensure-model" => ultra_teachers::live_queue_cli::cmd_ensure_model(&args[1..]),
         "verify-model" => cmd_verify_model(&args[1..]),
         "convert" => cmd_convert(&args[1..]),
         "transcribe" => cmd_transcribe(&args[1..]),
         "queue" => cmd_queue(&args[1..], false),
+        "live-queue" => ultra_teachers::live_queue_cli::cmd_live_queue(&args[1..]),
         "check" => cmd_queue(&args[1..], true),
         "spot-check" => cmd_spot_check(&args[1..]),
         "benchmark" => cmd_benchmark(&args[1..]),
@@ -54,64 +58,6 @@ fn run() -> Result<(), TeacherError> {
             "unknown subcommand '{other}' (run `ultra-teacher --help`)"
         ))),
     }
-}
-
-fn cmd_list(args: &[String]) -> Result<(), TeacherError> {
-    let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
-    let as_json = has_flag(args, "--json");
-    if as_json {
-        let rows: Vec<serde_json::Value> = LEADERBOARD_MODELS
-            .iter()
-            .map(|m| {
-                serde_json::json!({
-                    "rank": m.leaderboard_rank,
-                    "alias": m.alias,
-                    "repo_id": m.repo_id,
-                    "wer_pct": m.leaderboard_avg_wer_pct,
-                    "license": m.license,
-                    "commercial_ok": m.commercial_ok,
-                    "arch": m.arch.as_str(),
-                    "approx_gib": m.approx_gib,
-                    "native_rust_now": m.arch.rust_native_supported(),
-                    "downloaded_dir": locate_downloaded_model(m, &models_dir).map(|p| p.display().to_string()),
-                })
-            })
-            .collect();
-        println!("{}", serde_json::to_string_pretty(&rows)?);
-        return Ok(());
-    }
-    println!(
-        "{:<4} {:<28} {:>6} {:>7} {:<13} {:<10} {:<8} Status",
-        "Rank", "Alias", "WER%", "GiB", "License", "Arch", "Rust"
-    );
-    for m in LEADERBOARD_MODELS {
-        let rank = if m.leaderboard_rank == 0 {
-            "NC*".to_owned()
-        } else {
-            format!("#{}", m.leaderboard_rank)
-        };
-        let status = match locate_downloaded_model(m, &models_dir) {
-            Some(p) => format!("downloaded ({})", p.display()),
-            None => "not downloaded".to_owned(),
-        };
-        println!(
-            "{:<4} {:<28} {:>5.2}% {:>6.2} {:<13} {:<10} {:<8} {}",
-            rank,
-            m.alias,
-            m.leaderboard_avg_wer_pct,
-            m.approx_gib,
-            m.license,
-            m.arch.as_str(),
-            if m.arch.rust_native_supported() {
-                "ready"
-            } else {
-                "phase2+"
-            },
-            status
-        );
-    }
-    println!("\nModels root: {}", models_dir.display());
-    Ok(())
 }
 
 fn cmd_download(args: &[String]) -> Result<(), TeacherError> {
@@ -123,7 +69,7 @@ fn cmd_download(args: &[String]) -> Result<(), TeacherError> {
     let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
     let allow_nc = has_flag(args, "--allow-noncommercial");
     let token_file = flag_path(args, "--hf-token-file");
-    let token = resolve_hf_token(token_file.as_deref());
+    let token = ensure_or_prompt_hf_token(token_file.as_deref(), !has_flag(args, "--no-prompt"))?;
     let dest = download_model(spec, &models_dir, allow_nc, token.as_deref())?;
     println!(
         "Downloaded & verified {} -> {}",
@@ -144,8 +90,8 @@ fn cmd_verify_model(args: &[String]) -> Result<(), TeacherError> {
         })?;
     validate_flags(&args[1..], &["--models-dir"], &[])?;
     let spec = resolve_spec(alias)?;
-    let root = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
-    let dir = locate_downloaded_model(spec, &root)
+    let search_dirs = search_models_dirs(flag_path(args, "--models-dir").as_ref());
+    let dir = locate_downloaded_model_in_dirs(spec, &search_dirs)
         .ok_or_else(|| TeacherError::Config("model not downloaded".into()))?;
     let meta = verify_downloaded_model(spec, &dir)?;
     println!(
@@ -194,11 +140,11 @@ fn cmd_transcribe(args: &[String]) -> Result<(), TeacherError> {
             )
         })?;
     let alias = flag_str(args, "--model").unwrap_or_else(|| "thewhisper-large-v3-turbo".into());
-    let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
+    let search_dirs = search_models_dirs(flag_path(args, "--models-dir").as_ref());
     let precision = parse_precision(flag_str(args, "--precision").as_deref())?;
     let threads = parse_threads(args)?;
 
-    let mut engine = load_engine_by_alias(&alias, &models_dir, precision, threads)?;
+    let mut engine = load_engine_by_alias(&alias, &search_dirs, precision, threads)?;
     let pcm = read_audio_16k_mono(&wav)
         .map_err(|e| TeacherError::Format(format!("read WAV {}: {e}", wav.display())))?;
     let out = engine.transcribe_pcm16k(&pcm)?;
@@ -246,7 +192,7 @@ fn cmd_queue(args: &[String], force_once: bool) -> Result<(), TeacherError> {
     let models_csv = flag_str(args, "--model")
         .or_else(|| flag_str(args, "--models"))
         .unwrap_or_else(|| "thewhisper-large-v3-turbo".into());
-    let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
+    let search_dirs = search_models_dirs(flag_path(args, "--models-dir").as_ref());
     let precision = parse_precision(flag_str(args, "--precision").as_deref())?;
     let threads = parse_threads(args)?;
     let watch = !force_once && has_flag(args, "--watch");
@@ -260,7 +206,7 @@ fn cmd_queue(args: &[String], force_once: bool) -> Result<(), TeacherError> {
     };
     validate_native_profile(&profile)?;
 
-    let mut engines = load_engines_csv(&models_csv, &models_dir, precision, threads)?;
+    let mut engines = load_engines_csv(&models_csv, &search_dirs, precision, threads)?;
     let summary = if watch {
         eprintln!(
             "[ultra-teacher] watching {} with {} teacher(s) (poll {} ms, Ctrl-C to stop)",
@@ -316,11 +262,11 @@ fn cmd_benchmark(args: &[String]) -> Result<(), TeacherError> {
     }
     validate_native_profile(&profile)?;
     let isosyll_dir = flag_path(args, "--isosyll-model");
-    let models_dir = resolve_models_dir(flag_path(args, "--models-dir").as_ref());
+    let search_dirs = search_models_dirs(flag_path(args, "--models-dir").as_ref());
     let precision = parse_precision(flag_str(args, "--precision").as_deref())?;
     let threads = parse_threads(args)?;
 
-    let mut engines = load_engines_csv(&models_csv, &models_dir, precision, threads)?;
+    let mut engines = load_engines_csv(&models_csv, &search_dirs, precision, threads)?;
     let (report, md_path, json_path) =
         run_personal_benchmark(&profile, split, isosyll_dir.as_deref(), &mut engines)?;
     println!("{}", format_markdown_report(&report));
@@ -331,13 +277,13 @@ fn cmd_benchmark(args: &[String]) -> Result<(), TeacherError> {
 
 fn load_engines_csv(
     csv: &str,
-    models_dir: &Path,
+    search_dirs: &[PathBuf],
     precision: PrecisionMode,
     threads: usize,
 ) -> Result<Vec<Box<dyn TeacherEngine>>, TeacherError> {
     let mut out = Vec::new();
     for part in csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        out.push(load_engine_by_alias(part, models_dir, precision, threads)?);
+        out.push(load_engine_by_alias(part, search_dirs, precision, threads)?);
     }
     if out.is_empty() {
         return Err(TeacherError::Config("no teacher model specified".into()));
@@ -347,17 +293,19 @@ fn load_engines_csv(
 
 fn load_engine_by_alias(
     alias: &str,
-    models_dir: &Path,
+    search_dirs: &[PathBuf],
     precision: PrecisionMode,
     threads: usize,
 ) -> Result<Box<dyn TeacherEngine>, TeacherError> {
     let spec = resolve_spec(alias)?;
-    let model_dir = locate_downloaded_model(spec, models_dir).ok_or_else(|| {
+    let model_dir = locate_downloaded_model_in_dirs(spec, search_dirs).ok_or_else(|| {
+        let primary = search_dirs
+            .first()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
         TeacherError::Config(format!(
             "model '{}' not downloaded under {} — run `ultra-teacher download {}` first",
-            spec.alias,
-            models_dir.display(),
-            spec.alias
+            spec.alias, primary, spec.alias
         ))
     })?;
     let meta = verify_downloaded_model(spec, &model_dir)?;
@@ -430,12 +378,15 @@ fn print_usage() {
         "ultra-teacher — Pure-Rust SafeTensors open-weight ASR teacher downloader, sanity queue & personal WER bench\n\
          \n\
          Commands:\n\
+           auth [--status] [--json] [--clear] [--stdin] [--token-file PATH] [--models-dir DIR]\n\
            list [--models-dir DIR] [--json]\n\
-           download <alias> [--models-dir DIR] [--allow-noncommercial] [--hf-token-file PATH]\n\
+           download <alias> [--models-dir DIR] [--allow-noncommercial] [--hf-token-file PATH] [--no-prompt]\n\
+           ensure-model [alias] [--models-dir DIR] [--no-auto-pull] [--allow-noncommercial] [--inventory] [--json]\n\
            verify-model <alias> [--models-dir DIR]\n\
            convert <src_dir> --out <dst.safetensors> [--dtype bf16|f32]\n\
            transcribe <wav> --model <alias> [--precision exact|int8] [--threads N]\n\
            queue --profile <dir> --model <alias[,...]> [--precision exact|int8] [--watch] [--poll-ms 1500]\n\
+           live-queue --profile <dir> [--model <alias[,...]>] [--precision int8|exact] [--watch] [--no-auto-pull] [--idle-exit-sec 120]\n\
            check --profile <dir> --model <alias[,...]> [--precision exact|int8]\n\
            spot-check --profile <dir> [--verdict misread|listen|all]\n\
            benchmark --profile <dir> --models <alias[,...]> [--isosyll-model DIR] [--split dev|seal|held-out|all] [--allow-sealed-evaluation]\n\

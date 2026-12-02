@@ -51,6 +51,14 @@ pub(super) enum Wire {
         token: u64,
         reason: String,
     },
+    LiveLearnClip {
+        segment_id: u64,
+        start_sample: u64,
+        end_sample: u64,
+        text: String,
+        words: Vec<WordConfidence>,
+        pcm_16k: Vec<i16>,
+    },
     InputDone,
     RefinerDone,
     Failure(String),
@@ -73,6 +81,8 @@ pub(super) struct TapControl {
     pub(super) attn_layer: AtomicU8,
     pub(super) hangover_ms: AtomicU32,
     pub(super) train_active: AtomicBool,
+    pub(super) train_view: AtomicBool,
+    pub(super) live_learn_active: AtomicBool,
     pub(super) voice_armed: AtomicBool,
     pub(super) voice_lex_epoch: AtomicU64,
     pub(super) voice_lexicon: Mutex<Option<SessionLexicalMemory>>,
@@ -87,6 +97,8 @@ impl TapControl {
             attn_layer: AtomicU8::new(0),
             hangover_ms: AtomicU32::new(600),
             train_active: AtomicBool::new(false),
+            train_view: AtomicBool::new(false),
+            live_learn_active: AtomicBool::new(false),
             voice_armed: AtomicBool::new(false),
             voice_lex_epoch: AtomicU64::new(0),
             voice_lexicon: Mutex::new(None),
@@ -124,7 +136,7 @@ pub(super) struct Visual {
 
 /// At most two accepted unresolved endpoints, independent of channel scheduling races.
 pub(super) enum RefineJob {
-    Segment(u64, CommitSnapshot, Option<Box<TrainingTake>>),
+    Segment(u64, CommitSnapshot, Option<Box<TrainingTake>>, bool),
     ParkFence(u64),
 }
 
@@ -145,11 +157,22 @@ impl Refinements {
             .map_err(|_| "refinement barrier unavailable".to_owned())
     }
 
+    #[cfg(test)]
     fn submit_training(
         &self,
         id: u64,
         snapshot: CommitSnapshot,
         training: Option<TrainingTake>,
+    ) -> Result<(), String> {
+        self.submit_origin(id, snapshot, training, false)
+    }
+
+    fn submit_origin(
+        &self,
+        id: u64,
+        snapshot: CommitSnapshot,
+        training: Option<TrainingTake>,
+        passive: bool,
     ) -> Result<(), String> {
         self.outstanding
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
@@ -160,7 +183,12 @@ impl Refinements {
             })?;
         if self
             .sender
-            .try_send(RefineJob::Segment(id, snapshot, training.map(Box::new)))
+            .try_send(RefineJob::Segment(
+                id,
+                snapshot,
+                training.map(Box::new),
+                passive,
+            ))
             .is_err()
         {
             self.outstanding.fetch_sub(1, Ordering::AcqRel);
@@ -212,15 +240,15 @@ pub(super) fn final_worker(
     let handle = thread::spawn(move || {
         let mut poisoned = false;
         for job in jobs {
-            let (id, snapshot, training) = match job {
+            let (id, snapshot, training, passive) = match job {
                 RefineJob::ParkFence(token) => {
                     if events.send(Wire::Parked(token)).is_err() {
                         return;
                     }
                     continue;
                 }
-                RefineJob::Segment(id, snapshot, training) => {
-                    (id, snapshot, training.map(|take| *take))
+                RefineJob::Segment(id, snapshot, training, passive) => {
+                    (id, snapshot, training.map(|take| *take), passive)
                 }
             };
             let mut result = if cancel.load(Ordering::Acquire) || poisoned {
@@ -240,11 +268,22 @@ pub(super) fn final_worker(
             let (event, trace, words, train_seg) = match result {
                 Ok(out) => {
                     let trimmed = out.text.trim().to_owned();
-                    let train_seg = training.map(|take| Wire::TrainSegment {
-                        take,
-                        text: trimmed.clone(),
-                        pcm_16k: snapshot.pcm,
-                    });
+                    let train_seg = match training {
+                        Some(take) => Some(Wire::TrainSegment {
+                            take,
+                            text: trimmed.clone(),
+                            pcm_16k: snapshot.pcm,
+                        }),
+                        None if passive => Some(Wire::LiveLearnClip {
+                            segment_id: id,
+                            start_sample: snapshot.start_sample,
+                            end_sample: snapshot.end_sample,
+                            text: trimmed.clone(),
+                            words: out.words.clone(),
+                            pcm_16k: snapshot.pcm,
+                        }),
+                        None => None,
+                    };
                     (
                         UiEvent::Final {
                             id,
@@ -293,6 +332,7 @@ fn actions(
     events: &Sender<Wire>,
     training: &mut Option<TrainingContext>,
     discontinuous: bool,
+    passive: bool,
 ) -> Result<(), String> {
     for action in actions {
         match action {
@@ -326,7 +366,7 @@ fn actions(
                 let reason = if truncated {
                     Some("PCM window truncated; required final text unavailable".to_owned())
                 } else {
-                    finals.submit_training(id, snapshot, take).err()
+                    finals.submit_origin(id, snapshot, take, passive).err()
                 };
                 if let Some(reason) = reason {
                     let _ = events.send(Wire::Ui(UiEvent::Incomplete {
@@ -379,6 +419,9 @@ impl OrderedFinals {
     }
 }
 
+#[cfg(test)]
+#[path = "session_origin_tests.rs"]
+mod origin_tests;
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;

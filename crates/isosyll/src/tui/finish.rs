@@ -59,6 +59,7 @@ impl Finalization<'_> {
             app.mark_all_incomplete("session incomplete");
         }
         let _ = workers.control_tx.try_send(Control::Cancel);
+        app.live_learn.shutdown();
         let stats = workers.visual.lock().map(|v| v.clone()).unwrap_or_default();
         app.metrics.ui_timing = ui_timings.snapshot();
         diagnostic(

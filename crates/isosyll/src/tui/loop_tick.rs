@@ -1,13 +1,13 @@
 //! Per-tick housekeeping for the interactive TUI loop (governor, auto-night, tap control, FPS).
 
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use ultra_engine::run_info;
 
 use super::app::{App, TrainUiConfig};
-use super::cadence::UiTimings;
+use super::cadence::{UiTimings, VisualClock};
 use super::input::ui_thread_cpu_ns;
 use super::resource_state::{activity, percentile, sleep_detail};
 use super::scheduler::Scheduler;
@@ -20,6 +20,41 @@ use crate::args::TuiArgs;
 use crate::audio::AudioFormat;
 use crate::monitor::{HistoryLoader, Monitor, ResourceView, ENERGY_SCOPE};
 use crate::sleep::ModelState;
+
+pub(super) fn next_wait(
+    app: &App,
+    schedule: &Scheduler,
+    visual_clock: &VisualClock,
+    elapsed: Duration,
+    deadline: Option<Instant>,
+    now: u64,
+) -> Option<Duration> {
+    let mut wait = schedule.next_wait_ms(now).map(Duration::from_millis);
+    if let Some(sample_wait) = visual_clock.wait(elapsed) {
+        wait = Some(wait.map_or(sample_wait, |render_wait| render_wait.min(sample_wait)));
+    }
+    if let Some(d) = deadline {
+        let left = d.saturating_duration_since(Instant::now());
+        wait = Some(wait.map_or(left, |v| v.min(left)));
+    }
+    // Keep smooth ~8 Hz ticks while undo grace saves, voice prefix holds, choreography, or flash are active.
+    if app
+        .train
+        .as_ref()
+        .is_some_and(|t| !t.pending_saves().is_empty() && app.train_error.is_none())
+        || app.train_scores.open
+        || app.train_scores.is_holding_input()
+        || app.live_learn.is_active()
+        || app.live_learn.is_holding_input()
+        || app.voice.has_pending_prefix()
+        || app.voice_choreo.is_active()
+        || app.snapshot_flash_until_ms.is_some()
+    {
+        let grace_tick = Duration::from_millis(120);
+        wait = Some(wait.map_or(grace_tick, |v| v.min(grace_tick)));
+    }
+    wait
+}
 
 pub(super) fn dispatch_voice_events(
     fired: &[super::voice::VoiceCommandEvent],
@@ -80,11 +115,22 @@ pub(super) fn build_app(args: &TuiArgs, monitor: &Monitor) -> App {
     if args.train {
         app.set_view(ViewMode::Train);
     }
+    app.live_learn.cfg = super::live_learn::LiveLearnConfig {
+        enabled: args.learn,
+        teacher_model: args
+            .teacher_model
+            .clone()
+            .unwrap_or_else(|| "thewhisper-large-v3-turbo".to_owned()),
+        teacher_models_dir: args.teacher_models_dir.clone(),
+        auto_pull: !args.no_auto_pull,
+        allow_noncommercial: args.allow_noncommercial,
+    };
     app.resources = monitor.snapshot();
     app
 }
 
-pub(super) fn apply_source_ready(app: &mut App, _args: &TuiArgs, format: &AudioFormat, now: u64) {
+pub(super) fn apply_source_ready(app: &mut App, args: &TuiArgs, format: &AudioFormat, now: u64) {
+    let initial = app.train_device.is_none();
     app.source = format.label.clone();
     app.input_format = format!(
         "{} Hz · {}ch · {}",
@@ -94,6 +140,25 @@ pub(super) fn apply_source_ready(app: &mut App, _args: &TuiArgs, format: &AudioF
     if app.train_requested {
         app.ensure_train_session(now);
         app.set_view(ViewMode::Train);
+    }
+    let auto_learn =
+        initial && (args.learn || (format.is_microphone && !args.no_learn && !args.showcase));
+    if auto_learn {
+        match super::live_learn_runtime::source_identity(args, format) {
+            Ok(device) => app.live_learn.source_device = Some(device),
+            Err(error) => {
+                app.set_toast(format!("Live Learn source refused: {error}"));
+                return;
+            }
+        }
+        let msg = app.live_learn.set_enabled(
+            true,
+            &app.train_cfg,
+            app.train_device.as_ref(),
+            &app.source,
+            now,
+        );
+        app.set_toast(msg);
     }
 }
 
@@ -196,20 +261,39 @@ impl LoopHousekeeping {
         let train_on = app.view == ViewMode::Train
             && app.training_enabled()
             && !quitting
-            && !app.train_scores.is_holding_input();
-        if !train_on && !quitting && !app.train_scores.is_holding_input() {
+            && !app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input();
+        if !train_on
+            && !quitting
+            && !app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input()
+        {
             if let Ok(mut bridge) = tap_ctrl.training.lock() {
                 bridge.request(None);
             }
         }
         tap_ctrl.train_active.store(train_on, Ordering::Relaxed);
+        tap_ctrl
+            .train_view
+            .store(app.view == ViewMode::Train, Ordering::Release);
+        tap_ctrl.live_learn_active.store(
+            app.live_learn.is_active()
+                && app.view != ViewMode::Train
+                && !train_on
+                && !quitting
+                && !app.train_scores.is_holding_input()
+                && !app.live_learn.is_holding_input(),
+            Ordering::Relaxed,
+        );
         let want_hangover = if let Some(t) = app.train.as_ref().filter(|_| train_on) {
             t.hangover_ms()
         } else {
             600
         };
         tap_ctrl.hangover_ms.store(want_hangover, Ordering::Relaxed);
-        let voice_armed = app.voice.is_enabled() && !app.train_scores.is_holding_input();
+        let voice_armed = app.voice.is_enabled()
+            && !app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input();
         let macro_fp = app.voice.macros.lexical_fingerprint();
         if voice_armed != self.last_voice_armed || (voice_armed && macro_fp != self.last_macro_fp) {
             self.last_voice_armed = voice_armed;
@@ -236,19 +320,39 @@ impl LoopHousekeeping {
             pause_cmd.is_none(),
             "review must use acknowledged park/resume"
         );
+        let ll_out = app.live_learn.tick_with_session(
+            app.sleep.state != ModelState::Sleeping,
+            now,
+            app.train.as_mut(),
+        );
+        if ll_out.dirty {
+            app.transcript_epoch = app.transcript_epoch.wrapping_add(1);
+            schedule.mark_input_dirty();
+        }
+        if let Some(msg) = ll_out.toast {
+            app.set_toast(msg);
+        }
+        debug_assert!(
+            ll_out.pause_mic.is_none(),
+            "snippet playback requires acknowledged park/resume"
+        );
         let want_mouse = app.view == ViewMode::Train && app.train_scores.open;
         if want_mouse != self.last_mouse_capture {
             self.last_mouse_capture = want_mouse;
             terminal.set_mouse_capture(want_mouse);
         }
-        if let Some(ev) = (!app.train_scores.is_holding_input())
-            .then(|| app.voice.on_tick(now))
-            .flatten()
+        if let Some(ev) = (!app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input())
+        .then(|| app.voice.on_tick(now))
+        .flatten()
         {
             voice_exec::execute_voice_event(&ev, app, schedule, history, terminal);
             schedule.mark_input_dirty();
         }
-        if !app.train_scores.is_holding_input() && voice_exec::tick_choreography(app, now) {
+        if !app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input()
+            && voice_exec::tick_choreography(app, now)
+        {
             schedule.mark_input_dirty();
         }
         if app.snapshot_flash_until_ms.is_some_and(|until| now > until) {

@@ -8,7 +8,7 @@ fn args(extra: &str) -> TuiArgs {
     else {
         panic!("tui arguments")
     };
-    args
+    *args
 }
 
 fn microphone() -> AudioFormat {

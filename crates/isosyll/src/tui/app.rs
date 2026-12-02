@@ -105,6 +105,7 @@ pub struct App {
     pub(super) train_recovery: Option<super::training::FailedTrainingTake>,
     pub train_profile_overlay: bool,
     pub train_scores: super::train_scores::TrainScoresState,
+    pub live_learn: super::live_learn::LiveLearnState,
     pub voice: VoiceRouter,
     pub voice_choreo: Choreography,
     pub voice_cheatsheet: bool,
@@ -204,6 +205,7 @@ impl App {
             train_recovery: None,
             train_profile_overlay: false,
             train_scores: super::train_scores::TrainScoresState::default(),
+            live_learn: super::live_learn::LiveLearnState::default(),
             voice: VoiceRouter::new(VoiceMode::Off),
             voice_choreo: Choreography::default(),
             voice_cheatsheet: false,
@@ -315,6 +317,10 @@ impl App {
     /// Lazily open the microphone-locked `TrainSession` only when the user explicitly opts in
     /// via `--train`, `F7`, or `t`. Preserves zero-disk-write privacy for normal dictation.
     pub fn ensure_train_session(&mut self, now_ms: u64) {
+        if self.live_learn.is_holding_input() {
+            self.set_toast("Snippet input parked · p resumes dictation first");
+            return;
+        }
         if self.train_scores.is_holding_input() {
             self.set_toast("Input parked · c Record · p dictation · s Review");
             return;

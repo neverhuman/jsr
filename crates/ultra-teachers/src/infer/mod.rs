@@ -4,6 +4,10 @@
 //! audio and never receive reference prompts or labels.
 #![forbid(unsafe_code)]
 
+pub mod qwen3_asr;
+mod qwen3_audio;
+mod qwen3_llm;
+pub(crate) mod qwen3_math;
 pub mod whisper;
 mod whisper_attn;
 
@@ -52,8 +56,13 @@ pub fn load_teacher_engine(
                 whisper::WhisperTeacher::load(spec.alias, rev, model_dir, precision, threads)?;
             Ok(Box::new(engine))
         }
+        ArchFamily::Qwen3Asr => {
+            let engine =
+                qwen3_asr::Qwen3AsrTeacher::load(spec.alias, rev, model_dir, precision, threads)?;
+            Ok(Box::new(engine))
+        }
         other => Err(TeacherError::Config(format!(
-            "native Rust inference for architecture '{}' ({}) is scheduled for Phase 2/3; currently supported: whisper (thewhisper-large-v3-turbo)",
+            "native Rust inference for architecture '{}' ({}) is scheduled for Phase 3; currently supported: whisper, qwen3_asr",
             other.as_str(),
             spec.alias
         ))),

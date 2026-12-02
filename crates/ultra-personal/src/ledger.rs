@@ -19,6 +19,7 @@ use crate::rate::{RateBucket, RateMetrics};
 use crate::text::sha256_hex;
 
 mod export;
+mod sync;
 mod verify;
 use verify::{expected_profile, validate_payload};
 pub(crate) use verify::{read_verified_entries, strict_wav_pcm};
@@ -205,7 +206,7 @@ impl ProfileLedger {
         committed_at_ms: u64,
     ) -> Result<CaptureRecord, LedgerError> {
         self.ensure_certain()?;
-        let entries = read_verified_entries(&self.ledger_path, Some(&self.profile_dir))?;
+        let entries = self.verified_for_append()?;
         if entries.iter().any(|e| matches!(&e.payload, LedgerPayload::CaptureCommit(r) if r.session_id == session_id && r.attempt_id == pending.attempt_id)) {
             return Err(LedgerError::Integrity("duplicate session/attempt identity".into()));
         }
@@ -330,7 +331,7 @@ impl ProfileLedger {
     }
 
     fn append_inner(&mut self, payload: LedgerPayload) -> Result<(), LedgerError> {
-        let entries = read_verified_entries(&self.ledger_path, Some(&self.profile_dir))?;
+        let entries = self.verified_for_append()?;
         validate_payload(
             &payload,
             &entries,

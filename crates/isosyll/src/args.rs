@@ -73,6 +73,12 @@ pub struct TuiArgs {
     pub personal_dir: Option<PathBuf>,
     pub voice_control: VoiceMode,
     pub voice_macros: Option<PathBuf>,
+    pub learn: bool,
+    pub no_learn: bool,
+    pub teacher_model: Option<String>,
+    pub teacher_models_dir: Option<PathBuf>,
+    pub no_auto_pull: bool,
+    pub allow_noncommercial: bool,
 }
 
 /// Automatic subsystem policy. This does not affect the synchronous stream command.
@@ -111,7 +117,7 @@ pub enum Command {
     BuildInfo,
     Transcribe(TranscribeArgs),
     Stream(StreamArgs),
-    Tui(TuiArgs),
+    Tui(Box<TuiArgs>),
     ModelVerify { model: Option<PathBuf> },
     Personal(PersonalCmd),
 }
@@ -204,6 +210,12 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         personal_dir: None,
         voice_control: VoiceMode::Off,
         voice_macros: None,
+        learn: false,
+        no_learn: false,
+        teacher_model: None,
+        teacher_models_dir: None,
+        no_auto_pull: false,
+        allow_noncommercial: false,
     };
     let mut files_only = false;
     while let Some(raw) = c.next() {
@@ -260,6 +272,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                 };
             }
             "--voice-macros" => a.voice_macros = Some(PathBuf::from(val(c)?)),
+            "--teacher-model" => a.teacher_model = Some(val(c)?),
+            "--teacher-models-dir" => a.teacher_models_dir = Some(PathBuf::from(val(c)?)),
             "--no-color"
             | "--list-devices"
             | "--sweep"
@@ -268,7 +282,11 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
             | "--no-personal-model"
             | "--train"
             | "--showcase"
-            | "--true-color" => {
+            | "--true-color"
+            | "--learn"
+            | "--no-learn"
+            | "--no-auto-pull"
+            | "--allow-noncommercial" => {
                 if inline.is_some() {
                     return Err(format!("{flag} takes no value"));
                 }
@@ -282,6 +300,10 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                     "--train" => a.train = true,
                     "--showcase" => a.showcase = true,
                     "--true-color" => a.true_color = true,
+                    "--learn" => a.learn = true,
+                    "--no-learn" => a.no_learn = true,
+                    "--no-auto-pull" => a.no_auto_pull = true,
+                    "--allow-noncommercial" => a.allow_noncommercial = true,
                     _ => {}
                 }
             }
@@ -302,7 +324,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
     if a.output.is_some() && a.output == a.diagnostics {
         return Err("--output and --diagnostics need different paths".into());
     }
-    Ok(Command::Tui(a))
+    Ok(Command::Tui(Box::new(a)))
 }
 
 fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {

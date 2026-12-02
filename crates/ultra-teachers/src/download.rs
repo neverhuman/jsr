@@ -32,35 +32,7 @@ pub struct DownloadedModelMeta {
 
 /// Locate standard Hugging Face auth token without ever logging or persisting it.
 pub fn resolve_hf_token(token_file: Option<&Path>) -> Option<String> {
-    if let Some(p) = token_file {
-        if let Ok(raw) = fs::read_to_string(p) {
-            let t = raw.trim();
-            if !t.is_empty() {
-                return Some(t.to_owned());
-            }
-        }
-    }
-    for var in ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"] {
-        if let Ok(val) = std::env::var(var) {
-            let t = val.trim();
-            if !t.is_empty() {
-                return Some(t.to_owned());
-            }
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        let p = PathBuf::from(home)
-            .join(".cache")
-            .join("huggingface")
-            .join("token");
-        if let Ok(raw) = fs::read_to_string(p) {
-            let t = raw.trim();
-            if !t.is_empty() {
-                return Some(t.to_owned());
-            }
-        }
-    }
-    None
+    crate::hf_auth::resolve_hf_token(token_file)
 }
 
 /// Check available free bytes on the filesystem containing `path` using `df -Pk` (portable, safe).
@@ -216,6 +188,17 @@ pub fn download_model(
     allow_noncommercial: bool,
     token: Option<&str>,
 ) -> Result<PathBuf, TeacherError> {
+    download_model_with_progress(spec, models_dir, allow_noncommercial, token, &mut |_| {})
+}
+
+/// Download and verify a registered leaderboard model, reporting per-file progress messages.
+pub fn download_model_with_progress(
+    spec: &TeacherModelSpec,
+    models_dir: &Path,
+    allow_noncommercial: bool,
+    token: Option<&str>,
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<PathBuf, TeacherError> {
     ensure_outside_git_repo(models_dir)?;
     if !spec.commercial_ok && !allow_noncommercial {
         return Err(TeacherError::License(format!(
@@ -276,13 +259,21 @@ pub fn download_model(
     fs::create_dir_all(&dest_dir)?;
 
     let mut manifest = BTreeMap::new();
-    for rel in &files_to_fetch {
+    let total = files_to_fetch.len();
+    for (idx, rel) in files_to_fetch.iter().enumerate() {
         let target = dest_dir.join(rel);
         if !target.is_file() {
             let url = format!(
                 "https://huggingface.co/{}/resolve/{}/{}",
                 spec.repo_id, rev, rel
             );
+            on_progress(&format!(
+                "Pulling {}/{}: {} ({:.2} GiB)…",
+                idx + 1,
+                total,
+                rel,
+                spec.approx_gib
+            ));
             eprintln!(
                 "[ultra-teacher] downloading {} -> {}",
                 rel,
@@ -294,6 +285,10 @@ pub fn download_model(
         manifest.insert(rel.clone(), digest);
     }
 
+    on_progress(&format!(
+        "Verifying SafeTensors headers for {}…",
+        spec.alias
+    ));
     // Validate SafeTensors headers immediately so broken downloads fail loud & early.
     let store = SafeTensorsStore::open(&dest_dir)?;
     eprintln!(
@@ -338,6 +333,19 @@ pub fn download_model(
     )?;
 
     Ok(dest_dir)
+}
+
+/// Search multiple candidate local model roots in priority order for `spec`.
+pub fn locate_downloaded_model_in_dirs(
+    spec: &TeacherModelSpec,
+    dirs: &[PathBuf],
+) -> Option<PathBuf> {
+    for dir in dirs {
+        if let Some(found) = locate_downloaded_model(spec, dir) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Find the latest downloaded pinned directory for `spec` under `models_dir`.

@@ -36,6 +36,9 @@ pub(super) fn handle_key(
         app.cancel_training();
         return Ok(KeyOutcome::Cancel);
     }
+    if let Some(outcome) = super::live_learn_runtime::held_key(key, app) {
+        return Ok(outcome);
+    }
     if app.train_scores.is_holding_input() {
         match key.code {
             KeyCode::Char('c') => {
@@ -68,6 +71,9 @@ pub(super) fn handle_key(
     {
         super::train_scores::dispatch_key(app, key);
         return Ok(KeyOutcome::Continue);
+    }
+    if let Some(outcome) = super::live_learn::dispatch_live_learn_key(key, app) {
+        return Ok(outcome);
     }
     if key.code == KeyCode::Esc {
         if app.help {

@@ -28,6 +28,7 @@ pub(super) fn live_worker(
     let mut voice_lex: Option<ultra_engine::commit::SessionLexicalMemory> = None;
     let mut voice_lex_epoch: u64 = 0;
     let mut segment_training = None;
+    let mut segment_passive = false;
     let mut discontinuous = false;
     let mut previous_end = None;
     let mut early_notified = false;
@@ -49,6 +50,7 @@ pub(super) fn live_worker(
                     &events,
                     &mut segment_training,
                     discontinuous,
+                    segment_passive,
                 )?;
                 let end = route
                     .lock()
@@ -57,6 +59,7 @@ pub(super) fn live_worker(
                     .captured_samples;
                 segmenter.begin_epoch_at(end)?;
                 segment_training = None;
+                segment_passive = false;
                 previous_end = None;
                 discontinuous = false;
                 early_notified = false;
@@ -81,6 +84,7 @@ pub(super) fn live_worker(
             if chunk.begin_epoch {
                 segmenter.begin_epoch_at(chunk.start_sample)?;
                 segment_training = None;
+                segment_passive = false;
                 early_notified = false;
             }
             // Refresh while only idle PCM is retained, then freeze before the decode
@@ -111,6 +115,15 @@ pub(super) fn live_worker(
                         chunk.start_sample >= context.source_fence
                             && retained_start >= context.source_fence
                     });
+                segment_passive = segment_training.is_none()
+                    && !tap_ctrl.train_view.load(Ordering::Acquire)
+                    && !tap_ctrl.train_active.load(Ordering::Acquire)
+                    && tap_ctrl.live_learn_active.load(Ordering::Acquire);
+            }
+            // Entering a visible prompt view may revoke passive custody, never opt
+            // an already-armed utterance in. This prevents mixed-mode held-out audio.
+            if tap_ctrl.train_view.load(Ordering::Acquire) {
+                segment_passive = false;
             }
             let segment_id = segmenter.current_id();
             let tier = tap_ctrl.tier.load(Ordering::Relaxed);
@@ -201,6 +214,7 @@ pub(super) fn live_worker(
                 &events,
                 &mut segment_training,
                 discontinuous,
+                segment_passive,
             )?;
             if segmenter.current_id() != segment_id {
                 early_notified = false;
@@ -336,6 +350,7 @@ pub(super) fn live_worker(
             &events,
             &mut segment_training,
             discontinuous,
+            segment_passive,
         )?;
         Ok(())
     })();
@@ -361,6 +376,7 @@ fn finish_boundary(
     events: &Sender<Wire>,
     training: &mut Option<TrainingContext>,
     discontinuous: bool,
+    passive: bool,
 ) -> Result<(), String> {
     let stats = route.lock().map_err(|_| "speech journal poisoned")?.stats();
     if stats.enabled
@@ -375,5 +391,6 @@ fn finish_boundary(
         events,
         training,
         discontinuous,
+        passive,
     )
 }

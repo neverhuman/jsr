@@ -6,6 +6,8 @@ mod finish;
 mod fx;
 pub mod heatmap;
 mod input;
+pub mod live_learn;
+mod live_learn_runtime;
 mod loop_tick;
 mod output;
 mod render;
@@ -33,7 +35,7 @@ use crossbeam_channel::never;
 use crossterm::event::{Event, KeyEventKind};
 use serde_json::json;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::args::TuiArgs;
 use crate::monitor::HistoryLoader;
@@ -106,7 +108,9 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 break;
             }
             if deadline.is_some_and(|d| Instant::now() >= d)
-                && !(input_done && final_done && !review.session_owned_elsewhere())
+                && (!(input_done && final_done)
+                    || review.session_owned_elsewhere()
+                    || app.live_learn.shutdown_pending())
             {
                 failure = Some(
                     "graceful stop exceeded five seconds; unfinished work is incomplete".into(),
@@ -117,24 +121,20 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 break;
             }
             if input_done && final_done {
-                if !review.session_owned_elsewhere() {
+                if !review.session_owned_elsewhere() && !app.live_learn.shutdown_pending() {
                     deadline = None;
                 }
-                if (quitting || failure.is_some()) && !review.session_owned_elsewhere() {
+                if (quitting || failure.is_some())
+                    && !review.session_owned_elsewhere()
+                    && !app.live_learn.shutdown_pending()
+                {
                     break;
                 }
                 if app.apply(UiEvent::State(SourceState::Finished)) {
                     schedule.mark_input_dirty();
                 }
             }
-            if review.tick(
-                &mut app,
-                &workers.tap_ctrl,
-                &workers.control_tx,
-                workers.pending_inputs.load(Ordering::Acquire) == 0,
-                quitting,
-                now,
-            )? {
+            if live_learn_runtime::tick_reviews(&mut app, &mut review, &workers, quitting, now)? {
                 schedule.mark_input_dirty();
             }
             let target_fps = housekeeping.tick(
@@ -231,28 +231,14 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 ui_timings.drawn(render_start, start.elapsed(), periodic_frame);
                 schedule.drawn(start.elapsed().as_millis() as u64);
             }
-            let mut wait = schedule.next_wait_ms(now).map(Duration::from_millis);
-            if let Some(sample_wait) = visual_clock.wait(start.elapsed()) {
-                wait = Some(wait.map_or(sample_wait, |render_wait| render_wait.min(sample_wait)));
-            }
-            if let Some(d) = deadline {
-                let left = d.saturating_duration_since(Instant::now());
-                wait = Some(wait.map_or(left, |v| v.min(left)));
-            }
-            // Keep smooth ~8 Hz ticks while undo grace saves, voice prefix holds, choreography, or flash are active.
-            if app
-                .train
-                .as_ref()
-                .is_some_and(|t| !t.pending_saves().is_empty() && app.train_error.is_none())
-                || app.train_scores.open
-                || app.train_scores.is_holding_input()
-                || app.voice.has_pending_prefix()
-                || app.voice_choreo.is_active()
-                || app.snapshot_flash_until_ms.is_some()
-            {
-                let grace_tick = Duration::from_millis(120);
-                wait = Some(wait.map_or(grace_tick, |v| v.min(grace_tick)));
-            }
+            let wait = loop_tick::next_wait(
+                &app,
+                &schedule,
+                &visual_clock,
+                start.elapsed(),
+                deadline,
+                now,
+            );
             let timer = wait.map(crossbeam_channel::after).unwrap_or_else(never);
             // Process queued input before expiration; use its original read timestamp.
             crossbeam_channel::select_biased! {
@@ -310,7 +296,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     _ => {}
                     }
                     app.now_ms = now;
-                    if !app.train_scores.is_holding_input() && (app.view != ViewMode::Train || !app.train_requested || failure.is_some()) {
+                    if !app.train_scores.is_holding_input() && !app.live_learn.is_holding_input() && (app.view != ViewMode::Train || !app.train_requested || failure.is_some()) {
                         workers.tap_ctrl.training.lock().map_err(|_| "training bridge poisoned")?.request(None);
                     }
                     workers.pending_inputs.fetch_sub(1, Ordering::AcqRel);
@@ -335,14 +321,14 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                                         train.on_live_partial(text);
                                     }
                                 }
-                                if app.voice.is_enabled() && !app.train_scores.is_holding_input() {
+                                if app.voice.is_enabled() && !app.train_scores.is_holding_input() && !app.live_learn.is_holding_input() {
                                     let fired = app.voice.on_partial(*id, text, now);
                                     dispatch_voice_events(&fired, &mut app, &mut schedule, &history, &mut terminal);
                                 }
                             }
                             UiEvent::Endpoint { id, provisional, .. } => {
                                 schedule.activity(now);
-                                if app.voice.is_enabled() && !app.train_scores.is_holding_input() {
+                                if app.voice.is_enabled() && !app.train_scores.is_holding_input() && !app.live_learn.is_holding_input() {
                                     let fired = app.voice.on_endpoint(*id, provisional, now);
                                     dispatch_voice_events(&fired, &mut app, &mut schedule, &history, &mut terminal);
                                 }
@@ -384,13 +370,13 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         schedule.mark_input_dirty();
                     }
                     Ok(Wire::Parked(token)) => {
-                        review.parked(token);
+                        if !app.live_learn.playback.parked(token) { review.parked(token); }
                         app.apply(UiEvent::State(SourceState::Paused));
                         schedule.set_paused(true);
                         schedule.mark_input_dirty();
                     }
                     Ok(Wire::Resumed { token, format, opened_at }) => {
-                        if review.resumed(&mut app, token) {
+                        if live_learn_runtime::resumed(&mut app, token) || review.resumed(&mut app, token) {
                             apply_source_ready(&mut app, args, &format, now);
                             diagnostic(&mut diagnostics,json!({"kind":"input_resumed","resource_elapsed_s":opened_at.saturating_duration_since(resource_start).as_secs_f64(),"sample_rate":format.sample_rate,"channels":format.channels,"format":format.sample_format,"microphone":format.is_microphone}))?;
                             app.apply(UiEvent::State(SourceState::Listening));
@@ -399,8 +385,14 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         }
                     }
                     Ok(Wire::ResumeFailed { token, reason }) => {
-                        review.resume_failed(&mut app, token, reason);
+                        if app.live_learn.playback.resume_failed(token) { app.set_toast(format!("Input remains parked: {reason} · p retries dictation")); }
+                        else { review.resume_failed(&mut app, token, reason); }
                         schedule.mark_input_dirty();
+                    }
+                    Ok(Wire::LiveLearnClip { segment_id, start_sample, end_sample, text, words, pcm_16k }) => {
+                        let out = app.live_learn.on_live_clip(segment_id, start_sample, end_sample, &text, &words, &pcm_16k, now);
+                        if out.dirty { app.transcript_epoch = app.transcript_epoch.wrapping_add(1); schedule.mark_input_dirty(); }
+                        if let Some(msg) = out.toast { app.set_toast(msg); }
                     }
                     Ok(Wire::Ready(format, opened_at)) => {
                         source_ready = true;

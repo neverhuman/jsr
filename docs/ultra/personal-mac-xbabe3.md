@@ -117,7 +117,10 @@ baseline, falling back to the preserved verified Mac baseline in the checkout.
 `ISOSYLL_BIN` and `ISOSYLL_MODEL` explicitly override those paths. It starts
 dictation; press F7/`t`, or pass `--train`, to arm personal recording.
 
-Only `--train`, F7 or `t` arms capture. Tab/Shift-Tab preview the Train pane.
+`--train`, F7 or `t` arms prompted F7 recording. Ordinary live-microphone
+dictation also enables passive F1 Live Learn by default; `--no-learn` disables
+it and `L` toggles it. Tab/Shift-Tab preview the Train pane without arming its
+prompted recording.
 Wait for **ARMING** to become **READ** before speaking. **READ** requires a ready
 device with stable hardware identity, an acknowledged prompt draw, and a source
 fence covering native backlog, resampling and wake pre-roll. Early speech needs
@@ -151,6 +154,26 @@ eligible captured work and saves accepted pending takes; save failures exit with
 an error. `u`/Backspace within the grace window cancels the take. After a durable
 save, Undo withdraws the take from future datasets; its existing WAV and ledger
 history remain retained. Never edit or rewrite a recording or corrupted ledger.
+
+## Passive live learning
+
+Launch `ops/personal/launch-mic.sh` for ordinary dictation with Live Learn.
+Recognized utterances become private retained snippet WAVs and inbox records.
+An offline teacher checks those snippets while listening continues. Only clips
+passing the agreement and quality gates, or explicitly accepted/edited clips,
+enter the training ledger. Pending, rejected and already admitted originals all
+remain on disk; admission and Undo change eligibility rather than deleting audio.
+
+`d` opens snippets, low-confidence issues and transcript differences. `D` opens
+offline teacher models; `h` in that modal accepts a masked HF token when needed.
+Existing model caches are discovered automatically. `--no-auto-pull` keeps the
+session from downloading missing weights.
+
+This is real-time training-data collection and labeling. Model optimization is
+a separate bounded local adaptation run, and a verified model is selected on a
+subsequent session. No optimizer or mid-utterance weight swap runs implicitly.
+Explicit `--learn AUDIO` replay uses a separate file-source profile, never a
+microphone profile.
 
 ## Recordings review and teacher checks
 

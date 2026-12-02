@@ -27,6 +27,7 @@ mod accept;
 mod context;
 mod curriculum;
 mod lifecycle;
+mod live_inbox;
 mod repetitions;
 mod review;
 

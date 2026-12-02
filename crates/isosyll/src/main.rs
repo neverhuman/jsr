@@ -136,6 +136,12 @@ OPTIONS:
     --device ID         stable microphone ID from --list-devices; conflicts with AUDIO
     --list-devices      list input devices without opening the TUI
     --train             start F7 Self-Train: two separate reads per prompt (opt-in capture)
+    --learn             force-enable passive F1 Cockpit Live Learn even on file replay (on by default for live mics; [L] toggles, [d] snippets/low-conf/diffs, [D] models)
+    --no-learn          disable automatic Live Learn snippet capture on live microphones
+    --teacher-model ID  offline teacher alias for --learn (default: thewhisper-large-v3-turbo)
+    --teacher-models-dir DIR override teacher weights root ($JSR_TEACHER_MODELS_DIR; must stay outside git)
+    --no-auto-pull      do not auto-download missing teacher SafeTensors weights when --learn starts
+    --allow-noncommercial allow non-commercial personal teacher models (e.g., oruk-fourier-2b)
     --voice-control     enable Voice Pilot TUI driving (default: off; --voice-control=off|pilot|wake; V cycles)
     --voice-macros PATH custom voice_macros.toml for single-word paths, tours & aliases (W init, R reload)
     --profile ID|auto   microphone training profile ID (default auto by device signature)

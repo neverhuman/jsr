@@ -14,6 +14,8 @@ mod beam;
 mod drawer;
 mod flow;
 mod lens;
+mod live_diff;
+mod live_models;
 mod panels;
 mod resources;
 mod train;
@@ -28,6 +30,8 @@ pub(super) use xray::EncoderMetric;
 use beam::{draw_beam_compact, draw_beam_view};
 use drawer::{draw_night_view, draw_visual_drawer};
 use lens::draw_lens_view;
+use live_diff::draw_live_diff_overlay;
+use live_models::draw_live_models_overlay;
 use panels::{draw_footer, draw_header, draw_help, draw_rail, draw_tiny};
 use resources::{draw_resource_band, draw_resource_history, ResourceChartCache};
 use train::draw_train_view;
@@ -185,6 +189,12 @@ fn draw_frame(
     }
     if app.voice_cheatsheet {
         draw_voice_cheatsheet(frame, full_area, app, p);
+    }
+    if app.live_learn.drawer_open {
+        draw_live_diff_overlay(frame, full_area, app, p);
+    }
+    if app.live_learn.models_overlay_open {
+        draw_live_models_overlay(frame, full_area, app, p);
     }
     if app.help {
         draw_help(frame, full_area, app, p);

@@ -22,8 +22,10 @@ The resulting executable is
 `target/aarch64-apple-darwin/release/ultra-teacher`. `ULTRA_TEACHER_BIN` may select
 an explicit absolute executable; no PATH-installed fallback is used.
 
-On macOS the model root defaults to
-`~/Library/Application Support/isosyll/teacher-models`. Linux keeps
+The preferred local model root is `~/.local/share/isosyll/teacher-models`, beside
+the student model. Existing caches under
+`~/Library/Application Support/isosyll/teacher-models` are discovered without
+moving or downloading them again. A mounted xbabe3 external drive keeps
 `/mnt/xbabe3-external/jsr/teacher-models`. An explicit `--models-dir` takes
 precedence over `JSR_TEACHER_MODELS_DIR`, then the platform default. Weights
 belong outside the checkout and `target/`. The helper does not download weights.

@@ -237,3 +237,135 @@ fn append_preserves_historical_envelope_serialization() {
     ledger.append(payload).unwrap();
     assert_eq!(fs::read_to_string(ledger.ledger_path()).unwrap(), expected);
 }
+
+fn sample_pending(text: &str, attempt_id: u64, at_ms: u64) -> PendingSave {
+    let p = PromptItem::new(PromptTier::CorePhonetic, "test", text, text, None);
+    let pcm: Vec<i16> = (0..32_000)
+        .map(|i| (((i + attempt_id as usize * 7) % 200) as i16) * 60)
+        .collect();
+    let rate = measure_rate(&p.spoken_text, &pcm);
+    PendingSave {
+        attempt_id,
+        prompt: p,
+        live_hyp: text.to_ascii_lowercase(),
+        final_hyp: None,
+        pcm_16k: pcm,
+        word_sim: 1.0,
+        char_sim: 1.0,
+        rate,
+        target_rate: RateBucket::Normal,
+        high_value_error: false,
+        acoustic_drift: false,
+        note: "clean".into(),
+        captured_at_ms: at_ms,
+        commit_deadline_ms: at_ms + 1_000,
+    }
+}
+
+#[test]
+fn incoming_ledger_commits_wav_verifies_hash_chain_and_honors_undo_tombstones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ledger = ProfileLedger::open(tmp.path().canonicalize().unwrap()).unwrap();
+    let pending = sample_pending("Fresh coffee steamed beside the keyboard.", 7, 1_000);
+
+    let rec = ledger
+        .commit_pending(&pending, "sess_1", "ben--mic", "abc123", 5_000)
+        .unwrap();
+    assert!(tmp.path().join(&rec.audio_relpath).is_file());
+
+    // Reopen verifies hash chain cleanly after the exclusive writer handoff.
+    drop(ledger);
+    let mut reopened = ProfileLedger::open(tmp.path().canonicalize().unwrap()).unwrap();
+    assert_eq!(reopened.materialize().unwrap().captures.len(), 1);
+
+    // Export snapshot produces meta.jsonl + split TSVs.
+    let snap = reopened.export_snapshot("snap_001").unwrap();
+    assert_eq!(snap.total_captures, 1);
+    assert!(snap.snapshot_dir.join("meta.jsonl").is_file());
+
+    // Tombstone Undo removes from active materialized dataset without mutating history.
+    reopened
+        .append_undo(&rec.utt_id, &rec.prompt_id, "user_undo", 6_000)
+        .unwrap();
+    assert_eq!(reopened.materialize().unwrap().captures.len(), 0);
+}
+
+#[test]
+fn dual_ledger_handles_interleaved_commits_preserve_valid_hash_chain() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut live_ledger = ProfileLedger::open(tmp.path().canonicalize().unwrap()).unwrap();
+    assert!(
+        ProfileLedger::open(tmp.path().canonicalize().unwrap()).is_err(),
+        "a second concurrent writer must be refused"
+    );
+
+    let p1 = sample_pending("First utterance from live learn cockpit.", 1, 1_000);
+    let p2 = sample_pending("Second utterance from rapid read train.", 2, 2_000);
+    let p3 = sample_pending("Third utterance back in live learn cockpit.", 3, 3_000);
+
+    live_ledger
+        .commit_pending(&p1, "live_1", "ben--mic", "rev1", 1_500)
+        .unwrap();
+    drop(live_ledger);
+    let mut train_ledger = ProfileLedger::open(tmp.path().canonicalize().unwrap()).unwrap();
+    train_ledger
+        .commit_pending(&p2, "train_1", "ben--mic", "rev1", 2_500)
+        .unwrap();
+    drop(train_ledger);
+    let mut live_ledger = ProfileLedger::open(tmp.path().canonicalize().unwrap()).unwrap();
+    live_ledger
+        .commit_pending(&p3, "live_1", "ben--mic", "rev1", 3_500)
+        .unwrap();
+
+    drop(live_ledger);
+    let verified = ProfileLedger::open(tmp.path().canonicalize().unwrap()).unwrap();
+    assert_eq!(verified.materialize().unwrap().captures.len(), 3);
+}
+
+#[test]
+fn verified_resync_rejects_same_length_tampering_without_appending_more_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ledger = ProfileLedger::open(tmp.path().canonicalize().unwrap()).unwrap();
+    ledger.append_skip("safe_a", 1).unwrap();
+    let original = fs::read_to_string(ledger.ledger_path()).unwrap();
+    let tampered = original.replace("safe_a", "safe_b");
+    assert_eq!(tampered.len(), original.len());
+    fs::write(ledger.ledger_path(), &tampered).unwrap();
+    assert!(ledger.sync_from_disk().is_err());
+    assert!(ledger.append_skip("must_not_append", 2).is_err());
+    assert_eq!(fs::read_to_string(ledger.ledger_path()).unwrap(), tampered);
+}
+
+#[test]
+fn verified_resync_accepts_valid_extension_and_advances_next_sequence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ledger = ProfileLedger::open(tmp.path().canonicalize().unwrap()).unwrap();
+    ledger.append_skip("first", 1).unwrap();
+    let entries = read_verified_entries(ledger.ledger_path(), Some(ledger.profile_dir())).unwrap();
+    let previous = entries.last().unwrap().entry_sha256.clone();
+    let payload = LedgerPayload::Skip {
+        prompt_id: "external_extension".into(),
+        at_ms: 2,
+    };
+    let payload_bytes = serde_json::to_vec(&payload).unwrap();
+    let mut hash_input = format!("2:{previous}:").into_bytes();
+    hash_input.extend_from_slice(&payload_bytes);
+    let extension = LedgerEntry {
+        seq: 2,
+        prev_sha256: previous,
+        entry_sha256: sha256_hex(&hash_input),
+        payload,
+    };
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(ledger.ledger_path())
+        .unwrap();
+    writeln!(file, "{}", serde_json::to_string(&extension).unwrap()).unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    ledger.sync_from_disk().unwrap();
+    ledger.append_skip("third", 3).unwrap();
+    let entries = read_verified_entries(ledger.ledger_path(), Some(ledger.profile_dir())).unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.last().unwrap().seq, 3);
+}
