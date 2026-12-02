@@ -39,7 +39,7 @@ fn device_identity_is_deterministic_and_isolates_mics() {
     assert_ne!(a.chain_revision_id(), c.chain_revision_id());
 
     let tmp = tempfile::tempdir().unwrap();
-    let store = ProfileStore::new(tmp.path());
+    let store = ProfileStore::new(tmp.path().canonicalize().unwrap());
     let p1 = store
         .open_or_create_for_device("ben", a.clone(), 1000)
         .unwrap();
@@ -51,7 +51,38 @@ fn device_identity_is_deterministic_and_isolates_mics() {
 }
 
 #[test]
-fn acoustic_signature_detects_hfp_bandwidth_drop_and_nc_gating() {
+fn canonical_value_display_preserves_existing_chain_and_profile_ids() {
+    for name in ["Fixture Microphone", "USB \\\"quoted\\\"", "Microphone λ 🎙"] {
+        for id in [None, Some("hw:2,0"), Some("coreaudio:fixture\\endpoint")] {
+            for rate in [16_000, 44_100, 48_000] {
+                let mut device = test_device(name, rate);
+                device.device_id = id.map(str::to_owned);
+                let canonical = serde_json::json!({
+                    "os": device.os,
+                    "backend": device.backend,
+                    "device_id": device.device_id,
+                    "device_name": device.device_name,
+                    "sample_rate_hz": device.sample_rate_hz,
+                    "channels": device.channels,
+                    "sample_format": device.sample_format,
+                    "channel_policy": device.channel_policy,
+                });
+                let previous_bytes = serde_json::to_vec(&canonical).unwrap();
+                assert_eq!(canonical.to_string().as_bytes(), previous_bytes);
+                let previous_revision = sha256_hex(&previous_bytes)[..16].to_owned();
+                assert_eq!(device.chain_revision_id(), previous_revision);
+                let slug: String = sanitize_slug(name).chars().take(20).collect();
+                assert_eq!(
+                    device.default_profile_id("speaker"),
+                    format!("speaker--{slug}-{}", &previous_revision[..8])
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn acoustic_signature_reports_bandwidth_change_as_advisory_and_honors_nc_gating() {
     let wideband = synth_multitone(&[400.0, 1200.0, 3900.0, 7000.0], 0.3, false);
     let hfp_narrow = synth_multitone(&[400.0, 1200.0], 0.3, false);
     let gated_nc = synth_multitone(&[400.0, 1200.0, 3900.0, 7000.0], 0.3, true);
@@ -63,8 +94,11 @@ fn acoustic_signature_detects_hfp_bandwidth_drop_and_nc_gating() {
     assert!(sig_wide.bw_rolloff_hz >= 5_400.0);
     assert!(sig_wide.compare(&sig_wide).badge().starts_with("LOCKED"));
     assert!(
-        sig_wide.compare(&sig_hfp).is_mismatch(),
-        "expected mismatch: wide={sig_wide:?} hfp={sig_hfp:?} cmp={:?}",
+        matches!(
+            sig_wide.compare(&sig_hfp),
+            ProfileMatchState::AcousticAdvisory { .. }
+        ),
+        "expected advisory: wide={sig_wide:?} hfp={sig_hfp:?} cmp={:?}",
         sig_wide.compare(&sig_hfp)
     );
     assert!(sig_nc.gate_frac >= 0.45);

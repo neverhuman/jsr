@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use ultra_personal::{
-    AgreementConfig, AgreementOutcome, LiveInboxStore, LiveWorkerStatus, ProfileLedger,
+    AgreementConfig, AgreementOutcome, DeviceIdentity, LiveInboxStore, LiveWorkerStatus,
+    ProfileLedger, ProfileRecord,
 };
 
 use crate::download::DownloadedModelMeta;
@@ -50,10 +51,33 @@ fn synthetic_pcm(secs: f32) -> Vec<i16> {
         .collect()
 }
 
+fn write_synthetic_profile(dir: &std::path::Path) -> ProfileRecord {
+    let profile = ProfileRecord::new(
+        "test-speaker",
+        DeviceIdentity {
+            os: "test".into(),
+            backend: "synthetic".into(),
+            device_id: Some("synthetic:live-queue".into()),
+            device_name: "Synthetic queue source".into(),
+            sample_rate_hz: 16_000,
+            channels: 1,
+            sample_format: "i16".into(),
+            channel_policy: "mono".into(),
+        },
+        1_000,
+    );
+    fs::write(
+        dir.join("profile.json"),
+        serde_json::to_vec(&profile).unwrap(),
+    )
+    .unwrap();
+    profile
+}
+
 #[test]
 fn live_queue_scores_captured_clips_and_reconciles_auto_admit_end_to_end() {
     let tmp = tempfile::tempdir().unwrap();
-    fs::write(tmp.path().join("profile.json"), b"{}").unwrap();
+    let profile = write_synthetic_profile(tmp.path());
     let mut ledger = ProfileLedger::open(tmp.path()).unwrap();
     let mut inbox = LiveInboxStore::open(tmp.path()).unwrap();
 
@@ -87,11 +111,21 @@ fn live_queue_scores_captured_clips_and_reconciles_auto_admit_end_to_end() {
 
     let cfg = AgreementConfig::default();
     let (auto, flagged) = inbox
-        .reconcile_scores(&mut ledger, "sess_live", "ben--bose", "c1", &cfg, 2_000)
+        .reconcile_scores(
+            &mut ledger,
+            "sess_live",
+            &profile.profile_id,
+            &profile.chain_revision_id,
+            &cfg,
+            2_000,
+        )
         .unwrap();
     assert_eq!(auto, vec![cap.clip_id]);
     assert!(flagged.is_empty());
-    assert_eq!(ledger.materialize().unwrap().captures.len(), 1);
+    let captures = ledger.materialize().unwrap().captures;
+    assert_eq!(captures.len(), 1);
+    assert_eq!(captures[0].profile_id, profile.profile_id);
+    assert_eq!(captures[0].chain_revision_id, profile.chain_revision_id);
 }
 
 #[test]
@@ -146,7 +180,7 @@ fn ensure_model_reports_missing_and_refuses_corrupt_weights_fail_closed() {
 #[test]
 fn watch_mode_skips_poison_clip_and_scores_healthy_clips() {
     let tmp = tempfile::tempdir().unwrap();
-    fs::write(tmp.path().join("profile.json"), b"{}").unwrap();
+    write_synthetic_profile(tmp.path());
     // Also plant a stale lock with an impossible dead PID to verify reclamation.
     fs::write(tmp.path().join("live_worker.lock"), b"pid=99999999\n").unwrap();
     let mut inbox = LiveInboxStore::open(tmp.path()).unwrap();

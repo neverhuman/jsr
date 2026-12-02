@@ -9,6 +9,7 @@ use super::scheduler::Scheduler;
 use super::session::Control;
 use super::terminal::TerminalGuard;
 use super::tiers::{ViewMode, VisualTier};
+use super::training::TrainingAction;
 use crate::monitor::{HistoryLoader, HistoryRequest};
 
 pub(super) enum KeyOutcome {
@@ -17,6 +18,7 @@ pub(super) enum KeyOutcome {
     Cancel,
     Stop,
     Pause(bool),
+    ReconnectNow,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -32,12 +34,44 @@ pub(super) fn handle_key(
 ) -> Result<KeyOutcome, String> {
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
         app.apply(UiEvent::State(SourceState::Cancelled));
+        app.cancel_training();
         return Ok(KeyOutcome::Cancel);
     }
-    // Modal `[s]` Recordings & Teacher Scores review inside `F7 Train` intercepts keys before Esc/q.
-    if app.view == ViewMode::Train && app.train_scores.open && !app.help && !app.visual_drawer {
-        return Ok(super::train_scores::dispatch_key(app, key)
-            .map_or(KeyOutcome::Continue, KeyOutcome::Pause));
+    if let Some(outcome) = super::live_learn_runtime::held_key(key, app) {
+        return Ok(outcome);
+    }
+    if app.train_scores.is_holding_input() {
+        match key.code {
+            KeyCode::Char('c') => {
+                app.train_scores.request_resume(true);
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('p') => {
+                app.train_scores.request_resume(false);
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('u') | KeyCode::Backspace if app.train.is_some() => {
+                app.training_action(TrainingAction::Undo);
+                return Ok(KeyOutcome::Continue);
+            }
+            KeyCode::Char('s') if !app.train_scores.open => {
+                app.set_view(ViewMode::Train);
+                super::train_scores::open_from_train(app);
+                return Ok(KeyOutcome::Continue);
+            }
+            _ => {}
+        }
+    }
+    let global = !super::train_scores::TrainScoresState::captures_key(key)
+        || matches!(key.code, KeyCode::Char('q') | KeyCode::F(1..=9));
+    if app.view == ViewMode::Train
+        && app.train_scores.open
+        && !app.help
+        && !app.visual_drawer
+        && !global
+    {
+        super::train_scores::dispatch_key(app, key);
+        return Ok(KeyOutcome::Continue);
     }
     if let Some(outcome) = super::live_learn::dispatch_live_learn_key(key, app) {
         return Ok(outcome);
@@ -62,56 +96,30 @@ pub(super) fn handle_key(
         return Ok(KeyOutcome::Continue);
     }
     // Modal rapid-read keys active inside `F7 Train` (zero collision with Observatory global keys).
-    if app.view == ViewMode::Train && !app.help && !app.visual_drawer {
+    if app.view == ViewMode::Train
+        && !app.help
+        && !app.visual_drawer
+        && !app.train_scores.is_holding_input()
+    {
         match key.code {
             KeyCode::Char('u') | KeyCode::Backspace => {
-                let now = app.now_ms;
-                if let Some(train) = app.train.as_mut() {
-                    match train.undo_latest(now) {
-                        Ok(true) => app.set_toast("Undid take — prompt restored to top"),
-                        Ok(false) => app.set_toast("Nothing to undo yet"),
-                        Err(e) => app.set_toast(format!("Undo failed: {e}")),
-                    }
-                }
+                app.training_action(TrainingAction::Undo);
                 return Ok(KeyOutcome::Continue);
             }
             KeyCode::Char('k') | KeyCode::Enter => {
-                let now = app.now_ms;
-                if let Some(train) = app.train.as_mut() {
-                    match train.force_keep(now) {
-                        Ok(n) if n > 0 => app.set_toast(format!("Committed {n} pending save(s)")),
-                        Ok(_) => app.set_toast("Kept take -> queued for save"),
-                        Err(e) => app.set_toast(format!("Keep failed: {e}")),
-                    }
-                }
+                app.training_action(TrainingAction::Keep);
                 return Ok(KeyOutcome::Continue);
             }
             KeyCode::Char('r') => {
-                if let Some(train) = app.train.as_mut() {
-                    train.redo_current();
-                    app.set_toast("Re-armed top prompt");
-                }
+                app.training_action(TrainingAction::Redo);
                 return Ok(KeyOutcome::Continue);
             }
             KeyCode::Char('j') | KeyCode::Right => {
-                let now = app.now_ms;
-                if let Some(train) = app.train.as_mut() {
-                    match train.skip_top(now) {
-                        Ok(()) => app.set_toast("Skipped prompt"),
-                        Err(e) => app.set_toast(format!("Skip failed: {e}")),
-                    }
-                }
+                app.training_action(TrainingAction::Skip);
                 return Ok(KeyOutcome::Continue);
             }
             KeyCode::Char('f') => {
-                if let Some(train) = app.train.as_mut() {
-                    let rate = train.cycle_target_rate();
-                    let ms = train.hangover_ms();
-                    app.set_toast(format!(
-                        "Read-rate → {} (hangover {ms} ms)",
-                        rate.display_badge()
-                    ));
-                }
+                app.training_action(TrainingAction::CycleRate);
                 return Ok(KeyOutcome::Continue);
             }
             KeyCode::Char('e') => {
@@ -130,17 +138,11 @@ pub(super) fn handle_key(
                     .map_or(KeyOutcome::Continue, KeyOutcome::Pause));
             }
             KeyCode::Char('+') | KeyCode::Char('=') => {
-                if let Some(train) = app.train.as_mut() {
-                    let ms = train.adjust_hangover_ms(50);
-                    app.set_toast(format!("Endpoint hangover → {ms} ms"));
-                }
+                app.training_action(TrainingAction::Hangover(50));
                 return Ok(KeyOutcome::Continue);
             }
             KeyCode::Char('-') => {
-                if let Some(train) = app.train.as_mut() {
-                    let ms = train.adjust_hangover_ms(-50);
-                    app.set_toast(format!("Endpoint hangover → {ms} ms"));
-                }
+                app.training_action(TrainingAction::Hangover(-50));
                 return Ok(KeyOutcome::Continue);
             }
             _ => {}
@@ -171,7 +173,8 @@ pub(super) fn handle_key(
         }
         KeyCode::Char('V') => {
             let mode = app.voice.cycle_mode();
-            app.voice.held_in_train = app.view == ViewMode::Train;
+            app.voice.held_in_train =
+                app.view == ViewMode::Train || app.train_scores.is_holding_input();
             match mode {
                 super::voice::VoiceMode::Off => {
                     app.voice_choreo = super::voice_exec::Choreography::None;
@@ -239,18 +242,20 @@ pub(super) fn handle_key(
             app.set_view(next);
         }
         KeyCode::F(7) | KeyCode::Char('t') => {
-            if app.view == ViewMode::Train {
+            if app.train_scores.is_holding_input() {
+                app.set_view(ViewMode::Train);
+                super::train_scores::open_from_train(app);
+            } else if app.view == ViewMode::Train
+                && (app.train_requested || app.train_error.is_some())
+            {
                 app.set_view(ViewMode::Cockpit);
-            } else {
+            } else if !quitting {
                 app.ensure_train_session(app.now_ms);
                 app.set_view(ViewMode::Train);
             }
         }
         KeyCode::Tab => {
             let next = app.view.next();
-            if next == ViewMode::Train {
-                app.ensure_train_session(app.now_ms);
-            }
             app.set_view(next);
             if next == ViewMode::Resources {
                 let _ = history.requests.try_send(HistoryRequest::List);
@@ -258,9 +263,6 @@ pub(super) fn handle_key(
         }
         KeyCode::BackTab => {
             let prev = app.view.prev();
-            if prev == ViewMode::Train {
-                app.ensure_train_session(app.now_ms);
-            }
             app.set_view(prev);
             if prev == ViewMode::Resources {
                 let _ = history.requests.try_send(HistoryRequest::List);
@@ -430,6 +432,10 @@ pub(super) fn handle_key(
             schedule.set_frozen(app.frozen);
         }
         KeyCode::Char('p') if !input_done && !quitting => {
+            if app.state == SourceState::Reconnecting {
+                app.set_toast("Retrying microphone connection…");
+                return Ok(KeyOutcome::ReconnectNow);
+            }
             let paused = app.state != SourceState::Paused;
             app.apply(UiEvent::State(if paused {
                 SourceState::Paused
@@ -488,6 +494,7 @@ pub(super) fn control_for_outcome(outcome: &KeyOutcome) -> Option<Control> {
         KeyOutcome::Cancel => Some(Control::Cancel),
         KeyOutcome::Stop => Some(Control::Stop),
         KeyOutcome::Pause(paused) => Some(Control::Pause(*paused)),
+        KeyOutcome::ReconnectNow => Some(Control::ReconnectNow),
         KeyOutcome::Continue | KeyOutcome::Break => None,
     }
 }

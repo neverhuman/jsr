@@ -14,11 +14,13 @@ use ultra_engine::telemetry::{
     ArchSummary, AttentionSnapshot, BeamSnapshot, CommitTrace, KvOccupancy, LayerStat, PhaseProfile,
 };
 use ultra_engine::WordConfidence;
+use ultra_personal::TrainingContext;
 
 mod source;
 pub(super) use source::source_worker;
 
 use super::app::{SourceState, UiEvent};
+use super::training::{TrainingBridge, TrainingTake};
 use crate::audio::{AudioFormat, NativeLevels};
 use crate::sleep::SleepStats;
 use crate::stream::SegAction;
@@ -32,8 +34,31 @@ pub(super) enum Wire {
         observed_at: Instant,
     },
     TrainSegment {
+        take: TrainingTake,
         text: String,
         pcm_16k: Vec<i16>,
+    },
+    TrainReady(TrainingContext),
+    TrainProcessing(TrainingContext),
+    TrainEarlySpeech,
+    Parked(u64),
+    Resumed {
+        token: u64,
+        format: AudioFormat,
+        opened_at: Instant,
+    },
+    ResumeFailed {
+        token: u64,
+        reason: String,
+    },
+    InputDisconnected {
+        reason: String,
+    },
+    InputReconnected {
+        format: AudioFormat,
+        opened_at: Instant,
+        identity_changed: bool,
+        paused: bool,
     },
     LiveLearnClip {
         segment_id: u64,
@@ -51,6 +76,9 @@ pub(super) enum Wire {
 #[derive(Clone, Copy)]
 pub(super) enum Control {
     Pause(bool),
+    Park(u64),
+    Resume(u64),
+    ReconnectNow,
     Stop,
     Cancel,
 }
@@ -63,10 +91,12 @@ pub(super) struct TapControl {
     pub(super) attn_layer: AtomicU8,
     pub(super) hangover_ms: AtomicU32,
     pub(super) train_active: AtomicBool,
+    pub(super) train_view: AtomicBool,
     pub(super) live_learn_active: AtomicBool,
     pub(super) voice_armed: AtomicBool,
     pub(super) voice_lex_epoch: AtomicU64,
     pub(super) voice_lexicon: Mutex<Option<SessionLexicalMemory>>,
+    pub(super) training: Mutex<TrainingBridge>,
 }
 
 impl TapControl {
@@ -77,10 +107,12 @@ impl TapControl {
             attn_layer: AtomicU8::new(0),
             hangover_ms: AtomicU32::new(600),
             train_active: AtomicBool::new(false),
+            train_view: AtomicBool::new(false),
             live_learn_active: AtomicBool::new(false),
             voice_armed: AtomicBool::new(false),
             voice_lex_epoch: AtomicU64::new(0),
             voice_lexicon: Mutex::new(None),
+            training: Mutex::new(TrainingBridge::default()),
         }
     }
 }
@@ -113,13 +145,45 @@ pub(super) struct Visual {
 }
 
 /// At most two accepted unresolved endpoints, independent of channel scheduling races.
+pub(super) enum RefineJob {
+    Segment(u64, CommitSnapshot, Option<Box<TrainingTake>>, bool),
+    ParkFence(u64),
+}
+
 pub(super) struct Refinements {
-    pub(super) sender: Sender<(u64, CommitSnapshot)>,
+    pub(super) sender: Sender<RefineJob>,
     pub(super) outstanding: Arc<AtomicUsize>,
 }
 
 impl Refinements {
+    #[cfg(test)]
     fn submit(&self, id: u64, snapshot: CommitSnapshot) -> Result<(), String> {
+        self.submit_training(id, snapshot, None)
+    }
+
+    pub(super) fn park_fence(&self, token: u64) -> Result<(), String> {
+        self.sender
+            .send(RefineJob::ParkFence(token))
+            .map_err(|_| "refinement barrier unavailable".to_owned())
+    }
+
+    #[cfg(test)]
+    fn submit_training(
+        &self,
+        id: u64,
+        snapshot: CommitSnapshot,
+        training: Option<TrainingTake>,
+    ) -> Result<(), String> {
+        self.submit_origin(id, snapshot, training, false)
+    }
+
+    fn submit_origin(
+        &self,
+        id: u64,
+        snapshot: CommitSnapshot,
+        training: Option<TrainingTake>,
+        passive: bool,
+    ) -> Result<(), String> {
         self.outstanding
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < 2).then_some(n + 1)
@@ -127,7 +191,16 @@ impl Refinements {
             .map_err(|_| {
                 "refinement overloaded (one running and one queued); input stopped".to_owned()
             })?;
-        if self.sender.try_send((id, snapshot)).is_err() {
+        if self
+            .sender
+            .try_send(RefineJob::Segment(
+                id,
+                snapshot,
+                training.map(Box::new),
+                passive,
+            ))
+            .is_err()
+        {
             self.outstanding.fetch_sub(1, Ordering::AcqRel);
             return Err("refinement worker unavailable; input stopped".into());
         }
@@ -168,15 +241,26 @@ pub(super) fn refine_snapshot(
 pub(super) fn final_worker(
     events: Sender<Wire>,
     cancel: Arc<AtomicBool>,
-    tap_ctrl: Arc<TapControl>,
+    _tap_ctrl: Arc<TapControl>,
     mut refine: impl FnMut(&CommitSnapshot) -> Result<RefineOutput, String> + Send + 'static,
 ) -> (Refinements, thread::JoinHandle<()>) {
-    let (sender, jobs) = bounded::<(u64, CommitSnapshot)>(2);
+    let (sender, jobs) = bounded::<RefineJob>(2);
     let outstanding = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&outstanding);
     let handle = thread::spawn(move || {
         let mut poisoned = false;
-        for (id, snapshot) in jobs {
+        for job in jobs {
+            let (id, snapshot, training, passive) = match job {
+                RefineJob::ParkFence(token) => {
+                    if events.send(Wire::Parked(token)).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                RefineJob::Segment(id, snapshot, training, passive) => {
+                    (id, snapshot, training.map(|take| *take), passive)
+                }
+            };
             let mut result = if cancel.load(Ordering::Acquire) || poisoned {
                 Err("refinement cancelled or worker failed".to_owned())
             } else {
@@ -194,22 +278,21 @@ pub(super) fn final_worker(
             let (event, trace, words, train_seg) = match result {
                 Ok(out) => {
                     let trimmed = out.text.trim().to_owned();
-                    let train_seg = if tap_ctrl.train_active.load(Ordering::Relaxed) {
-                        Some(Wire::TrainSegment {
+                    let train_seg = match training {
+                        Some(take) => Some(Wire::TrainSegment {
+                            take,
                             text: trimmed.clone(),
                             pcm_16k: snapshot.pcm,
-                        })
-                    } else if tap_ctrl.live_learn_active.load(Ordering::Relaxed) {
-                        Some(Wire::LiveLearnClip {
+                        }),
+                        None if passive => Some(Wire::LiveLearnClip {
                             segment_id: id,
                             start_sample: snapshot.start_sample,
                             end_sample: snapshot.end_sample,
                             text: trimmed.clone(),
                             words: out.words.clone(),
                             pcm_16k: snapshot.pcm,
-                        })
-                    } else {
-                        None
+                        }),
+                        None => None,
                     };
                     (
                         UiEvent::Final {
@@ -257,6 +340,9 @@ fn actions(
     actions: Vec<SegAction>,
     finals: &Refinements,
     events: &Sender<Wire>,
+    training: &mut Option<TrainingContext>,
+    discontinuous: bool,
+    passive: bool,
 ) -> Result<(), String> {
     for action in actions {
         match action {
@@ -271,6 +357,12 @@ fn actions(
                     .map_err(|_| "UI closed")?;
             }
             SegAction::Endpoint { id, snapshot } => {
+                let take = training
+                    .take()
+                    .map(|context| TrainingTake::freeze(context, &snapshot, discontinuous));
+                if let Some(take) = &take {
+                    let _ = events.send(Wire::TrainProcessing(take.context.clone()));
+                }
                 let truncated = snapshot.pcm_truncated;
                 events
                     .send(Wire::Ui(UiEvent::Endpoint {
@@ -284,7 +376,7 @@ fn actions(
                 let reason = if truncated {
                     Some("PCM window truncated; required final text unavailable".to_owned())
                 } else {
-                    finals.submit(id, snapshot).err()
+                    finals.submit_origin(id, snapshot, take, passive).err()
                 };
                 if let Some(reason) = reason {
                     let _ = events.send(Wire::Ui(UiEvent::Incomplete {
@@ -337,6 +429,9 @@ impl OrderedFinals {
     }
 }
 
+#[cfg(test)]
+#[path = "session_origin_tests.rs"]
+mod origin_tests;
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;

@@ -226,6 +226,13 @@ impl VoiceRouter {
         }
     }
 
+    pub(super) fn fence_input_epoch(&mut self) {
+        self.last_segment_id = None;
+        self.consumed_words = 0;
+        self.segment_last_word_ms = None;
+        self.pending_prefix = None;
+    }
+
     pub fn has_pending_prefix(&self) -> bool {
         self.pending_prefix.is_some()
     }

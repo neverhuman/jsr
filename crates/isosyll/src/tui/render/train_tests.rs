@@ -10,6 +10,52 @@ use crate::tui::scheduler::PowerMode;
 use crate::tui::tiers::{ViewMode, VisualTier};
 use crate::tui::timeline::{AudioBin, MelColumn};
 
+fn device() -> ultra_personal::DeviceIdentity {
+    ultra_personal::DeviceIdentity {
+        os: "macos".into(),
+        backend: "fixture".into(),
+        device_id: Some("isolated-render-fixture".into()),
+        device_name: "Shure MV7".into(),
+        sample_rate_hz: 48000,
+        channels: 1,
+        sample_format: "i16".into(),
+        channel_policy: "mono".into(),
+    }
+}
+
+fn accept_top(app: &mut App, now_ms: u64) {
+    let train = app.train.as_mut().unwrap();
+    let text = train.top_prompt().unwrap().spoken_text.clone();
+    let count = (text.split_whitespace().count() * 16_000 / 3).max(28_800);
+    let pcm = (0..count)
+        .map(|i| ((i as f32 * std::f32::consts::TAU * 260.0 / 16_000.0).sin() * 8_000.0) as i16)
+        .collect();
+    train.mark_presented();
+    let fence = now_ms * 16 + 1;
+    train.mark_source_ready(fence);
+    let context = train.capture_context(fence).unwrap();
+    let before = train.pending_saves().len();
+    train
+        .on_context_segment_complete(
+            &context,
+            fence,
+            fence + count as u64,
+            0,
+            false,
+            false,
+            &text,
+            pcm,
+            now_ms,
+        )
+        .unwrap();
+    assert_eq!(
+        train.pending_saves().len(),
+        before + 1,
+        "{:?}",
+        train.last_notice()
+    );
+}
+
 #[test]
 fn train_pane_renders_prompt_rate_and_undo_strip_cleanly() {
     let tmp = tempfile::tempdir().unwrap();
@@ -21,31 +67,13 @@ fn train_pane_renders_prompt_rate_and_undo_strip_cleanly() {
         PowerMode::Auto,
         false,
     );
-    app.train_cfg.personal_dir = Some(tmp.path().to_path_buf());
+    app.train_cfg.personal_dir = Some(tmp.path().canonicalize().unwrap());
     app.train_cfg.rate = RateBucket::Turbo;
+    app.train_device = Some(device());
     app.ensure_train_session(1_000);
     app.set_view(ViewMode::Train);
 
-    // Simulate a fast speech capture entering the default-save Undo countdown!
-    let top_text = app
-        .train
-        .as_ref()
-        .unwrap()
-        .top_prompt()
-        .unwrap()
-        .spoken_text
-        .clone();
-    let pcm: Vec<i16> = (0..28_800)
-        .map(|i| {
-            let t = i as f32 / 16_000.0;
-            ((2.0 * std::f32::consts::PI * 260.0 * t).sin() * 8_000.0) as i16
-        })
-        .collect();
-    app.train
-        .as_mut()
-        .unwrap()
-        .on_segment_complete(&top_text, pcm, 2_000)
-        .unwrap();
+    accept_top(&mut app, 2_000);
     app.now_ms = 3_200;
 
     let backend = TestBackend::new(120, 32);
@@ -70,26 +98,16 @@ fn fixture(no_color: bool) -> (tempfile::TempDir, App) {
         PowerMode::Auto,
         no_color,
     );
-    app.train_cfg.personal_dir = Some(tmp.path().to_path_buf());
+    app.train_cfg.personal_dir = Some(tmp.path().canonicalize().unwrap());
     app.train_cfg.rate = RateBucket::All;
+    app.train_device = Some(device());
     app.ensure_train_session(1_000);
     app.set_view(ViewMode::Train);
     app.governor.set_requested(VisualTier::V5Cinema);
     app.true_color = !no_color;
-    let top = app
-        .train
-        .as_ref()
-        .unwrap()
-        .top_prompt()
-        .unwrap()
-        .spoken_text
-        .clone();
-    let pcm = (0..28_800)
-        .map(|i| ((i as f32 * std::f32::consts::TAU * 260.0 / 16_000.0).sin() * 8_000.0) as i16)
-        .collect();
+    accept_top(&mut app, 2_000);
     let train = app.train.as_mut().unwrap();
-    train.on_segment_complete(&top, pcm, 2_000).unwrap();
-    train.flush_pending(3_000).unwrap();
+    assert_eq!(train.flush_pending(8_000).unwrap(), 1);
     let partial = train
         .top_prompt()
         .unwrap()
@@ -99,7 +117,7 @@ fn fixture(no_color: bool) -> (tempfile::TempDir, App) {
         .collect::<Vec<_>>()
         .join(" ");
     train.on_live_partial(&partial);
-    app.now_ms = 4_000;
+    app.now_ms = 8_000;
     app.metrics.audio_samples = 128_000;
     app.signal.peak = 0.62;
     app.signal.rms = 0.15;
@@ -190,10 +208,10 @@ fn export_fixture(name: &str, buffer: &Buffer) {
 fn rich_train_band_contains_measured_audio_mel_and_profile_rate_mix() {
     let (_tmp, app) = fixture(false);
     let before = app.train.as_ref().unwrap().session_saved();
-    for (width, height) in [(120, 32), (160, 48)] {
+    for (width, height) in [(120, 40), (160, 48)] {
         let buffer = snapshot(&app, width, height);
         let text = plain(&buffer);
-        assert!(text.contains("READ TOP PROMPT"));
+        assert!(text.contains("READ 2/2"));
         assert!(text.contains("INPUT / 8.0s"));
         assert!(text.contains("80 MEL"));
         assert!(text.contains("RMS"));
@@ -227,7 +245,7 @@ fn compact_and_stealth_train_preserve_prompt_and_controls_without_instrument_ban
     for (width, height) in [(80, 24), (104, 32)] {
         let buffer = snapshot(&app, width, height);
         let text = plain(&buffer);
-        assert!(text.contains("READ TOP PROMPT"));
+        assert!(text.contains("READ 2/2"));
         assert!(text.contains("Keep"), "compact controls hidden");
         assert!(!text.contains("INPUT /"));
         assert!(!text.contains("PROFILE / RATE MIX"));
@@ -235,7 +253,7 @@ fn compact_and_stealth_train_preserve_prompt_and_controls_without_instrument_ban
     }
     app.governor.set_requested(VisualTier::V0Stealth);
     let text = plain(&snapshot(&app, 160, 48));
-    assert!(text.contains("READ TOP PROMPT"));
+    assert!(text.contains("READ 2/2"));
     assert!(!text.contains("INPUT /"), "V0 should remain calm");
 }
 
@@ -260,20 +278,17 @@ fn monochrome_train_keeps_measured_shapes_and_resets_every_color() {
 fn absent_mel_and_failed_training_initialization_remain_informative() {
     let (_tmp, mut app) = fixture(false);
     app.timeline.mel.clear();
-    let text = plain(&snapshot(&app, 120, 32));
+    let text = plain(&snapshot(&app, 120, 40));
     assert!(text.contains("Awaiting measured"));
     assert!(!text.contains("80 MEL"));
     app.train = None;
-    app.toast = Some((
-        "Self-Train init failed: fixture permission denied".into(),
-        0,
-    ));
+    app.train_error = Some("fixture permission denied".into());
     app.now_ms = 10_000; // Error detail must survive its temporary toast.
     let buffer = snapshot(&app, 120, 32);
     let text = plain(&buffer);
-    assert!(text.contains("UNAVAILABLE"));
+    assert!(text.contains("TRAINING PAUSED"));
     assert!(text.contains("fixture permission denied"));
-    assert!(text.contains("retry"));
+    assert!(text.contains("Existing recordings remain retained"));
     assert!(!text.contains("INITIALIZING"));
     export_fixture("train-init-error", &buffer);
 }
@@ -286,20 +301,10 @@ fn probe_error_series_names_accepted_clip_scope_instead_of_learning_accuracy() {
         if !train.probe_wer_history().is_empty() {
             break;
         }
-        let top = train.top_prompt().unwrap().spoken_text.clone();
-        // Match the fixture's enrolled acoustic signature; unrelated tones trigger profile drift.
-        let sample_count = (top.split_whitespace().count() * 16_000 / 3).max(32_000);
-        let pcm = (0..sample_count)
-            .map(|sample| {
-                ((sample as f32 * std::f32::consts::TAU * 260.0 / 16_000.0).sin() * 8_000.0) as i16
-            })
-            .collect();
-        train.mark_presented();
-        train
-            .on_segment_complete(&top, pcm, 5_000 + i * 1_000)
-            .unwrap();
+        accept_top(&mut app, 10_000 + i * 10_000);
+        let train = app.train.as_mut().unwrap();
         assert_eq!(
-            train.flush_pending(5_500 + i * 1_000).unwrap(),
+            train.flush_pending(16_000 + i * 10_000).unwrap(),
             1,
             "fixture take was not accepted: {:?}",
             train.last_notice()
@@ -332,112 +337,8 @@ fn train_pane_shows_endless_bank_badge_and_bank_cycle_key() {
     );
 }
 
-#[test]
-fn train_scores_view_ranks_issues_first_shows_unscored_and_rerecords_to_top() {
-    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-    use ultra_personal::{TeacherCheckCache, TeacherCheckRecord};
+#[path = "train_issue_review_tests.rs"]
+mod issue_review_tests;
 
-    let (_tmp, mut app) = fixture(false);
-    let base_text = plain(&snapshot(&app, 140, 32));
-    assert!(base_text.contains("[s] Scores"), "missing [s] Scores hint");
-
-    // Capture 2 clips and commit them to the profile ledger.
-    let mut recorded_prompts = Vec::new();
-    for i in 0..2u64 {
-        let train = app.train.as_mut().unwrap();
-        let top = train.top_prompt().unwrap().spoken_text.clone();
-        recorded_prompts.push(top.clone());
-        let sample_count = (top.split_whitespace().count() * 16_000 / 3).max(32_000);
-        let pcm = (0..sample_count)
-            .map(|s| ((s as f32 * std::f32::consts::TAU * 260.0 / 16_000.0).sin() * 8_000.0) as i16)
-            .collect();
-        train.mark_presented();
-        train
-            .on_segment_complete(&top, pcm, 6_000 + i * 2_000)
-            .unwrap();
-        assert_eq!(train.flush_pending(7_000 + i * 2_000).unwrap(), 1);
-    }
-
-    // Score only clip #2 with a severe misread; leave clip #1 unscored (in queue).
-    let (dir, active) = {
-        let train = app.train.as_ref().unwrap();
-        (
-            train.profile_dir().to_path_buf(),
-            train.active_captures().unwrap(),
-        )
-    };
-    assert!(active.len() >= 2);
-    let bad = active.last().unwrap();
-    let mut cache = TeacherCheckCache::open(&dir).unwrap();
-    cache
-        .append(TeacherCheckRecord::from_inference(
-            bad.utt_id.clone(),
-            bad.audio_sha256.clone(),
-            "thewhisper-large-v3-turbo",
-            "rev1",
-            "exact",
-            bad.spoken_text.clone(),
-            "completely wrong words spoken here",
-            false,
-            0.91,
-            0.80,
-            -0.09,
-            Some(0.02),
-            1.0,
-            Vec::new(),
-            45,
-            9_000,
-        ))
-        .unwrap();
-
-    // Open `[s]` Review and verify worst issue ranks #0, unscored ranks #1.
-    let train = app.train.as_ref().unwrap();
-    let _ = app.train_scores.open_view(train, 10_000);
-    assert!(app.train_scores.open);
-    assert_eq!(app.train_scores.rows[0].utt_id, bad.utt_id);
-    assert!(app.train_scores.rows[0].verdict.needs_spot_check());
-    assert!(!app.train_scores.rows[1].is_scored);
-
-    let buf = snapshot(&app, 140, 32);
-    let rendered = plain(&buf);
-    assert!(rendered.contains("RECORDINGS & TEACHER SCORES"));
-    assert!(rendered.contains("MISREAD/CORR"));
-    assert!(rendered.contains("UNSCORED (Q)"));
-
-    // Mouse-click row #1 hitbox selects row #1 cleanly.
-    let row1_rect = app
-        .train_scores
-        .hitboxes
-        .borrow()
-        .rows
-        .iter()
-        .find(|(idx, _)| *idx == 1)
-        .unwrap()
-        .1;
-    let click = MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: row1_rect.x + 2,
-        row: row1_rect.y,
-        modifiers: KeyModifiers::NONE,
-    };
-    let _ = crate::tui::train_scores::dispatch_mouse(&mut app, click);
-    assert_eq!(app.train_scores.selected, 1);
-
-    // Select row #0 (the bad clip) and trigger Re-Record -> restores exact prompt to top & closes review!
-    app.train_scores.selected = 0;
-    let bad_prompt = bad.display_text.clone();
-    let action = app
-        .train_scores
-        .trigger_rerecord(app.train.as_mut().unwrap(), 11_000);
-    let _ = crate::tui::train_scores::apply_score_action(&mut app, action);
-    assert!(!app.train_scores.open);
-    assert_eq!(
-        app.train
-            .as_ref()
-            .unwrap()
-            .top_prompt()
-            .unwrap()
-            .display_text,
-        bad_prompt
-    );
-}
+#[path = "train_capture_tests.rs"]
+mod capture_tests;

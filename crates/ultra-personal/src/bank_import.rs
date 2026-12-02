@@ -110,43 +110,79 @@ struct CustomPromptRow {
     display_text: String,
     #[serde(default)]
     spoken_text: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_source")]
     source: Option<String>,
 }
 
-/// Load persisted Tier-3 prompts from `<profile_dir>/personal_bank.jsonl` (supports both full
-/// `PromptItem` rows and minimal `{display_text, spoken_text?}` JSONL rows).
-pub fn load_personal_bank_jsonl(path: &Path) -> Vec<PromptItem> {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(item) = serde_json::from_str::<PromptItem>(trimmed) {
-            out.push(item);
-            continue;
-        }
-        if let Ok(row) = serde_json::from_str::<CustomPromptRow>(trimmed) {
-            let spoken = match row.spoken_text {
-                Some(s) if !s.trim().is_empty() => s,
-                _ => expand_inline_numbers(&row.display_text),
-            };
-            let src = match row.source {
-                Some(s) if !s.trim().is_empty() => s,
-                _ => "personal_jsonl".to_owned(),
-            };
-            out.push(PromptItem::new(
-                PromptTier::PersonalDomain,
-                src,
-                row.display_text,
-                spoken,
-                None,
-            ));
-        }
+fn deserialize_source<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let source = String::deserialize(deserializer).map_err(|error| {
+        <D::Error as serde::de::Error>::custom(format!(
+            "personal prompt source must be a nonempty string: {error}"
+        ))
+    })?;
+    if source.trim().is_empty() {
+        return Err(<D::Error as serde::de::Error>::custom(
+            "personal prompt source must be a nonempty string",
+        ));
     }
-    out
+    Ok(Some(source))
+}
+
+/// Parse one complete full or lightweight authored prompt row without dropping malformed input.
+pub(crate) fn parse_personal_prompt_json(line: &str) -> Result<PromptItem, serde_json::Error> {
+    // Validate authored fields before either representation can be accepted.
+    let row: CustomPromptRow = serde_json::from_str(line)?;
+    if let Ok(item) = serde_json::from_str::<PromptItem>(line) {
+        return Ok(item);
+    }
+    let spoken = match row.spoken_text {
+        Some(text) if !text.trim().is_empty() => text,
+        _ => expand_inline_numbers(&row.display_text),
+    };
+    let source = match row.source {
+        Some(source) => source,
+        None => "personal_jsonl".into(), // Only an absent optional field receives this default.
+    };
+    Ok(PromptItem::new(
+        PromptTier::PersonalDomain,
+        source,
+        row.display_text,
+        spoken,
+        None,
+    ))
+}
+
+/// Strict read-only loader for callers that must not hide corrupt user banks.
+pub fn load_personal_bank_jsonl_verified(path: &Path) -> std::io::Result<Vec<PromptItem>> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| crate::storage::invalid("bank path requires a filename"))?;
+    let path = crate::storage::confined_path(parent, Path::new(name))?;
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    raw.lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(index, line)| {
+            let prompt = parse_personal_prompt_json(line).map_err(|error| {
+                crate::storage::invalid(format!("personal bank line {}: {error}", index + 1))
+            })?;
+            if !crate::bank::valid_prompt_split(prompt.tier, &prompt.family_id, prompt.split) {
+                return Err(crate::storage::invalid(
+                    "personal bank has inconsistent family partition",
+                ));
+            }
+            Ok(prompt)
+        })
+        .collect()
 }

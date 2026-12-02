@@ -47,6 +47,8 @@ pub struct StreamArgs {
 pub struct TuiArgs {
     pub file: Option<PathBuf>,
     pub model: Option<PathBuf>,
+    pub baseline_model: Option<PathBuf>,
+    pub personal_model: AutoOff,
     pub device: Option<String>,
     pub list_devices: bool,
     pub power: PowerMode,
@@ -115,7 +117,7 @@ pub enum Command {
     BuildInfo,
     Transcribe(TranscribeArgs),
     Stream(StreamArgs),
-    Tui(TuiArgs),
+    Tui(Box<TuiArgs>),
     ModelVerify { model: Option<PathBuf> },
     Personal(PersonalCmd),
 }
@@ -182,6 +184,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
     let mut a = TuiArgs {
         file: None,
         model: None,
+        baseline_model: None,
+        personal_model: AutoOff::Auto,
         device: None,
         list_devices: false,
         power: PowerMode::Auto,
@@ -229,6 +233,8 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         match flag.as_str() {
             "--" => files_only = true,
             "--model" => a.model = Some(PathBuf::from(val(c)?)),
+            "--baseline-model" => a.baseline_model = Some(PathBuf::from(val(c)?)),
+            "--personal-model" => a.personal_model = AutoOff::parse(&flag, &val(c)?)?,
             "--device" => a.device = Some(val(c)?),
             "--power" => a.power = val(c)?.parse()?,
             "--visuals" => a.visuals = val(c)?.parse()?,
@@ -273,6 +279,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
             | "--sweep"
             | "--no-ambient"
             | "--reduced-motion"
+            | "--no-personal-model"
             | "--train"
             | "--showcase"
             | "--true-color"
@@ -285,6 +292,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
                 }
                 match flag.as_str() {
                     "--no-color" => a.no_color = true,
+                    "--no-personal-model" => a.personal_model = AutoOff::Off,
                     "--list-devices" => a.list_devices = true,
                     "--sweep" => a.waterfall = WaterfallMode::Sweep,
                     "--no-ambient" => a.no_ambient = true,
@@ -316,7 +324,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
     if a.output.is_some() && a.output == a.diagnostics {
         return Err("--output and --diagnostics need different paths".into());
     }
-    Ok(Command::Tui(a))
+    Ok(Command::Tui(Box::new(a)))
 }
 
 fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {

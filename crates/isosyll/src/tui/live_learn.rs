@@ -4,7 +4,7 @@
 //! auto-admits exact Fast==Teacher matches into `ledger.jsonl`, and drives `[d]` & `[D]` overlays.
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::process::Child;
 
@@ -12,7 +12,7 @@ use ultra_engine::WordConfidence;
 use ultra_personal::live_inbox::LOW_CONF_WORD_THRESHOLD;
 use ultra_personal::{
     AgreementConfig, DeviceIdentity, LiveClipState, LiveClipSummary, LiveInboxCounts,
-    LiveInboxStore, LiveWorkerStatus, ProfileLedger,
+    LiveInboxStore, LiveWorkerStatus,
 };
 
 use super::app::TrainUiConfig;
@@ -22,6 +22,10 @@ use crate::audio::playback::ClipPlayer;
 mod actions;
 #[path = "live_learn_io.rs"]
 mod io_worker;
+#[path = "live_learn_ledger.rs"]
+mod ledger;
+#[path = "live_learn_playback.rs"]
+mod playback;
 #[path = "live_learn_views.rs"]
 mod views;
 
@@ -33,7 +37,6 @@ use io_worker::{
 pub use io_worker::{HfTokenUiStatus, LiveLearnConfig, LiveLearnOutcome, TeacherModelRow};
 pub use views::{SnippetFilter, SnippetSort};
 
-pub(super) const ECHO_GUARD_MS: u64 = 350;
 const POLL_INTERVAL_MS: u64 = 1_000;
 
 /// Complete state for `F1 Cockpit` natural live-speech self-training, `[d]` Diff Review, and `[D]` Models.
@@ -54,6 +57,7 @@ pub struct LiveLearnState {
     pub profile_id: Option<String>,
     pub profile_dir: Option<PathBuf>,
     pub chain_revision_id: Option<String>,
+    pub(super) source_device: Option<DeviceIdentity>,
     pub session_id: String,
     pub worker_status: Option<LiveWorkerStatus>,
     pub counts: LiveInboxCounts,
@@ -68,16 +72,15 @@ pub struct LiveLearnState {
     pub segment_badges: BTreeMap<u64, LiveClipState>,
     pub segment_low_conf: BTreeMap<u64, f32>,
     pub player: ClipPlayer,
+    pub(super) playback: playback::Playback,
     pub last_error: Option<String>,
     pub last_undo_clip_id: Option<String>,
+    pub(super) pending_admissions: VecDeque<(String, String)>,
     pub(super) inbox: Option<LiveInboxStore>,
-    pub(super) ledger: Option<ProfileLedger>,
     pub(super) agreement_cfg: AgreementConfig,
     writer: Option<LiveClipWriter>,
     pub(super) in_flight_segments: BTreeSet<u64>,
     pub(super) worker_child: Option<Child>,
-    pub(super) mic_paused_by_drawer: bool,
-    pub(super) resume_mic_at_ms: Option<u64>,
     pub(super) last_poll_ms: u64,
     last_asr_awake: Option<bool>,
     pub(super) last_surfaced_worker_err: Option<String>,
@@ -102,6 +105,7 @@ impl Default for LiveLearnState {
             profile_id: None,
             profile_dir: None,
             chain_revision_id: None,
+            source_device: None,
             session_id: "live_0".to_owned(),
             worker_status: None,
             counts: LiveInboxCounts::default(),
@@ -116,16 +120,15 @@ impl Default for LiveLearnState {
             segment_badges: BTreeMap::new(),
             segment_low_conf: BTreeMap::new(),
             player: ClipPlayer::default(),
+            playback: playback::Playback::default(),
             last_error: None,
             last_undo_clip_id: None,
+            pending_admissions: VecDeque::new(),
             inbox: None,
-            ledger: None,
             agreement_cfg: AgreementConfig::default(),
             writer: None,
             in_flight_segments: BTreeSet::new(),
             worker_child: None,
-            mic_paused_by_drawer: false,
-            resume_mic_at_ms: None,
             last_poll_ms: 0,
             last_asr_awake: None,
             last_surfaced_worker_err: None,
@@ -144,8 +147,11 @@ impl LiveLearnState {
         self.active
     }
 
-    pub fn has_pending_mic_resume(&self) -> bool {
-        self.resume_mic_at_ms.is_some()
+    pub fn is_holding_input(&self) -> bool {
+        self.playback.holding()
+    }
+    pub(super) fn shutdown_pending(&self) -> bool {
+        self.playback.shutdown_pending()
     }
 
     pub fn selected_snippet(&self) -> Option<&LiveClipSummary> {
@@ -158,11 +164,9 @@ impl LiveLearnState {
 
     /// Flush bounded background disk writes, prune decided WAVs, and cleanly stop the teacher worker.
     pub fn shutdown(&mut self) {
-        self.player.stop();
+        self.active = false;
+        self.playback.stop();
         self.flush_writer();
-        if let Some(inbox) = self.inbox.as_ref() {
-            inbox.prune_decided_wavs(None);
-        }
         if let Some(dir) = &self.profile_dir {
             LiveInboxStore::set_asr_awake_flag(dir, false);
         }
@@ -226,15 +230,29 @@ impl LiveLearnState {
         fallback_source: &str,
         now_ms: u64,
     ) -> Result<(), String> {
-        if self.inbox.is_some() && self.ledger.is_some() {
+        let actual = match device {
+            Some(device) if device.backend != "file" => Some(device.clone()),
+            _ => self.source_device.as_ref().or(device).cloned(),
+        };
+        if self.inbox.is_some() {
+            if actual.as_ref() != self.source_device.as_ref()
+                || train_cfg.profile.as_ref().is_some_and(|id| {
+                    !id.eq_ignore_ascii_case("auto") && Some(id) != self.profile_id.as_ref()
+                })
+            {
+                return Err(
+                    "Live Learn profile/capture chain changed; restart before collecting".into(),
+                );
+            }
             return Ok(());
         }
-        let opened = open_profile_for_live_learn(train_cfg, device, fallback_source, now_ms)?;
+        let opened =
+            open_profile_for_live_learn(train_cfg, actual.as_ref(), fallback_source, now_ms)?;
+        self.source_device = Some(opened.device);
         self.profile_id = Some(opened.profile_id);
         self.chain_revision_id = Some(opened.chain_revision_id);
         self.profile_dir = Some(opened.profile_dir);
         self.session_id = format!("live_{now_ms}");
-        self.ledger = Some(opened.ledger);
         self.inbox = Some(opened.inbox);
         self.refresh_views();
         Ok(())
@@ -364,16 +382,18 @@ impl LiveLearnState {
     }
 
     /// Periodic housekeeping: drain async disk receipts, update ASR idle flag, poll teacher scores.
+    #[cfg(test)]
     pub fn tick(&mut self, asr_awake: bool, now_ms: u64) -> LiveLearnOutcome {
+        self.tick_with_session(asr_awake, now_ms, None)
+    }
+
+    pub(super) fn tick_with_session(
+        &mut self,
+        asr_awake: bool,
+        now_ms: u64,
+        session: Option<&mut ultra_personal::TrainSession>,
+    ) -> LiveLearnOutcome {
         let mut out = LiveLearnOutcome::default();
-        if let Some(resume_at) = self.resume_mic_at_ms {
-            if now_ms >= resume_at && !self.drawer_open && !self.player.is_playing() {
-                self.resume_mic_at_ms = None;
-                self.mic_paused_by_drawer = false;
-                out.pause_mic = Some(false);
-                out.dirty = true;
-            }
-        }
         if let Some(writer) = self.writer.as_ref() {
             let receipts = writer.drain_receipts();
             let (changed, toast) = self.apply_writer_receipts(receipts);
@@ -423,18 +443,27 @@ impl LiveLearnState {
         else {
             return out;
         };
-        let (Some(inbox), Some(ledger)) = (self.inbox.as_mut(), self.ledger.as_mut()) else {
-            return out;
-        };
-        let prev_diffs = self.pending_diffs.len();
-        match inbox.reconcile_scores(
-            ledger,
-            &self.session_id,
-            &prof_id,
-            &chain_rev,
-            &self.agreement_cfg,
-            now_ms,
-        ) {
+        if !self.pending_admissions.is_empty() {
+            return self.process_batch(session, now_ms);
+        }
+        let previous_diffs = self.pending_diffs.len();
+        let agreement = self.agreement_cfg.clone();
+        let session_id = self.session_id.clone();
+        let result = self.with_ledger(session, |inbox, ledger| {
+            inbox
+                .reconcile_scores_limited(
+                    ledger,
+                    &session_id,
+                    &prof_id,
+                    &chain_rev,
+                    &agreement,
+                    now_ms,
+                    1,
+                )
+                .map_err(|e| e.to_string())
+        });
+        let prev_diffs = previous_diffs;
+        match result {
             Ok((auto_ids, flagged_ids)) => {
                 if !auto_ids.is_empty() || flagged_ids.len() != prev_diffs {
                     self.refresh_views();

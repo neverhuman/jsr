@@ -7,6 +7,30 @@ fn p(s: &str) -> Result<Command, String> {
 }
 
 #[test]
+fn tui_personal_model_policy_and_baseline_are_explicit() {
+    let Ok(Command::Tui(defaults)) = p("tui") else {
+        panic!("tui")
+    };
+    assert_eq!(defaults.personal_model, AutoOff::Auto);
+    assert!(defaults.baseline_model.is_none());
+    let Ok(Command::Tui(args)) =
+        p("tui --baseline-model /baseline --model /pinned --personal-model=off")
+    else {
+        panic!("tui flags")
+    };
+    assert_eq!(args.model, Some("/pinned".into()));
+    assert_eq!(args.baseline_model, Some("/baseline".into()));
+    assert_eq!(args.personal_model, AutoOff::Off);
+    let Ok(Command::Tui(args)) = p("tui --no-personal-model") else {
+        panic!("alias")
+    };
+    assert_eq!(args.personal_model, AutoOff::Off);
+    assert!(p("tui --personal-model maybe").is_err());
+    assert!(p("tui --personal-model").is_err());
+    assert!(p("tui --no-personal-model=true").is_err());
+}
+
+#[test]
 fn transcribe_defaults() {
     let Ok(Command::Transcribe(a)) = p("transcribe a.wav") else {
         panic!("parse");

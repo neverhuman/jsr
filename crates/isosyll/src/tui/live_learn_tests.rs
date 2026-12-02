@@ -7,6 +7,28 @@ use super::super::app::{App, TrainUiConfig, UiEvent};
 use super::super::render::Renderer;
 use super::super::scheduler::PowerMode;
 
+fn synthetic_device() -> DeviceIdentity {
+    DeviceIdentity {
+        os: "macos".into(),
+        backend: "mic".into(),
+        device_id: Some("bose-700".into()),
+        device_name: "Bose NC 700 HP".into(),
+        sample_rate_hz: 16_000,
+        channels: 1,
+        sample_format: "f32".into(),
+        channel_policy: "mono".into(),
+    }
+}
+
+fn durable_train_count(dir: &std::path::Path) -> usize {
+    ultra_personal::ProfileLedger::open(dir)
+        .unwrap()
+        .materialize()
+        .unwrap()
+        .captures
+        .len()
+}
+
 fn synthetic_pcm(secs: f32) -> Vec<i16> {
     let n = (secs * 16_000.0) as usize;
     (0..n)
@@ -41,16 +63,7 @@ fn cockpit_live_learn_auto_admits_agreements_and_renders_diff_drawer() {
         personal_dir: Some(tmp.path().to_path_buf()),
         ..TrainUiConfig::default()
     };
-    app.train_device = Some(DeviceIdentity {
-        os: "macos".into(),
-        backend: "mic".into(),
-        device_id: Some("bose-700".into()),
-        device_name: "Bose NC 700 HP".into(),
-        sample_rate_hz: 16_000,
-        channels: 1,
-        sample_format: "f32".into(),
-        channel_policy: "mono".into(),
-    });
+    app.train_device = Some(synthetic_device());
     app.live_learn.cfg.auto_pull = false;
 
     let msg = app.live_learn.set_enabled(
@@ -125,6 +138,7 @@ fn cockpit_live_learn_auto_admits_agreements_and_renders_diff_drawer() {
     assert!(admit.toast.as_deref().is_some_and(|t| t.contains("Added")));
     assert!(app.live_learn.pending_diffs.is_empty());
     assert_eq!(app.live_learn.counts.user_admitted, 1);
+    assert_eq!(durable_train_count(&prof_dir), 1);
 }
 
 #[test]
@@ -150,9 +164,16 @@ fn live_learn_off_writes_nothing_and_drawer_supports_edit_and_discard() {
     assert!(!off_out.dirty);
     assert!(std::fs::read_dir(tmp.path()).unwrap().next().is_none());
 
+    app.train_device = Some(synthetic_device());
     app.live_learn.cfg.auto_pull = false;
-    app.live_learn
-        .set_enabled(true, &app.train_cfg, None, &app.source, 1_000);
+    let enabled = app.live_learn.set_enabled(
+        true,
+        &app.train_cfg,
+        app.train_device.as_ref(),
+        &app.source,
+        1_000,
+    );
+    assert!(enabled.contains("Live Learn ON"), "{enabled}");
     let dir = app.live_learn.profile_dir.clone().unwrap();
     app.live_learn.on_live_clip(
         2,
@@ -196,6 +217,7 @@ fn live_learn_off_writes_nothing_and_drawer_supports_edit_and_discard() {
     assert!(!app.live_learn.editing);
     assert!(saved.toast.as_deref().is_some_and(|t| t.contains("Added")));
     assert_eq!(app.live_learn.counts.user_admitted, 1);
+    assert_eq!(durable_train_count(&dir), 1);
 }
 
 #[test]
@@ -213,9 +235,16 @@ fn batch_accept_a_admits_high_conf_teacher_and_keeps_borderline_for_review() {
         personal_dir: Some(tmp.path().to_path_buf()),
         ..TrainUiConfig::default()
     };
+    app.train_device = Some(synthetic_device());
     app.live_learn.cfg.auto_pull = false;
-    app.live_learn
-        .set_enabled(true, &app.train_cfg, None, &app.source, 1_000);
+    let enabled = app.live_learn.set_enabled(
+        true,
+        &app.train_cfg,
+        app.train_device.as_ref(),
+        &app.source,
+        1_000,
+    );
+    assert!(enabled.contains("Live Learn ON"), "{enabled}");
     let dir = app.live_learn.profile_dir.clone().unwrap();
 
     let pcm1 = synthetic_pcm(2.0);
@@ -273,17 +302,17 @@ fn batch_accept_a_admits_high_conf_teacher_and_keeps_borderline_for_review() {
     app.live_learn.open_drawer(3_100);
     assert_eq!(app.live_learn.pending_diffs.len(), 2);
 
-    // Press [A]: admits only the 96% Teacher clip, keeping the 78% borderline clip for manual review!
+    // [A] queues the 96% Teacher clip; one acknowledged mutation is processed per tick.
     let res = app.live_learn.handle_drawer_key(
         KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT),
         3_200,
     );
-    assert!(res
-        .toast
-        .as_deref()
-        .is_some_and(|t| t.contains("Batch-added 1")));
+    assert!(res.toast.as_deref().is_some_and(|t| t.contains("Queued 1")));
+    assert_eq!(app.live_learn.counts.user_admitted, 0);
+    app.live_learn.tick(false, 4_300);
     assert_eq!(app.live_learn.counts.user_admitted, 1);
     assert_eq!(app.live_learn.pending_diffs.len(), 1);
+    assert_eq!(durable_train_count(&dir), 1);
 }
 
 #[test]
@@ -301,9 +330,16 @@ fn undo_restores_decision_cross_session_badges_isolated_and_models_overlay_rende
         personal_dir: Some(tmp.path().to_path_buf()),
         ..TrainUiConfig::default()
     };
+    app1.train_device = Some(synthetic_device());
     app1.live_learn.cfg.auto_pull = false;
-    app1.live_learn
-        .set_enabled(true, &app1.train_cfg, None, &app1.source, 1_000);
+    let enabled = app1.live_learn.set_enabled(
+        true,
+        &app1.train_cfg,
+        app1.train_device.as_ref(),
+        &app1.source,
+        1_000,
+    );
+    assert!(enabled.contains("Live Learn ON"), "{enabled}");
     let dir = app1.live_learn.profile_dir.clone().unwrap();
     let pcm = synthetic_pcm(2.0);
     app1.live_learn.on_live_clip(
@@ -346,6 +382,7 @@ fn undo_restores_decision_cross_session_badges_isolated_and_models_overlay_rende
         personal_dir: Some(tmp.path().to_path_buf()),
         ..TrainUiConfig::default()
     };
+    app2.train_device = app1.train_device.clone();
     app2.now_ms = 5_000;
     let outcome = super::dispatch_live_learn_key(
         KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
@@ -363,12 +400,14 @@ fn undo_restores_decision_cross_session_badges_isolated_and_models_overlay_rende
         .handle_drawer_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE), 5_100);
     assert!(app2.live_learn.pending_diffs.is_empty());
     assert_eq!(app2.live_learn.profile_train_count, 1);
+    assert_eq!(durable_train_count(&dir), 1);
     let undo = app2
         .live_learn
         .handle_drawer_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE), 5_200);
     assert!(undo.toast.as_deref().is_some_and(|t| t.contains("Undid")));
     assert_eq!(app2.live_learn.pending_diffs.len(), 1);
     assert_eq!(app2.live_learn.profile_train_count, 0);
+    assert_eq!(durable_train_count(&dir), 0);
 
     // Close [d] and render [D] Teacher Model Inventory overlay with synthetic rows.
     app2.live_learn.close_drawer(5_300);
@@ -393,274 +432,5 @@ fn undo_restores_decision_cross_session_badges_isolated_and_models_overlay_rende
     assert!(screen.contains("thewhisper-large-v3-turbo"));
 }
 
-#[test]
-fn low_confidence_snippets_surface_immediately_sorted_lowest_first_and_are_editable() {
-    use ultra_engine::WordConfidence;
-
-    let tmp = tempfile::tempdir().unwrap();
-    let mut app = App::new(
-        "Bose NC 700 HP".into(),
-        "16000 Hz · 1ch · f32".into(),
-        "v4.2.0".into(),
-        "test".into(),
-        PowerMode::Auto,
-        false,
-    );
-    app.train_cfg = TrainUiConfig {
-        personal_dir: Some(tmp.path().to_path_buf()),
-        ..TrainUiConfig::default()
-    };
-    app.live_learn.cfg.auto_pull = false;
-    app.live_learn
-        .set_enabled(true, &app.train_cfg, None, &app.source, 1_000);
-
-    let pcm1 = synthetic_pcm(1.9);
-    let pcm2 = synthetic_pcm(2.1);
-    let w_high = vec![
-        WordConfidence {
-            word: "OPEN".into(),
-            confidence: 0.96,
-            acoustic: 0.96,
-            beam_posterior: 0.96,
-        },
-        WordConfidence {
-            word: "DASHBOARD".into(),
-            confidence: 0.95,
-            acoustic: 0.95,
-            beam_posterior: 0.95,
-        },
-    ];
-    let w_low = vec![
-        WordConfidence {
-            word: "RUN".into(),
-            confidence: 0.92,
-            acoustic: 0.92,
-            beam_posterior: 0.92,
-        },
-        WordConfidence {
-            word: "JANKER".into(),
-            confidence: 0.44,
-            acoustic: 0.44,
-            beam_posterior: 0.44,
-        },
-        WordConfidence {
-            word: "AUDIT".into(),
-            confidence: 0.91,
-            acoustic: 0.91,
-            beam_posterior: 0.91,
-        },
-    ];
-    app.apply(UiEvent::Final {
-        id: 1,
-        text: "OPEN DASHBOARD".into(),
-        wall_ms: 25.0,
-    });
-    app.apply(UiEvent::Final {
-        id: 2,
-        text: "RUN JANKER AUDIT".into(),
-        wall_ms: 28.0,
-    });
-    app.live_learn.on_live_clip(
-        1,
-        0,
-        pcm1.len() as u64,
-        "OPEN DASHBOARD",
-        &w_high,
-        &pcm1,
-        1_100,
-    );
-    app.live_learn.on_live_clip(
-        2,
-        35_000,
-        35_000 + pcm2.len() as u64,
-        "RUN JANKER AUDIT",
-        &w_low,
-        &pcm2,
-        1_200,
-    );
-    app.live_learn.flush_writer();
-
-    // Without ANY offline teacher score, the 44% low-conf snippet is already flagged!
-    assert_eq!(app.live_learn.counts.low_conf, 1);
-    assert_eq!(app.live_learn.review_count, 1);
-    assert_eq!(app.live_learn.visible_snippets.len(), 1);
-    assert_eq!(
-        app.live_learn.visible_snippets[0].capture.low_conf_words,
-        vec!["JANKER"]
-    );
-
-    // Cockpit renders inline `⚠ LOW 44%` chip immediately.
-    let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
-    let mut renderer = Renderer::default();
-    term.draw(|f| renderer.draw(f, &app)).unwrap();
-    assert!(buffer_text(&term).contains("LOW 44%"));
-
-    // Open [d] -> [2] Low Conf shows the 44% clip; [3] All shows both clips sorted lowest conf first!
-    app.live_learn.open_drawer(2_000);
-    app.live_learn
-        .handle_drawer_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE), 2_050);
-    assert_eq!(app.live_learn.visible_snippets.len(), 2);
-    assert_eq!(
-        app.live_learn.visible_snippets[0].capture.fast_text,
-        "RUN JANKER AUDIT"
-    );
-
-    // Press [e] on the unscored low-conf snippet, fix "JANKER" -> "Jankurai", save to ledger!
-    app.live_learn
-        .handle_drawer_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE), 2_100);
-    app.live_learn
-        .handle_drawer_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE), 2_150);
-    assert!(app.live_learn.editing);
-    app.live_learn.edit_buf = "Run Jankurai audit".into();
-    let saved = app
-        .live_learn
-        .handle_drawer_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), 2_200);
-    assert!(saved.toast.as_deref().is_some_and(|t| t.contains("Added")));
-    assert_eq!(app.live_learn.profile_train_count, 1);
-    assert_eq!(app.live_learn.counts.low_conf, 0);
-}
-
-#[test]
-fn models_overlay_plus_toggles_two_family_consensus_and_renders_2_of_2_badge() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut app = App::new(
-        "Bose NC 700 HP".into(),
-        "16000 Hz · 1ch · f32".into(),
-        "v4.2.0".into(),
-        "test".into(),
-        PowerMode::Auto,
-        false,
-    );
-    app.train_cfg = TrainUiConfig {
-        personal_dir: Some(tmp.path().to_path_buf()),
-        ..TrainUiConfig::default()
-    };
-    app.live_learn.cfg.auto_pull = false;
-    app.live_learn
-        .set_enabled(true, &app.train_cfg, None, &app.source, 1_000);
-    app.live_learn.models_overlay_open = true;
-    app.live_learn.model_rows = vec![
-        super::TeacherModelRow {
-            rank: 2,
-            alias: "thewhisper-large-v3-turbo".into(),
-            wer_pct: 5.65,
-            approx_gib: 3.05,
-            license: "CC-BY-4.0".into(),
-            arch: "whisper".into(),
-            native_rust_supported: true,
-            status: "ready".into(),
-            error: None,
-        },
-        super::TeacherModelRow {
-            rank: 3,
-            alias: "musci-qwen3-asr".into(),
-            wer_pct: 5.70,
-            approx_gib: 3.85,
-            license: "Apache-2.0".into(),
-            arch: "qwen3_asr".into(),
-            native_rust_supported: true,
-            status: "ready".into(),
-            error: None,
-        },
-    ];
-    app.live_learn.model_selected = 1;
-    app.live_learn
-        .handle_models_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
-    assert_eq!(
-        app.live_learn.cfg.teacher_model,
-        "thewhisper-large-v3-turbo,musci-qwen3-asr"
-    );
-    assert_eq!(app.live_learn.agreement_cfg.required_teachers, 2);
-
-    // Capture a clip and feed matching scores from both Whisper + Qwen3-ASR -> renders ★2/2!
-    let dir = app.live_learn.profile_dir.clone().unwrap();
-    let pcm = synthetic_pcm(2.0);
-    app.live_learn.on_live_clip(
-        1,
-        0,
-        pcm.len() as u64,
-        "I'M TEACHING A CLASS TO DAY",
-        &[],
-        &pcm,
-        1_200,
-    );
-    app.live_learn.flush_writer();
-    let inbox = LiveInboxStore::open(&dir).unwrap();
-    let cap = &inbox.captures()[0];
-    for (m, rev) in [
-        ("thewhisper-large-v3-turbo", "rev_w"),
-        ("musci-qwen3-asr", "rev_q"),
-    ] {
-        let sc = LiveTeacherScore::from_inference(
-            cap,
-            m,
-            rev,
-            "int8",
-            "I'm teaching a class today.",
-            0.96,
-            0.90,
-            Some(0.01),
-            1.0,
-            200,
-            1_400,
-        );
-        LiveInboxStore::append_teacher_score(&dir, &sc).unwrap();
-    }
-    app.live_learn.models_overlay_open = false;
-    app.live_learn.tick(false, 3_000);
-    app.live_learn.open_drawer(3_100);
-    let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
-    let mut renderer = Renderer::default();
-    term.draw(|f| renderer.draw(f, &app)).unwrap();
-    let screen = buffer_text(&term);
-    assert!(screen.contains("★2/2"));
-    assert!(screen.contains("2/2 teachers agree"));
-}
-
-#[test]
-fn models_overlay_shows_resolved_dir_and_masks_hf_token_prompt() {
-    let mut app = App::new(
-        "Bose NC 700 HP".into(),
-        "16000 Hz · 1ch · f32".into(),
-        "v4.2.0".into(),
-        "test".into(),
-        PowerMode::Auto,
-        false,
-    );
-    app.live_learn.models_overlay_open = true;
-    app.live_learn.hf_auth = Some(super::HfTokenUiStatus {
-        configured: false,
-        source: "not set".to_owned(),
-        token_path: "/Users/test/.local/share/isosyll/hf_token".to_owned(),
-        models_dir: "/Users/test/.local/share/isosyll/teacher-models".to_owned(),
-    });
-    let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
-    let mut renderer = Renderer::default();
-    term.draw(|f| renderer.draw(f, &app)).unwrap();
-    let before = buffer_text(&term);
-    assert!(before.contains("/Users/test/.local/share/isosyll/teacher-models"));
-    assert!(before.contains("press [h] to paste HF token"));
-
-    let _ = app
-        .live_learn
-        .handle_models_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
-    assert!(app.live_learn.hf_token_prompt);
-    for ch in "hf_super_secret_token".chars() {
-        let _ = app
-            .live_learn
-            .handle_models_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
-    }
-    term.draw(|f| renderer.draw(f, &app)).unwrap();
-    let during = buffer_text(&term);
-    assert!(during.contains("••••••"));
-    assert!(
-        !during.contains("hf_super_secret_token"),
-        "HF token plaintext must never be rendered on screen"
-    );
-
-    let _ = app
-        .live_learn
-        .handle_models_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    assert!(!app.live_learn.hf_token_prompt);
-    assert!(app.live_learn.hf_token_buf.is_empty());
-}
+#[path = "live_learn_view_tests.rs"]
+mod view_tests;

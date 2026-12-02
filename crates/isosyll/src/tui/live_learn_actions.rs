@@ -8,7 +8,7 @@ use ultra_personal::{DecidedBy, LiveClipDecision, LiveClipState};
 use super::super::app::App;
 use super::super::input::KeyOutcome;
 use super::super::tiers::ViewMode;
-use super::{LiveLearnOutcome, LiveLearnState, SnippetFilter, ECHO_GUARD_MS};
+use super::{LiveLearnOutcome, LiveLearnState, SnippetFilter};
 
 /// Dispatch `[L]` Live Learn toggle, `[d]` Diff Review, `[D]` Teacher Models, and modal keys.
 /// Returns `Some(KeyOutcome)` if the key was consumed.
@@ -22,7 +22,9 @@ pub(crate) fn dispatch_live_learn_key(key: KeyEvent, app: &mut App) -> Option<Ke
         return Some(KeyOutcome::Continue);
     }
     if app.live_learn.drawer_open {
-        let out = app.live_learn.handle_drawer_key(key, now);
+        let out = app
+            .live_learn
+            .handle_drawer_key_with_session(key, now, app.train.as_mut());
         if out.dirty {
             app.transcript_epoch = app.transcript_epoch.wrapping_add(1);
         }
@@ -86,7 +88,6 @@ impl LiveLearnState {
         self.models_overlay_open = false;
         self.editing = false;
         self.edit_buf.clear();
-        self.resume_mic_at_ms = None;
         self.last_poll_ms = now_ms;
         if let Some(inbox) = self.inbox.as_mut() {
             let _ = inbox.reload_scores();
@@ -112,14 +113,11 @@ impl LiveLearnState {
         }
     }
 
-    pub fn close_drawer(&mut self, now_ms: u64) -> LiveLearnOutcome {
+    pub fn close_drawer(&mut self, _now_ms: u64) -> LiveLearnOutcome {
         self.drawer_open = false;
         self.editing = false;
         self.edit_buf.clear();
-        self.player.stop();
-        if self.mic_paused_by_drawer {
-            self.resume_mic_at_ms = Some(now_ms.saturating_add(ECHO_GUARD_MS));
-        }
+        self.playback.stop();
         LiveLearnOutcome {
             dirty: true,
             toast: None,
@@ -127,9 +125,18 @@ impl LiveLearnState {
         }
     }
 
+    #[cfg(test)]
     pub fn handle_drawer_key(&mut self, key: KeyEvent, now_ms: u64) -> LiveLearnOutcome {
+        self.handle_drawer_key_with_session(key, now_ms, None)
+    }
+    pub(super) fn handle_drawer_key_with_session(
+        &mut self,
+        key: KeyEvent,
+        now_ms: u64,
+        session: Option<&mut ultra_personal::TrainSession>,
+    ) -> LiveLearnOutcome {
         if self.editing {
-            return self.handle_edit_key(key, now_ms);
+            return self.handle_edit_key(key, now_ms, session);
         }
         match key.code {
             KeyCode::Esc | KeyCode::Char('d') => self.close_drawer(now_ms),
@@ -167,14 +174,16 @@ impl LiveLearnState {
                     matches!(s.state, LiveClipState::FlaggedDiff { .. }) || !s.scores.is_empty()
                 });
                 if has_teacher {
-                    self.admit_selected(LiveClipDecision::AcceptedTeacher, None, now_ms)
+                    self.admit_selected(LiveClipDecision::AcceptedTeacher, None, now_ms, session)
                 } else {
                     self.begin_edit_selected()
                 }
             }
             KeyCode::Char('A') => self.admit_all_high_conf_teacher(now_ms),
-            KeyCode::Char('f') => self.admit_selected(LiveClipDecision::AcceptedFast, None, now_ms),
-            KeyCode::Char('u') => self.undo_last_decision(now_ms),
+            KeyCode::Char('f') => {
+                self.admit_selected(LiveClipDecision::AcceptedFast, None, now_ms, session)
+            }
+            KeyCode::Char('u') => self.undo_last_decision(now_ms, session),
             KeyCode::Char('e') => self.begin_edit_selected(),
             KeyCode::Char('x') | KeyCode::Backspace => self.discard_selected(now_ms),
             KeyCode::Char(' ') => self.toggle_play_selected(),
@@ -202,7 +211,12 @@ impl LiveLearnState {
         }
     }
 
-    fn handle_edit_key(&mut self, key: KeyEvent, now_ms: u64) -> LiveLearnOutcome {
+    fn handle_edit_key(
+        &mut self,
+        key: KeyEvent,
+        now_ms: u64,
+        session: Option<&mut ultra_personal::TrainSession>,
+    ) -> LiveLearnOutcome {
         match key.code {
             KeyCode::Esc => {
                 self.editing = false;
@@ -216,7 +230,12 @@ impl LiveLearnState {
                 let text = self.edit_buf.trim().to_owned();
                 self.editing = false;
                 self.edit_buf.clear();
-                self.admit_selected(LiveClipDecision::AcceptedEdited, Some(text), now_ms)
+                self.admit_selected(
+                    LiveClipDecision::AcceptedEdited,
+                    Some(text),
+                    now_ms,
+                    session,
+                )
             }
             KeyCode::Backspace => {
                 self.edit_buf.pop();
@@ -241,6 +260,7 @@ impl LiveLearnState {
         decision: LiveClipDecision,
         edited: Option<String>,
         now_ms: u64,
+        session: Option<&mut ultra_personal::TrainSession>,
     ) -> LiveLearnOutcome {
         let Some(diff) = self.selected_diff().cloned() else {
             return LiveLearnOutcome::default();
@@ -260,24 +280,26 @@ impl LiveLearnState {
         else {
             return LiveLearnOutcome::default();
         };
-        let (Some(inbox), Some(ledger)) = (self.inbox.as_mut(), self.ledger.as_mut()) else {
-            return LiveLearnOutcome::default();
-        };
-        match inbox.admit_manual(
-            ledger,
-            &diff.capture.clip_id,
-            decision,
-            &text,
-            DecidedBy::UserTui,
-            &self.session_id,
-            &prof_id,
-            &chain_rev,
-            now_ms,
-        ) {
+        let session_id = self.session_id.clone();
+        let result = self.with_ledger(session, |inbox, ledger| {
+            inbox
+                .admit_manual(
+                    ledger,
+                    &diff.capture.clip_id,
+                    decision,
+                    &text,
+                    DecidedBy::UserTui,
+                    &session_id,
+                    &prof_id,
+                    &chain_rev,
+                    now_ms,
+                )
+                .map_err(|e| e.to_string())
+        });
+        match result {
             Ok(Some(_)) => {
                 self.last_undo_clip_id = Some(diff.capture.clip_id.clone());
-                inbox.prune_decided_wavs(self.last_undo_clip_id.as_deref());
-                self.player.stop();
+                self.playback.stop();
                 self.refresh_views();
                 if self.selected >= self.visible_snippets.len() && !self.visible_snippets.is_empty()
                 {
@@ -307,7 +329,11 @@ impl LiveLearnState {
         }
     }
 
-    fn undo_last_decision(&mut self, now_ms: u64) -> LiveLearnOutcome {
+    fn undo_last_decision(
+        &mut self,
+        now_ms: u64,
+        session: Option<&mut ultra_personal::TrainSession>,
+    ) -> LiveLearnOutcome {
         let Some(clip_id) = self.last_undo_clip_id.clone() else {
             return LiveLearnOutcome {
                 dirty: true,
@@ -315,10 +341,12 @@ impl LiveLearnState {
                 pause_mic: None,
             };
         };
-        let (Some(inbox), Some(ledger)) = (self.inbox.as_mut(), self.ledger.as_mut()) else {
-            return LiveLearnOutcome::default();
-        };
-        match inbox.reopen_clip(ledger, &clip_id, now_ms) {
+        let result = self.with_ledger(session, |inbox, ledger| {
+            inbox
+                .reopen_clip(ledger, &clip_id, now_ms)
+                .map_err(|e| e.to_string())
+        });
+        match result {
             Ok(()) => {
                 self.last_undo_clip_id = None;
                 self.refresh_views();
@@ -343,7 +371,7 @@ impl LiveLearnState {
         }
     }
 
-    fn admit_all_high_conf_teacher(&mut self, now_ms: u64) -> LiveLearnOutcome {
+    fn admit_all_high_conf_teacher(&mut self, _now_ms: u64) -> LiveLearnOutcome {
         let candidates: Vec<(String, String)> = self
             .pending_diffs
             .iter()
@@ -365,43 +393,67 @@ impl LiveLearnState {
                 pause_mic: None,
             };
         }
-        let (Some(prof_id), Some(chain_rev)) =
+        self.pending_admissions = candidates.into();
+        LiveLearnOutcome {
+            dirty: true,
+            toast: Some(format!(
+                "Queued {} Teacher admissions; processing one at a time",
+                self.pending_admissions.len()
+            )),
+            pause_mic: None,
+        }
+    }
+
+    pub(super) fn process_batch(
+        &mut self,
+        session: Option<&mut ultra_personal::TrainSession>,
+        now_ms: u64,
+    ) -> LiveLearnOutcome {
+        let Some((clip_id, text)) = self.pending_admissions.front().cloned() else {
+            return LiveLearnOutcome::default();
+        };
+        let (Some(profile), Some(chain)) =
             (self.profile_id.clone(), self.chain_revision_id.clone())
         else {
             return LiveLearnOutcome::default();
         };
-        let (Some(inbox), Some(ledger)) = (self.inbox.as_mut(), self.ledger.as_mut()) else {
-            return LiveLearnOutcome::default();
-        };
-        let mut added = 0usize;
-        for (clip_id, text) in &candidates {
-            if let Ok(Some(_)) = inbox.admit_manual(
-                ledger,
-                clip_id,
-                LiveClipDecision::AcceptedTeacher,
-                text,
-                DecidedBy::UserTui,
-                &self.session_id,
-                &prof_id,
-                &chain_rev,
-                now_ms,
-            ) {
-                self.last_undo_clip_id = Some(clip_id.clone());
-                added += 1;
+        let session_id = self.session_id.clone();
+        let result = self.with_ledger(session, |inbox, ledger| {
+            inbox
+                .admit_manual(
+                    ledger,
+                    &clip_id,
+                    LiveClipDecision::AcceptedTeacher,
+                    &text,
+                    DecidedBy::UserTui,
+                    &session_id,
+                    &profile,
+                    &chain,
+                    now_ms,
+                )
+                .map_err(|e| e.to_string())
+        });
+        match result {
+            Ok(added) => {
+                self.pending_admissions.pop_front();
+                if added.is_some() {
+                    self.last_undo_clip_id = Some(clip_id);
+                }
+                self.refresh_views();
+                LiveLearnOutcome {
+                    dirty: true,
+                    toast: Some(format!(
+                        "Teacher admission acknowledged · {} remaining",
+                        self.pending_admissions.len()
+                    )),
+                    pause_mic: None,
+                }
             }
-        }
-        inbox.prune_decided_wavs(self.last_undo_clip_id.as_deref());
-        self.player.stop();
-        self.refresh_views();
-        if self.selected >= self.pending_diffs.len() {
-            self.selected = self.pending_diffs.len().saturating_sub(1);
-        }
-        LiveLearnOutcome {
-            dirty: true,
-            toast: Some(format!(
-                "★ Batch-added {added} high-confidence Teacher diff(s) to {prof_id}"
-            )),
-            pause_mic: None,
+            Err(error) => LiveLearnOutcome {
+                dirty: true,
+                toast: Some(format!("Teacher admission waiting: {error}")),
+                pause_mic: None,
+            },
         }
     }
 
@@ -415,8 +467,7 @@ impl LiveLearnState {
         match inbox.discard_clip(&diff.capture.clip_id, DecidedBy::UserTui, now_ms) {
             Ok(()) => {
                 self.last_undo_clip_id = Some(diff.capture.clip_id.clone());
-                inbox.prune_decided_wavs(self.last_undo_clip_id.as_deref());
-                self.player.stop();
+                self.playback.stop();
                 self.refresh_views();
                 if self.selected >= self.visible_snippets.len() && !self.visible_snippets.is_empty()
                 {
@@ -431,45 +482,6 @@ impl LiveLearnState {
             Err(err) => LiveLearnOutcome {
                 dirty: true,
                 toast: Some(format!("Discard failed: {err}")),
-                pause_mic: None,
-            },
-        }
-    }
-
-    fn toggle_play_selected(&mut self) -> LiveLearnOutcome {
-        if self.player.is_playing() {
-            self.player.stop();
-            return LiveLearnOutcome {
-                dirty: true,
-                toast: Some("Stopped clip playback".into()),
-                pause_mic: None,
-            };
-        }
-        let (clip_id, wav) = {
-            let (Some(inbox), Some(item)) = (self.inbox.as_ref(), self.selected_snippet()) else {
-                return LiveLearnOutcome::default();
-            };
-            let Some(path) = inbox.resolve_clip_wav(&item.capture.clip_id) else {
-                return LiveLearnOutcome {
-                    dirty: true,
-                    toast: Some("Audio WAV unavailable for this clip".into()),
-                    pause_mic: None,
-                };
-            };
-            (item.capture.clip_id.clone(), path)
-        };
-        match self.player.play(&clip_id, &wav) {
-            Ok(()) => {
-                self.mic_paused_by_drawer = true;
-                LiveLearnOutcome {
-                    dirty: true,
-                    toast: Some("▶ Playing clip (mic paused)".into()),
-                    pause_mic: Some(true),
-                }
-            }
-            Err(err) => LiveLearnOutcome {
-                dirty: true,
-                toast: Some(format!("Playback unavailable: {err}")),
                 pause_mic: None,
             },
         }

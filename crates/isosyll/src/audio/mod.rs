@@ -8,7 +8,9 @@ mod file;
 mod linux_pipe;
 #[cfg(target_os = "macos")]
 mod macos;
+mod park;
 pub mod playback;
+pub(crate) mod probe;
 #[cfg(any(target_os = "macos", test))]
 mod queue;
 
@@ -71,6 +73,30 @@ impl fmt::Display for AudioError {
             Self::Format(s) => write!(f, "unsupported or malformed audio: {s}"),
             Self::Io(s) => write!(f, "audio I/O: {s}"),
             Self::Backend(s) => write!(f, "audio device: {s}"),
+        }
+    }
+}
+
+impl AudioError {
+    pub(crate) fn is_recoverable_disconnect(&self) -> bool {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            matches!(self, Self::Disconnected)
+        }
+        #[cfg(not(any(target_os = "macos", test)))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn is_permission_denied(&self) -> bool {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            matches!(self, Self::PermissionDenied)
+        }
+        #[cfg(not(any(target_os = "macos", test)))]
+        {
+            false
         }
     }
 }
@@ -161,14 +187,33 @@ pub struct AudioSource {
     input_frames: u64,
     eof: bool,
     flushed: bool,
+    parked: bool,
+    disconnected: bool,
+    output_samples: u64,
+    epoch_output_start: u64,
+    epoch_native_start: u64,
+    native_frame_base: u64,
+    fence_floor: u64,
 }
 
 impl AudioSource {
     pub fn open(file: Option<&Path>, device: Option<&str>) -> Result<Self, String> {
-        Self::open_typed(file, device).map_err(|e| e.to_string())
+        Self::open_expected(file, device, None)
     }
 
-    fn open_typed(file: Option<&Path>, device: Option<&str>) -> Result<Self, AudioError> {
+    pub(crate) fn open_expected(
+        file: Option<&Path>,
+        device: Option<&str>,
+        expected: Option<&AudioFormat>,
+    ) -> Result<Self, String> {
+        Self::open_typed(file, device, expected).map_err(|e| e.to_string())
+    }
+
+    fn open_typed(
+        file: Option<&Path>,
+        device: Option<&str>,
+        expected: Option<&AudioFormat>,
+    ) -> Result<Self, AudioError> {
         if file.is_some() && device.is_some() {
             return Err(AudioError::Format(
                 "file input conflicts with --device".into(),
@@ -181,7 +226,10 @@ impl AudioSource {
         } else {
             #[cfg(target_os = "macos")]
             {
-                let capture = macos::Capture::open(device)?;
+                let pinned = expected
+                    .and_then(|format| format.device_id.as_deref())
+                    .or(device);
+                let capture = macos::Capture::open_checked(pinned, expected)?;
                 let format = capture.format.clone();
                 (Source::Microphone(capture), format)
             }
@@ -199,6 +247,9 @@ impl AudioSource {
                 ));
             }
         };
+        if let Some(expected) = expected {
+            probe::verify_input(expected, &format)?;
+        }
         let resampler =
             Resampler16k::new(format.sample_rate).map_err(|e| AudioError::Format(e.to_string()))?;
         Ok(Self {
@@ -210,11 +261,22 @@ impl AudioSource {
             input_frames: 0,
             eof: false,
             flushed: false,
+            parked: false,
+            disconnected: false,
+            output_samples: 0,
+            epoch_output_start: 0,
+            epoch_native_start: 0,
+            native_frame_base: 0,
+            fence_floor: 0,
         })
     }
 
     pub fn format(&self) -> &AudioFormat {
         &self.format
+    }
+
+    pub fn is_microphone(&self) -> bool {
+        self.format.is_microphone
     }
 
     pub fn input_frames(&self) -> u64 {
@@ -223,6 +285,9 @@ impl AudioSource {
 
     /// Pause the source, retaining all audio already accepted into its bounded queue.
     pub fn set_paused(&mut self, paused: bool) -> Result<(), AudioError> {
+        if self.disconnected {
+            return Ok(());
+        }
         match &mut self.source {
             Source::File(f) => {
                 f.set_paused(paused, Instant::now());
@@ -237,6 +302,11 @@ impl AudioSource {
 
     /// Stop acquisition. Subsequent polls drain accepted audio and flush once.
     pub fn stop(&mut self) -> Result<(), AudioError> {
+        if self.disconnected {
+            self.eof = true;
+            self.flushed = true;
+            return Ok(());
+        }
         match &mut self.source {
             Source::File(f) => {
                 f.stop();
@@ -260,11 +330,26 @@ impl AudioSource {
         }
     }
 
+    /// First 16 kHz sample safely beyond native audio already accepted by the device.
+    /// Includes samples waiting in packetisation and the resampler's lookahead because
+    /// the watermark is calculated from native input, rather than emitted packets.
+    pub(crate) fn training_fence_16k(&self) -> u64 {
+        self.epoch_output_start
+            .saturating_add(native_fence_16k(
+                self.input_frames.saturating_sub(self.epoch_native_start),
+                self.backlog_frames(),
+                self.resampler.delay_input_samples(),
+                self.format.sample_rate,
+            ))
+            .max(self.fence_floor)
+    }
+
     pub fn poll(&mut self) -> Result<AudioPoll, AudioError> {
         self.poll_at(Instant::now())
     }
 
     fn packet(&mut self, count: usize) -> AudioPoll {
+        self.output_samples = self.output_samples.saturating_add(count as u64);
         AudioPoll::Packet(AudioPacket {
             pcm: self.pending.drain(..count).collect(),
             native: self.levels,
@@ -290,6 +375,7 @@ impl AudioSource {
                 });
             }
             let native = match &mut self.source {
+                Source::File(_) if self.parked => Ok(NativePoll::Eof),
                 Source::File(f) => f.poll(now),
                 #[cfg(target_os = "macos")]
                 Source::Microphone(c) => c.poll(),
@@ -299,7 +385,7 @@ impl AudioSource {
             match native {
                 NativePoll::Batch(b) => {
                     self.levels = NativeLevels::measure(&b.pcm, b.clipped);
-                    self.input_frames = b.frames;
+                    self.input_frames = self.native_frame_base.saturating_add(b.frames);
                     self.pending.extend(self.resampler.push(&b.pcm));
                 }
                 NativePoll::Wait(wait) => return Ok(AudioPoll::Wait(wait)),
@@ -308,6 +394,13 @@ impl AudioSource {
             }
         }
     }
+}
+
+fn native_fence_16k(consumed: u64, backlog: usize, delay: usize, rate: u32) -> u64 {
+    let native = consumed
+        .saturating_add(backlog as u64)
+        .saturating_add(delay as u64);
+    native.saturating_mul(16_000).div_ceil(u64::from(rate))
 }
 
 pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
@@ -332,6 +425,17 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn training_fence_covers_native_backlog_and_resampler_at_capture_rates() {
+        for rate in [16_000, 44_100, 48_000] {
+            let delay = if rate == 16_000 { 0 } else { 16 };
+            let fence = native_fence_16k(rate as u64, rate as usize / 2, delay, rate);
+            assert!(fence >= 24_000);
+            assert!(fence <= 24_016);
+            assert_eq!(native_fence_16k(0, 0, 0, rate), 0);
+        }
+    }
 
     #[test]
     fn source_conflict_precedes_device_access() {

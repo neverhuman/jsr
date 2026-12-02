@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use ultra_personal::live_inbox::{persist_clip_to_disk, LiveClipCapture};
-use ultra_personal::{DeviceIdentity, LiveInboxStore, ProfileLedger, ProfileStore};
+use ultra_personal::{DeviceIdentity, LiveInboxStore, ProfileStore};
 
 use super::super::app::TrainUiConfig;
 
@@ -47,10 +47,10 @@ pub struct LiveLearnOutcome {
 }
 
 pub(super) struct OpenedProfile {
+    pub device: DeviceIdentity,
     pub profile_id: String,
     pub chain_revision_id: String,
     pub profile_dir: PathBuf,
-    pub ledger: ProfileLedger,
     pub inbox: LiveInboxStore,
 }
 
@@ -89,19 +89,29 @@ pub(super) fn open_profile_for_live_learn(
             store.load_profile(id).map_err(|e| e.to_string())?
         }
         _ => store
-            .open_or_create_for_device(&speaker, dev, now_ms)
+            .open_or_create_for_device(&speaker, dev.clone(), now_ms)
             .map_err(|e| e.to_string())?,
     };
+    if dev
+        .device_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty())
+        || profile.device != dev
+        || profile.chain_revision_id != dev.chain_revision_id()
+    {
+        return Err(
+            "Live Learn profile does not match the complete stable microphone capture chain".into(),
+        );
+    }
     let profile_dir = store
         .profile_dir(&profile.profile_id)
         .map_err(|e| e.to_string())?;
-    let ledger = ProfileLedger::open(&profile_dir).map_err(|e| e.to_string())?;
     let inbox = LiveInboxStore::open(&profile_dir).map_err(|e| e.to_string())?;
     Ok(OpenedProfile {
+        device: profile.device,
         profile_id: profile.profile_id,
         chain_revision_id: profile.chain_revision_id,
         profile_dir,
-        ledger,
         inbox,
     })
 }
@@ -146,7 +156,7 @@ pub(super) struct LiveClipWriter {
 impl LiveClipWriter {
     pub(super) fn spawn(profile_dir: PathBuf) -> Self {
         let (job_tx, job_rx) = mpsc::sync_channel::<LiveClipWriteJob>(WRITER_QUEUE_CAP);
-        let (res_tx, res_rx) = mpsc::channel::<LiveClipWriteReceipt>();
+        let (res_tx, res_rx) = mpsc::sync_channel::<LiveClipWriteReceipt>(WRITER_QUEUE_CAP);
         let handle = thread::Builder::new()
             .name("isosyll-live-writer".into())
             .spawn(move || {
@@ -212,10 +222,16 @@ impl LiveClipWriter {
 
     pub(super) fn shutdown(&mut self) -> Vec<LiveClipWriteReceipt> {
         self.tx.take();
+        let mut receipts = Vec::new();
         if let Some(handle) = self.handle.take() {
+            // Keep draining bounded acknowledgments while the accepted job prefix flushes.
+            while let Ok(receipt) = self.rx.recv() {
+                receipts.push(receipt);
+            }
             let _ = handle.join();
         }
-        self.drain_receipts()
+        receipts.extend(self.drain_receipts());
+        receipts
     }
 }
 
@@ -244,22 +260,30 @@ pub struct TeacherModelRow {
 }
 
 pub(super) fn locate_teacher_binary() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            let sibling = parent.join("ultra-teacher");
-            if sibling.is_file() {
-                return Some(sibling);
+    // Synthetic UI tests must never launch a real teacher or access a user's HF environment.
+    #[cfg(test)]
+    {
+        None
+    }
+    #[cfg(not(test))]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                let sibling = parent.join("ultra-teacher");
+                if sibling.is_file() {
+                    return Some(sibling);
+                }
             }
         }
-    }
-    let path_env = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_env) {
-        let candidate = Path::new(&dir).join("ultra-teacher");
-        if candidate.is_file() {
-            return Some(candidate);
+        let path_env = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&path_env) {
+            let candidate = Path::new(&dir).join("ultra-teacher");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
+        None
     }
-    None
 }
 
 /// Spawn `ultra-teacher live-queue --watch` at low CPU priority (`nice -n 10` on Unix).

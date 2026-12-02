@@ -52,6 +52,7 @@ pub struct Segmenter {
     last_tokens_len: usize,
     last_enc_frames: usize,
     last_hyp: String,
+    partial_emitted: bool,
     speech_armed: bool,
     trailing_blank: u64,
     next_id: u64,
@@ -79,6 +80,7 @@ impl Segmenter {
             last_tokens_len: 0,
             last_enc_frames: 0,
             last_hyp: String::new(),
+            partial_emitted: false,
             speech_armed: false,
             trailing_blank: 0,
             next_id: 0,
@@ -92,6 +94,7 @@ impl Segmenter {
         self.last_tokens_len = 0;
         self.last_enc_frames = 0;
         self.speech_armed = false;
+        self.partial_emitted = false;
         self.trailing_blank = 0;
         self.last_hyp.clear();
     }
@@ -99,6 +102,16 @@ impl Segmenter {
     pub(crate) fn set_hangover_ms(&mut self, ms: u32) {
         let clamped = u64::from(ms.clamp(180, 1_500));
         self.hangover_samples = (clamped * DEFAULT_SAMPLE_RATE as u64).div_ceil(1000);
+    }
+
+    /// Actual retained PCM boundary, which diverges from logical segment start
+    /// after idle trimming. Reading this watermark never copies audio or resets ASR.
+    pub(crate) fn retained_start_sample(&self) -> u64 {
+        self.sample_origin
+            + self
+                .sess
+                .total_samples()
+                .saturating_sub(self.sess.buffered_samples() as u64)
     }
 
     fn endpoint(&mut self, out: &mut Vec<SegAction>) -> Result<(), String> {
@@ -152,6 +165,7 @@ impl Segmenter {
             let hyp = self.sess.provisional_text();
             if hyp != self.last_hyp {
                 self.last_hyp.clone_from(&hyp);
+                self.partial_emitted = true;
                 let words = self.sess.live_word_confidences();
                 out.push(SegAction::Partial {
                     id: self.next_id,
@@ -252,6 +266,23 @@ impl Segmenter {
         self.last_visual_range = None;
         self.sample_origin = source_sample;
         Ok(())
+    }
+
+    /// Discard an interrupted open utterance at a hardware disconnect boundary
+    /// and begin a fresh epoch without reloading weights or reusing segment IDs.
+    /// Returns the interrupted segment ID only when a partial was emitted for it.
+    pub(crate) fn abort_open_epoch_at(&mut self, source_sample: u64) -> Option<u64> {
+        let interrupted = self.partial_emitted.then(|| {
+            let id = self.next_id;
+            self.next_id += 1;
+            id
+        });
+        self.sess.reset_all();
+        self.reset_tracking();
+        self.last_push_steps = 0;
+        self.last_visual_range = None;
+        self.sample_origin = source_sample;
+        interrupted
     }
 
     pub(crate) fn speech_armed(&self) -> bool {

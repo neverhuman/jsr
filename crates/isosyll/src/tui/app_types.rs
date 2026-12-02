@@ -35,6 +35,7 @@ pub const MAX_SPECTRUM_ROWS: usize = 240;
 pub enum SourceState {
     Listening,
     Paused,
+    Reconnecting,
     Draining,
     Finished,
     Cancelled,
@@ -46,6 +47,7 @@ impl SourceState {
         match self {
             Self::Listening => "LISTENING",
             Self::Paused => "PAUSED",
+            Self::Reconnecting => "RECONNECTING",
             Self::Draining => "DRAINING",
             Self::Finished => "FINISHED",
             Self::Cancelled => "CANCELLED",

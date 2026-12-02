@@ -104,7 +104,7 @@ pinned-cargo TOOLCHAIN +ARGS:
 
 # Local Mac target override preserves the Linux data-drive configuration.
 mac-tui-build:
-    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_LTO=thin RUSTFLAGS="-C target-cpu=native" ISOSYLL_PGO_ID=none just pinned-cargo 1.95.0 build --locked --release --target aarch64-apple-darwin -p isosyll --bin isosyll
+    env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_LTO=thin RUSTFLAGS="-C target-cpu=native" ISOSYLL_PGO_ID=none ISOSYLL_BUILD_COMMIT="$(git rev-parse --short=12 HEAD)" just pinned-cargo 1.95.0 build --locked --release --target aarch64-apple-darwin -p isosyll --bin isosyll
 
 # `just host-tune tune` uses frozen, hashed DEV selection fixtures; see native-mac-tui.md.
 host-tune *ARGS:
@@ -120,6 +120,13 @@ mac-tui-check:
 # This selects the actual minimum rustc, not merely cargo launching another compiler.
 mac-tui-msrv:
     env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="{{justfile_directory()}}/target" RUSTFLAGS="" just pinned-cargo 1.89.0 check --locked -p isosyll --all-targets
+
+# Explicit setup/transfer stages; see docs/ultra/personal-mac-xbabe3.md.
+mac-personal-install +ARGS:
+    bash ops/personal/mac-install.sh "$@"
+
+personal-remote +ARGS:
+    bash ops/personal/remote.sh "$@"
 
 # Build the IEEE paper: regenerate metrics/figures (paper_data), then pdflatex + bibtex + pdflatex x2.
 # Output docs/paper/paper.pdf (committed). Fails on undefined references or citations, any overfull

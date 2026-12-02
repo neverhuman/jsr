@@ -7,13 +7,16 @@
 //! The command's own stdout goes to stderr. Exit status: the command's, or 2 on a
 //! usage error, 3 if measurement failed.
 
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 fn usage() -> ! {
     eprintln!("usage: ultra-measure [--interval-ms N] [--service-cpus LIST --observer-cpus LIST] -- <cmd> [args...]");
     std::process::exit(2);
 }
 
+#[cfg(target_os = "linux")]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut interval_ms = 50u64;
@@ -76,4 +79,10 @@ fn main() {
             std::process::exit(3);
         }
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("ultra-measure requires Linux process-tree accounting and CPU affinity");
+    std::process::exit(2);
 }

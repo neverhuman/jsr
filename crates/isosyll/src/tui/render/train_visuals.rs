@@ -2,9 +2,9 @@
 #![forbid(unsafe_code)]
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use ultra_personal::RateBucket;
 
@@ -334,116 +334,3 @@ fn draw_collection(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
 #[cfg(test)]
 #[path = "train_visuals_tests.rs"]
 mod tests;
-
-pub(super) fn draw_train_controls(frame: &mut Frame<'_>, area: Rect, hangover_ms: u32, p: Palette) {
-    let line = Line::from(vec![
-        Span::styled(
-            " [u/Bksp]",
-            Style::default().fg(p.magenta).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Undo  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[k/Enter]",
-            Style::default().fg(p.green).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Keep  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[r]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Redo  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[j/→]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Skip  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[f]",
-            Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Rate  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[e]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Bank  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[+/-]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(" Hangover {hangover_ms}ms  "),
-            Style::default().fg(p.muted),
-        ),
-        Span::styled(
-            "[d]",
-            Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Mic  ", Style::default().fg(p.muted)),
-        Span::styled(
-            "[s]",
-            Style::default().fg(p.magenta).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" Scores", Style::default().fg(p.muted)),
-    ]);
-    frame.render_widget(Paragraph::new(line).style(p.text()), area);
-}
-
-pub(super) fn draw_train_profile_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
-    let Some(train) = app.train.as_ref() else {
-        return;
-    };
-    let w = area.width.min(72);
-    let h = area.height.min(14);
-    let rect = Rect {
-        x: area.x + area.width.saturating_sub(w) / 2,
-        y: area.y + area.height.saturating_sub(h) / 2,
-        width: w,
-        height: h,
-    };
-    frame.render_widget(Clear, rect);
-    let prof = train.profile();
-    let mut lines = vec![
-        Line::from(format!("  Profile ID:  {}", prof.profile_id)),
-        Line::from(format!("  Speaker:     {}", prof.speaker_id)),
-        Line::from(format!(
-            "  Microphone:  {} ({} Hz, {}ch, {})",
-            prof.device.device_name,
-            prof.device.sample_rate_hz,
-            prof.device.channels,
-            prof.device.sample_format
-        )),
-        Line::from(format!(
-            "  Device ID:   {}",
-            prof.device.device_id.as_deref().unwrap_or("(default)")
-        )),
-        Line::from(format!("  Chain Rev:   {}", prof.chain_revision_id)),
-        Line::from(format!("  Lock Status: {}", train.match_state().badge())),
-    ];
-    if let Some(sig) = &prof.acoustic {
-        let snr = sig
-            .snr_db
-            .map_or_else(|| "n/a (NC gated)".to_owned(), |v| format!("{v:.1} dB"));
-        lines.push(Line::from(format!(
-            "  Acoustics:   BW {:.1} kHz · Floor {:.1} dBFS · Gate {:.0}% · SNR {snr}",
-            sig.bw_rolloff_hz / 1000.0,
-            sig.noise_floor_dbfs,
-            sig.gate_frac * 100.0
-        )));
-    } else {
-        lines.push(Line::styled(
-            "  Acoustics:   Calibrating over first 5 takes…",
-            Style::default().fg(p.cyan),
-        ));
-    }
-    lines.push(Line::styled(
-        "  Press [d] or [Esc] to close.",
-        Style::default().fg(p.muted),
-    ));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(p.block(" MICROPHONE PROFILE & ACOUSTIC LOCK "))
-            .style(p.text()),
-        rect,
-    );
-}

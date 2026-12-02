@@ -1,13 +1,13 @@
 //! Per-tick housekeeping for the interactive TUI loop (governor, auto-night, tap control, FPS).
 
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use ultra_engine::run_info;
 
-use super::app::{App, TrainUiConfig};
-use super::cadence::UiTimings;
+use super::app::{App, SourceState, TrainUiConfig, UiEvent};
+use super::cadence::{UiTimings, VisualClock};
 use super::input::ui_thread_cpu_ns;
 use super::resource_state::{activity, percentile, sleep_detail};
 use super::scheduler::Scheduler;
@@ -20,6 +20,41 @@ use crate::args::TuiArgs;
 use crate::audio::AudioFormat;
 use crate::monitor::{HistoryLoader, Monitor, ResourceView, ENERGY_SCOPE};
 use crate::sleep::ModelState;
+
+pub(super) fn next_wait(
+    app: &App,
+    schedule: &Scheduler,
+    visual_clock: &VisualClock,
+    elapsed: Duration,
+    deadline: Option<Instant>,
+    now: u64,
+) -> Option<Duration> {
+    let mut wait = schedule.next_wait_ms(now).map(Duration::from_millis);
+    if let Some(sample_wait) = visual_clock.wait(elapsed) {
+        wait = Some(wait.map_or(sample_wait, |render_wait| render_wait.min(sample_wait)));
+    }
+    if let Some(d) = deadline {
+        let left = d.saturating_duration_since(Instant::now());
+        wait = Some(wait.map_or(left, |v| v.min(left)));
+    }
+    // Keep smooth ~8 Hz ticks while undo grace saves, voice prefix holds, choreography, or flash are active.
+    if app
+        .train
+        .as_ref()
+        .is_some_and(|t| !t.pending_saves().is_empty() && app.train_error.is_none())
+        || app.train_scores.open
+        || app.train_scores.is_holding_input()
+        || app.live_learn.is_active()
+        || app.live_learn.is_holding_input()
+        || app.voice.has_pending_prefix()
+        || app.voice_choreo.is_active()
+        || app.snapshot_flash_until_ms.is_some()
+    {
+        let grace_tick = Duration::from_millis(120);
+        wait = Some(wait.map_or(grace_tick, |v| v.min(grace_tick)));
+    }
+    wait
+}
 
 pub(super) fn dispatch_voice_events(
     fired: &[super::voice::VoiceCommandEvent],
@@ -76,6 +111,10 @@ pub(super) fn build_app(args: &TuiArgs, monitor: &Monitor) -> App {
         undo_window_ms: args.undo_window_ms,
         personal_dir: args.personal_dir.clone(),
     };
+    app.train_requested = args.train;
+    if args.train {
+        app.set_view(ViewMode::Train);
+    }
     app.live_learn.cfg = super::live_learn::LiveLearnConfig {
         enabled: args.learn,
         teacher_model: args
@@ -91,35 +130,27 @@ pub(super) fn build_app(args: &TuiArgs, monitor: &Monitor) -> App {
 }
 
 pub(super) fn apply_source_ready(app: &mut App, args: &TuiArgs, format: &AudioFormat, now: u64) {
+    let initial = app.train_device.is_none();
     app.source = format.label.clone();
     app.input_format = format!(
         "{} Hz · {}ch · {}",
         format.sample_rate, format.channels, format.sample_format
     );
-    app.train_device = Some(ultra_personal::DeviceIdentity {
-        os: std::env::consts::OS.to_owned(),
-        backend: if format.is_microphone {
-            "mic".to_owned()
-        } else {
-            "file".to_owned()
-        },
-        device_id: format.device_id.clone(),
-        device_name: format.label.clone(),
-        sample_rate_hz: format.sample_rate,
-        channels: format.channels,
-        sample_format: format.sample_format.clone(),
-        channel_policy: if format.channels == 1 {
-            "mono".to_owned()
-        } else {
-            "downmix".to_owned()
-        },
-    });
-    if args.train {
+    app.train_device = Some(format.device_identity());
+    if app.train_requested {
         app.ensure_train_session(now);
         app.set_view(ViewMode::Train);
     }
-    let auto_learn = args.learn || (format.is_microphone && !args.no_learn && !args.showcase);
+    let auto_learn =
+        initial && (args.learn || (format.is_microphone && !args.no_learn && !args.showcase));
     if auto_learn {
+        match super::live_learn_runtime::source_identity(args, format) {
+            Ok(device) => app.live_learn.source_device = Some(device),
+            Err(error) => {
+                app.set_toast(format!("Live Learn source refused: {error}"));
+                return;
+            }
+        }
         let msg = app.live_learn.set_enabled(
             true,
             &app.train_cfg,
@@ -129,6 +160,75 @@ pub(super) fn apply_source_ready(app: &mut App, args: &TuiArgs, format: &AudioFo
         );
         app.set_toast(msg);
     }
+}
+
+pub(super) fn apply_input_disconnected(app: &mut App, reason: &str) {
+    if let Some(train) = app.train.as_mut() {
+        train.invalidate_contexts();
+    }
+    app.apply(UiEvent::State(SourceState::Reconnecting));
+    app.apply(UiEvent::Warning(format!(
+        "{reason} · waiting to reconnect…"
+    )));
+    app.set_toast("Microphone disconnected · reconnecting… (p retry, q quit)");
+}
+
+pub(super) fn apply_input_reconnected(
+    app: &mut App,
+    format: &AudioFormat,
+    identity_changed: bool,
+    paused: bool,
+    now: u64,
+) {
+    app.source = format.label.clone();
+    app.input_format = format!(
+        "{} Hz · {}ch · {}",
+        format.sample_rate, format.channels, format.sample_format
+    );
+    if !identity_changed {
+        app.train_device = Some(format.device_identity());
+        app.train_device_changed = None;
+        app.apply(UiEvent::Warning(String::new()));
+        app.set_toast(format!("Microphone reconnected · {}", format.label));
+    } else {
+        if let Some(train) = app.train.as_mut() {
+            if let Err(error) = train.flush_pending(now) {
+                app.pause_training(format!(
+                    "Pending take was not saved before mic switch: {error}"
+                ));
+            } else {
+                app.train = None;
+                app.train_requested = false;
+            }
+        } else {
+            app.train_requested = false;
+        }
+        let notice = format!(
+            "Microphone switched to {} ({} Hz) · Live Learn/Train paused; restart to collect for this mic",
+            format.label, format.sample_rate
+        );
+        app.train_device_changed = Some(notice.clone());
+        if app.view == ViewMode::Train {
+            app.set_view(ViewMode::Cockpit);
+        }
+        if app.live_learn.is_active() {
+            let _ = app.live_learn.set_enabled(
+                false,
+                &app.train_cfg,
+                app.train_device.as_ref(),
+                &app.source,
+                now,
+            );
+        }
+        app.train_device = Some(format.device_identity());
+        app.apply(UiEvent::Warning(notice.clone()));
+        app.set_toast(notice);
+    }
+    app.apply(UiEvent::State(if paused {
+        SourceState::Paused
+    } else {
+        SourceState::Listening
+    }));
 }
 
 pub(super) struct LoopHousekeeping {
@@ -165,8 +265,9 @@ impl LoopHousekeeping {
         history: &HistoryLoader,
         terminal: &mut TerminalGuard,
         tap_ctrl: &TapControl,
-        control_tx: &crossbeam_channel::Sender<Control>,
+        _control_tx: &crossbeam_channel::Sender<Control>,
         ui_timings: &UiTimings,
+        quitting: bool,
     ) -> u64 {
         // Adaptive governor 500 ms observation tick.
         if now.saturating_sub(self.gov_window_ms) >= 500 {
@@ -226,18 +327,44 @@ impl LoopHousekeeping {
         tap_ctrl
             .attn_layer
             .store(app.attn_layer.min(255) as u8, Ordering::Relaxed);
-        let train_on = app.view == ViewMode::Train && app.train.is_some();
+        let train_on = app.view == ViewMode::Train
+            && app.training_enabled()
+            && !quitting
+            && app.state != SourceState::Reconnecting
+            && !app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input();
+        if !train_on
+            && !quitting
+            && !app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input()
+        {
+            if let Ok(mut bridge) = tap_ctrl.training.lock() {
+                bridge.request(None);
+            }
+        }
         tap_ctrl.train_active.store(train_on, Ordering::Relaxed);
         tap_ctrl
-            .live_learn_active
-            .store(app.live_learn.is_active() && !train_on, Ordering::Relaxed);
+            .train_view
+            .store(app.view == ViewMode::Train, Ordering::Release);
+        tap_ctrl.live_learn_active.store(
+            app.live_learn.is_active()
+                && app.view != ViewMode::Train
+                && !train_on
+                && !quitting
+                && app.state != SourceState::Reconnecting
+                && !app.train_scores.is_holding_input()
+                && !app.live_learn.is_holding_input(),
+            Ordering::Relaxed,
+        );
         let want_hangover = if let Some(t) = app.train.as_ref().filter(|_| train_on) {
             t.hangover_ms()
         } else {
             600
         };
         tap_ctrl.hangover_ms.store(want_hangover, Ordering::Relaxed);
-        let voice_armed = app.voice.is_enabled();
+        let voice_armed = app.voice.is_enabled()
+            && !app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input();
         let macro_fp = app.voice.macros.lexical_fingerprint();
         if voice_armed != self.last_voice_armed || (voice_armed && macro_fp != self.last_macro_fp) {
             self.last_voice_armed = voice_armed;
@@ -252,16 +379,6 @@ impl LoopHousekeeping {
             }
             tap_ctrl.voice_lex_epoch.fetch_add(1, Ordering::Release);
         }
-        if let Some(train) = app.train.as_mut() {
-            match train.tick_commits(now) {
-                Ok(committed) if !committed.is_empty() => schedule.mark_input_dirty(),
-                Ok(_) => {}
-                Err(e) => {
-                    app.set_toast(format!("Self-Train save error: {e}"));
-                    schedule.mark_input_dirty();
-                }
-            }
-        }
         // Auto-close `[s]` Recordings Review if user navigated away from `F7 Train`.
         if app.train_scores.open && app.view != ViewMode::Train {
             app.train_scores.close_view(now, None);
@@ -270,12 +387,15 @@ impl LoopHousekeeping {
         if scores_dirty {
             schedule.mark_input_dirty();
         }
-        if let Some(paused) = pause_cmd {
-            let _ = control_tx.try_send(Control::Pause(paused));
-        }
-        let ll_out = app
-            .live_learn
-            .tick(app.sleep.state != ModelState::Sleeping, now);
+        debug_assert!(
+            pause_cmd.is_none(),
+            "review must use acknowledged park/resume"
+        );
+        let ll_out = app.live_learn.tick_with_session(
+            app.sleep.state != ModelState::Sleeping,
+            now,
+            app.train.as_mut(),
+        );
         if ll_out.dirty {
             app.transcript_epoch = app.transcript_epoch.wrapping_add(1);
             schedule.mark_input_dirty();
@@ -283,19 +403,27 @@ impl LoopHousekeeping {
         if let Some(msg) = ll_out.toast {
             app.set_toast(msg);
         }
-        if let Some(paused) = ll_out.pause_mic {
-            let _ = control_tx.try_send(Control::Pause(paused));
-        }
+        debug_assert!(
+            ll_out.pause_mic.is_none(),
+            "snippet playback requires acknowledged park/resume"
+        );
         let want_mouse = app.view == ViewMode::Train && app.train_scores.open;
         if want_mouse != self.last_mouse_capture {
             self.last_mouse_capture = want_mouse;
             terminal.set_mouse_capture(want_mouse);
         }
-        if let Some(ev) = app.voice.on_tick(now) {
+        if let Some(ev) = (!app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input())
+        .then(|| app.voice.on_tick(now))
+        .flatten()
+        {
             voice_exec::execute_voice_event(&ev, app, schedule, history, terminal);
             schedule.mark_input_dirty();
         }
-        if voice_exec::tick_choreography(app, now) {
+        if !app.train_scores.is_holding_input()
+            && !app.live_learn.is_holding_input()
+            && voice_exec::tick_choreography(app, now)
+        {
             schedule.mark_input_dirty();
         }
         if app.snapshot_flash_until_ms.is_some_and(|until| now > until) {
@@ -394,4 +522,89 @@ pub(super) fn complete_diagnostic_json(
         "chunk_p95_ms": percentile(&stats.chunk_ms, 0.95),
         "chunk_p99_ms": percentile(&stats.chunk_ms, 0.99),
     })
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+    use crate::tui::scheduler::PowerMode;
+
+    fn sample_app() -> App {
+        App::new(
+            "Bose NC 700 HP".into(),
+            "48000 Hz · 1ch · f32".into(),
+            "Baseline".into(),
+            "test".into(),
+            PowerMode::Auto,
+            false,
+        )
+    }
+
+    fn mic(id: &str, name: &str, rate: u32) -> AudioFormat {
+        AudioFormat {
+            label: name.into(),
+            sample_rate: rate,
+            channels: 1,
+            sample_format: "f32".into(),
+            is_microphone: true,
+            device_id: Some(id.into()),
+        }
+    }
+
+    #[test]
+    fn disconnect_and_same_mic_reconnect_restores_listening_and_clears_warning() {
+        let mut app = sample_app();
+        let bose = mic("coreaudio:bose", "Bose NC 700 HP", 48_000);
+        app.train_device = Some(bose.device_identity());
+
+        apply_input_disconnected(&mut app, "microphone disconnected");
+        assert_eq!(app.state, SourceState::Reconnecting);
+        assert!(app.warning.contains("waiting to reconnect"));
+
+        apply_input_reconnected(&mut app, &bose, false, false, 1_000);
+        assert_eq!(app.state, SourceState::Listening);
+        assert!(app.warning.is_empty());
+        assert!(app.train_device_changed.is_none());
+        assert_eq!(app.source, "Bose NC 700 HP");
+    }
+
+    #[test]
+    fn reconnect_on_changed_mic_keeps_dictation_alive_guards_training_and_allows_clean_quit() {
+        let mut app = sample_app();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canonical tempdir");
+        let bose = mic("coreaudio:bose", "Bose NC 700 HP", 48_000);
+        let builtin = mic("coreaudio:builtin", "MacBook Pro Microphone", 48_000);
+        app.train_cfg.personal_dir = Some(root);
+        app.train_device = Some(bose.device_identity());
+        app.ensure_train_session(10);
+        app.set_view(ViewMode::Train);
+        assert!(app.train.is_some());
+
+        apply_input_disconnected(&mut app, "microphone disconnected");
+        apply_input_reconnected(&mut app, &builtin, true, false, 20);
+
+        assert_eq!(app.state, SourceState::Listening);
+        assert_eq!(app.view, ViewMode::Cockpit);
+        assert_eq!(app.source, "MacBook Pro Microphone");
+        assert!(app.train.is_none());
+        assert!(!app.train_requested);
+        assert!(app.train_error.is_none());
+        assert!(app.train_device_changed.is_some());
+        assert!(app.warning.contains("MacBook Pro Microphone"));
+
+        // Attempting to re-arm Train on the switched device refuses without setting a fatal error.
+        app.ensure_train_session(30);
+        assert!(app.train.is_none());
+        assert!(app.train_error.is_none());
+
+        // Clean quit still succeeds (no false storage failure).
+        assert!(app.finish_training(40).is_ok());
+
+        // Returning to the original device clears the device-change guard.
+        apply_input_reconnected(&mut app, &bose, false, true, 50);
+        assert_eq!(app.state, SourceState::Paused);
+        assert!(app.train_device_changed.is_none());
+        assert!(app.warning.is_empty());
+    }
 }

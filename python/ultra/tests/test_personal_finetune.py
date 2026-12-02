@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import sys
 import wave
@@ -17,6 +18,7 @@ if _ULTRA_DIR not in sys.path:
 from personal.dataset import (  # noqa: E402
     DurationReplaySampler,
     PersonalUtterance,
+    read_wav_pcm16_mono,
     select_utterances_for_rate,
     speed_perturb_pcm,
 )
@@ -195,6 +197,7 @@ def test_end_to_end_finetune_frozen_invariance_wise_ft_and_native_ema_export(tmp
             max_batch=2,
             device="cpu",
         )
+        progress = []
         summary = finetune_personal(
             base_ckpt,
             sampler,
@@ -203,8 +206,13 @@ def test_end_to_end_finetune_frozen_invariance_wise_ft_and_native_ema_export(tmp
             out_ckpt,
             cfg,
             wise_alphas=(0.5,),
+            progress=progress.append,
         )
         assert summary["steps"] == 3
+        assert [row["step"] for row in progress] == [1, 2, 3]
+        assert all(row["steps"] == 3 and row["device"] == "cpu" and np.isfinite(row["loss"])
+                   for row in progress)
+        assert progress[-1]["elapsed_sec"] >= progress[0]["elapsed_sec"] >= 0
         assert os.path.isfile(out_ckpt)
         assert "a050" in summary["wise_checkpoints"]
 
@@ -228,3 +236,104 @@ def test_end_to_end_finetune_frozen_invariance_wise_ft_and_native_ema_export(tmp
     enforce_frozen_eval(m)
     assert not m.predictor.training
     assert m.joiner.training
+
+
+def test_seed_reproduces_lora_and_records_actual_batch_and_replay_policy(tmp_path):
+    model = ASRModel(PRESETS["TINY"])
+    base = str(tmp_path / "base.pt")
+    torch.save({"model": model.state_dict(), "model_config": model.cfg.to_dict()}, base)
+    wav = str(tmp_path / "u.wav")
+    _write_test_wav(wav, 0.4)
+    utterances = [PersonalUtterance("u1", wav, "short read", "train", "normal", 0.4, 0.4)]
+    outputs = []
+    for run in range(2):
+        torch.manual_seed(500 + run)
+        sampler = DurationReplaySampler(utterances, seed=900 + run)
+        cfg = PersonalTrainConfig(mode="lora", steps=1, warmup_steps=1, seed=7,
+                                  max_batch=1, batch_sec=1.0, device="cpu")
+        output = str(tmp_path / f"tuned{run}.pt")
+        summary = finetune_personal(base, sampler, lambda _: [1, 2], lambda _: [1, 2], output, cfg)
+        assert summary["seed"] == 7 and summary["max_batch"] == 1
+        assert summary["requested_personal_share"] == 1.0 and summary["replay_utterances"] == 0
+        assert os.stat(output).st_mode & 0o777 == 0o600
+        outputs.append(torch.load(output, map_location="cpu", weights_only=False))
+    for source in ("model", "ema"):
+        assert outputs[0][source].keys() == outputs[1][source].keys()
+        assert all(torch.equal(value, outputs[1][source][name]) for name, value in outputs[0][source].items())
+    assert all(torch.equal(value, outputs[0]["model"]["predictor." + name])
+               for name, value in model.predictor.state_dict().items())
+
+
+@pytest.mark.parametrize("fault", ("blank_token", "long_utterance"))
+def test_bad_training_inputs_stop_before_optimizer(tmp_path, monkeypatch, fault):
+    model = ASRModel(PRESETS["TINY"])
+    base = str(tmp_path / "base.pt")
+    torch.save({"model": model.state_dict(), "model_config": model.cfg.to_dict()}, base)
+    wav = str(tmp_path / "u.wav")
+    _write_test_wav(wav, 0.4)
+    sampler = DurationReplaySampler([PersonalUtterance("u1", wav, "short read", "train", "normal", 0.4, 0.4)])
+    cfg = PersonalTrainConfig(steps=1, max_utterance_sec=0.1 if fault == "long_utterance" else 1.0)
+    monkeypatch.setattr(torch.optim, "AdamW", lambda *args, **kwargs: pytest.fail("invalid input reached optimizer"))
+    with pytest.raises(ValueError):
+        finetune_personal(base, sampler, lambda _: [0] if fault == "blank_token" else [1],
+                          lambda _: [1], str(tmp_path / "never.pt"), cfg)
+    assert not (tmp_path / "never.pt").exists()
+
+
+@pytest.mark.parametrize("mutation", ("after_snapshot_admission", "after_training_admission"))
+def test_changed_admitted_pcm_stops_before_optimizer_use(tmp_path, monkeypatch, mutation):
+    """An unchanged manifest cannot certify a WAV replaced after admission."""
+    model = ASRModel(PRESETS["TINY"])
+    base = str(tmp_path / "base.pt")
+    torch.save({"model": model.state_dict(), "model_config": model.cfg.to_dict()}, base)
+    audio = str(tmp_path / "admitted.wav")
+    _write_test_wav(audio, 0.4, 260.0)
+    with wave.open(audio, "rb") as stream:
+        expected = hashlib.sha256(stream.readframes(stream.getnframes())).hexdigest()
+    admitted = PersonalUtterance("admitted", audio, "short read", "train", "normal", 0.4, 0.4,
+                                audio_sha256=expected)
+    original = read_wav_pcm16_mono(audio, expected_pcm_sha256=expected)
+    assert original.size == 6400
+    sampler = DurationReplaySampler([admitted], batch_sec=1.0, max_batch=1)
+    cfg = PersonalTrainConfig(mode="light", steps=1, max_batch=1, batch_sec=1.0, device="cpu")
+    if mutation == "after_snapshot_admission":
+        _write_test_wav(audio, 0.4, 390.0)  # same duration/format; different owned PCM
+        monkeypatch.setattr(torch.optim, "AdamW", lambda *a, **k: pytest.fail("changed PCM reached optimizer"))
+    else:
+        next_batch = sampler.next_batch
+
+        def changed_batch():
+            _write_test_wav(audio, 0.4, 390.0)
+            return next_batch()
+
+        sampler.next_batch = changed_batch
+
+        class UnusedOptimizer:
+            def __init__(self, groups, **kwargs):
+                self.param_groups = groups
+
+            def zero_grad(self, **kwargs):
+                pytest.fail("changed batch reached optimizer zero_grad")
+
+            def step(self):
+                pytest.fail("changed batch reached optimizer step")
+
+        monkeypatch.setattr(torch.optim, "AdamW", UnusedOptimizer)
+    output = tmp_path / "never.pt"
+    with pytest.raises(ValueError, match="admitted PCM SHA256 mismatch"):
+        finetune_personal(base, sampler, lambda _: [1], lambda _: [1], str(output), cfg)
+    assert not output.exists()
+    assert not list(tmp_path.glob("never*")), "no candidate or summary may be published"
+
+
+def test_verified_read_owns_exact_pcm_before_later_file_mutation(tmp_path):
+    audio = str(tmp_path / "owned.wav")
+    _write_test_wav(audio, 0.4, 260.0)
+    with wave.open(audio, "rb") as stream:
+        raw = stream.readframes(stream.getnframes())
+    expected = hashlib.sha256(raw).hexdigest()
+    owned = read_wav_pcm16_mono(audio, expected_pcm_sha256=expected)
+    _write_test_wav(audio, 0.4, 390.0)
+    assert np.array_equal(owned, np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0)
+    with pytest.raises(ValueError, match="admitted PCM SHA256 mismatch"):
+        read_wav_pcm16_mono(audio, expected_pcm_sha256=expected)

@@ -540,6 +540,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "ultra-engine",
+ "ultra-eval",
  "ultra-frontend",
  "ultra-gate",
  "ultra-personal",

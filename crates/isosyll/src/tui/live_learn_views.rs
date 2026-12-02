@@ -153,11 +153,6 @@ impl LiveLearnState {
 
     pub(super) fn refresh_views(&mut self) {
         self.sync_required_teachers();
-        if let Some(ledger) = self.ledger.as_ref() {
-            if let Ok(mat) = ledger.materialize() {
-                self.profile_train_count = mat.captures.len();
-            }
-        }
         let Some(inbox) = self.inbox.as_ref() else {
             return;
         };

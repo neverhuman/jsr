@@ -16,6 +16,9 @@ use super::{
     LiveTeacherScore, LIVE_INBOX_FILE, LIVE_SCORES_FILE,
 };
 
+#[path = "live_inbox_actions.rs"]
+mod actions;
+
 /// Per-profile Live Learn store synchronizing `live_inbox.jsonl` and `live_teacher_scores.jsonl`.
 #[derive(Debug, Clone)]
 pub struct LiveInboxStore {
@@ -26,6 +29,7 @@ pub struct LiveInboxStore {
     decisions: BTreeMap<String, (LiveClipDecision, String, Option<String>)>,
     scores_by_clip: BTreeMap<String, Vec<LiveTeacherScore>>,
     auto_phrase_counts: BTreeMap<String, usize>,
+    reconcile_cursor: usize,
 }
 
 impl LiveInboxStore {
@@ -39,6 +43,7 @@ impl LiveInboxStore {
             decisions: BTreeMap::new(),
             scores_by_clip: BTreeMap::new(),
             auto_phrase_counts: BTreeMap::new(),
+            reconcile_cursor: 0,
         };
         store.reload_all()?;
         Ok(store)
@@ -225,20 +230,54 @@ impl LiveInboxStore {
         cfg: &AgreementConfig,
         now_ms: u64,
     ) -> Result<(Vec<String>, Vec<String>), String> {
+        self.reconcile_scores_limited(
+            ledger,
+            session_id,
+            profile_id,
+            chain_revision_id,
+            cfg,
+            now_ms,
+            usize::MAX,
+        )
+    }
+
+    /// Examine at most `limit` captures, retaining a cursor across skipped/unscored items.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reconcile_scores_limited(
+        &mut self,
+        ledger: &mut ProfileLedger,
+        session_id: &str,
+        profile_id: &str,
+        chain_revision_id: &str,
+        cfg: &AgreementConfig,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
         self.reload_scores().map_err(|e| e.to_string())?;
         let held_out_grams = io_store::collect_held_out_six_grams(ledger)?;
         let mut auto_admitted = Vec::new();
         let mut flagged = Vec::new();
 
-        let pending_caps: Vec<LiveClipCapture> = self
-            .captures
-            .iter()
-            .filter(|c| !self.decisions.contains_key(&c.clip_id))
-            .cloned()
+        let total = self.captures.len();
+        if total == 0 || limit == 0 {
+            return Ok((auto_admitted, flagged));
+        }
+        let start = self.reconcile_cursor % total;
+        let pending_caps: Vec<_> = (0..limit.min(total))
+            .map(|offset| {
+                let index = (start + offset) % total;
+                (index, self.captures[index].clone())
+            })
             .collect();
-
-        for cap in pending_caps {
+        for (index, cap) in pending_caps {
+            self.reconcile_cursor = index; // Failed mutations are retried at the same item.
+            let next = (index + 1) % total;
+            if self.decisions.contains_key(&cap.clip_id) {
+                self.reconcile_cursor = next;
+                continue;
+            }
             let Some(scores) = self.scores_by_clip.get(&cap.clip_id).cloned() else {
+                self.reconcile_cursor = next;
                 continue;
             };
             let matching: Vec<LiveTeacherScore> = scores
@@ -246,6 +285,7 @@ impl LiveInboxStore {
                 .filter(|s| s.audio_sha256 == cap.audio_sha256)
                 .collect();
             if matching.len() < cfg.required_teachers.max(1) {
+                self.reconcile_cursor = next;
                 continue;
             }
             let norm = normalise_text(&cap.fast_text);
@@ -285,7 +325,6 @@ impl LiveInboxStore {
                     if dec == LiveClipDecision::AutoAdmitted {
                         auto_admitted.push(cap.clip_id.clone());
                     }
-                    io_store::remove_live_wav(&self.profile_dir, &cap.audio_relpath);
                 }
                 AgreementOutcome::SkipNoise { .. } => {
                     self.record_decision(
@@ -297,12 +336,12 @@ impl LiveInboxStore {
                         now_ms,
                     )
                     .map_err(|e| e.to_string())?;
-                    io_store::remove_live_wav(&self.profile_dir, &cap.audio_relpath);
                 }
                 AgreementOutcome::FlaggedDiff { .. } => {
                     flagged.push(cap.clip_id.clone());
                 }
             }
+            self.reconcile_cursor = next;
         }
         Ok((auto_admitted, flagged))
     }
@@ -361,97 +400,6 @@ impl LiveInboxStore {
         self.record_decision(&cap, decision, trimmed, utt_id, decided_by, now_ms)
             .map_err(|e| e.to_string())?;
         Ok(rec)
-    }
-
-    pub fn discard_clip(
-        &mut self,
-        clip_id: &str,
-        decided_by: DecidedBy,
-        now_ms: u64,
-    ) -> Result<(), String> {
-        let cap = self.find_capture(clip_id)?;
-        self.record_decision(
-            &cap,
-            LiveClipDecision::Discarded,
-            "",
-            None,
-            decided_by,
-            now_ms,
-        )
-        .map_err(|e| e.to_string())
-    }
-
-    /// Reopen a decided clip: tombstones any ledger record and logs `Reopened`.
-    pub fn reopen_clip(
-        &mut self,
-        ledger: &mut ProfileLedger,
-        clip_id: &str,
-        now_ms: u64,
-    ) -> Result<(), String> {
-        let (dec, prev_txt, utt_id) = self
-            .decisions
-            .get(clip_id)
-            .cloned()
-            .ok_or_else(|| format!("clip '{clip_id}' has no decision to undo"))?;
-        if let Some(uid) = utt_id {
-            ledger
-                .append_undo(&uid, &format!("live_{clip_id}"), "live_diff_undo", now_ms)
-                .map_err(|e| e.to_string())?;
-        }
-        let ev = LiveInboxEvent::Reopened {
-            clip_id: clip_id.to_owned(),
-            at_ms: now_ms,
-        };
-        io_store::append_inbox_event(&self.inbox_path, ev).map_err(|e| e.to_string())?;
-        self.decisions.remove(clip_id);
-        if dec == LiveClipDecision::AutoAdmitted {
-            if let Some(c) = self.auto_phrase_counts.get_mut(&normalise_text(&prev_txt)) {
-                *c = c.saturating_sub(1);
-            }
-        }
-        Ok(())
-    }
-
-    pub fn prune_decided_wavs(&self, keep_clip_id: Option<&str>) {
-        for cap in &self.captures {
-            if self.decisions.contains_key(&cap.clip_id) && keep_clip_id != Some(&cap.clip_id) {
-                io_store::remove_live_wav(&self.profile_dir, &cap.audio_relpath);
-            }
-        }
-    }
-
-    fn record_decision(
-        &mut self,
-        cap: &LiveClipCapture,
-        decision: LiveClipDecision,
-        admitted_text: &str,
-        admitted_utt_id: Option<String>,
-        decided_by: DecidedBy,
-        at_ms: u64,
-    ) -> io::Result<()> {
-        io_store::append_inbox_event(
-            &self.inbox_path,
-            LiveInboxEvent::Decision {
-                clip_id: cap.clip_id.clone(),
-                audio_sha256: cap.audio_sha256.clone(),
-                decision,
-                admitted_text: admitted_text.to_owned(),
-                admitted_utt_id: admitted_utt_id.clone(),
-                decided_by,
-                at_ms,
-            },
-        )?;
-        if decision == LiveClipDecision::AutoAdmitted {
-            *self
-                .auto_phrase_counts
-                .entry(normalise_text(admitted_text))
-                .or_insert(0) += 1;
-        }
-        self.decisions.insert(
-            cap.clip_id.clone(),
-            (decision, admitted_text.to_owned(), admitted_utt_id),
-        );
-        Ok(())
     }
 
     pub fn summaries(&self, cfg: &AgreementConfig) -> Vec<LiveClipSummary> {

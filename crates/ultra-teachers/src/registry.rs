@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::TeacherError;
 
-/// Default data-drive root for all downloaded teacher weights (never root `/`, never git).
+/// Preferred models root when the xbabe3 external data drive is available.
 pub const DEFAULT_MODELS_DIR: &str = "/mnt/xbabe3-external/jsr/teacher-models";
 
 /// Open-weight model architecture family.
@@ -286,77 +286,164 @@ pub fn lookup_model(name: &str) -> Result<&'static TeacherModelSpec, TeacherErro
     )))
 }
 
-/// Default per-user local teacher models directory right beside `~/.local/share/isosyll/model`.
+/// Common per-user cache beside Isosyll's base `model/` directory.
+/// XDG_DATA_HOME and HOME must be absolute; missing values never select the checkout.
 pub fn default_user_models_dir() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed)
-                .join("isosyll")
-                .join("teacher-models");
-        }
+    user_models_dir_from_values(
+        std::env::var_os("XDG_DATA_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+fn user_models_dir_from_values(
+    data_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> PathBuf {
+    if let Some(root) = data_home
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+    {
+        return root.join("isosyll/teacher-models");
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let trimmed = home.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed)
-                .join(".local")
-                .join("share")
-                .join("isosyll")
-                .join("teacher-models");
-        }
+    if let Some(root) = home.map(PathBuf::from).filter(|root| root.is_absolute()) {
+        return root.join(".local/share/isosyll/teacher-models");
     }
     PathBuf::from(DEFAULT_MODELS_DIR)
 }
 
-/// Resolve the primary local teacher models root directory:
-/// `--models-dir` > `JSR_TEACHER_MODELS_DIR` > mounted `/mnt/xbabe3-external` data drive >
-/// `~/.local/share/isosyll/teacher-models` (same parent folder as Isosyll's base `model/`).
+/// Primary root: explicit option, JSR_TEACHER_MODELS_DIR, mounted xbabe3 drive,
+/// then the common XDG/HOME per-user root on every host, including macOS.
 pub fn resolve_models_dir(override_dir: Option<&PathBuf>) -> PathBuf {
-    if let Some(p) = override_dir {
-        return p.clone();
+    models_dir_from_values(
+        override_dir,
+        std::env::var("JSR_TEACHER_MODELS_DIR").ok().as_deref(),
+        std::env::var_os("XDG_DATA_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        Path::new(DEFAULT_MODELS_DIR).is_dir() || Path::new("/mnt/xbabe3-external").is_dir(),
+    )
+}
+
+fn models_dir_from_values(
+    override_dir: Option<&PathBuf>,
+    environment: Option<&str>,
+    data_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    external_available: bool,
+) -> PathBuf {
+    if let Some(path) = override_dir {
+        return path.clone();
     }
-    if let Ok(env) = std::env::var("JSR_TEACHER_MODELS_DIR") {
-        let trimmed = env.trim();
+    if let Some(value) = environment {
+        let trimmed = value.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
         }
     }
-    let ext = PathBuf::from(DEFAULT_MODELS_DIR);
-    if ext.is_dir() || Path::new("/mnt/xbabe3-external").is_dir() {
-        return ext;
+    if external_available {
+        return PathBuf::from(DEFAULT_MODELS_DIR);
     }
-    default_user_models_dir()
+    user_models_dir_from_values(data_home, home)
 }
 
-/// Ordered deduplicated list of local directories searched when locating downloaded teacher models.
-/// When `override_dir` is explicitly provided, searches ONLY that directory.
+/// Ordered local discovery: primary, common user cache, legacy Mac cache, external cache.
+/// An explicit --models-dir isolates discovery to that directory. No cache is moved.
 pub fn search_models_dirs(override_dir: Option<&PathBuf>) -> Vec<PathBuf> {
-    if let Some(p) = override_dir {
-        return vec![p.clone()];
+    if let Some(path) = override_dir {
+        return vec![path.clone()];
     }
-    let mut dirs = vec![resolve_models_dir(None)];
-    let mut push_unique = |p: PathBuf| {
-        if !dirs.contains(&p) {
-            dirs.push(p);
+    search_dirs_from_values(
+        resolve_models_dir(None),
+        default_user_models_dir(),
+        std::env::var_os("HOME").as_deref(),
+        Path::new(DEFAULT_MODELS_DIR).is_dir(),
+    )
+}
+
+fn search_dirs_from_values(
+    primary: PathBuf,
+    user: PathBuf,
+    home: Option<&std::ffi::OsStr>,
+    external_available: bool,
+) -> Vec<PathBuf> {
+    let legacy = home
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .map(|root| root.join("Library/Application Support/isosyll/teacher-models"));
+    let external = external_available.then(|| PathBuf::from(DEFAULT_MODELS_DIR));
+    let mut dirs = Vec::new();
+    for path in [Some(primary), Some(user), legacy, external]
+        .into_iter()
+        .flatten()
+    {
+        if !dirs.contains(&path) {
+            dirs.push(path);
         }
-    };
-    push_unique(default_user_models_dir());
-    if let Ok(home) = std::env::var("HOME") {
-        let trimmed = home.trim();
-        if !trimmed.is_empty() {
-            push_unique(
-                PathBuf::from(trimmed)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("isosyll")
-                    .join("teacher-models"),
+    }
+    dirs
+}
+
+#[cfg(test)]
+mod directory_tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn overrides_keep_precedence_with_or_without_external_storage() {
+        let explicit = PathBuf::from("/private/explicit teachers");
+        for external in [false, true] {
+            assert_eq!(
+                models_dir_from_values(Some(&explicit), Some("/environment"), None, None, external),
+                explicit
+            );
+            assert_eq!(
+                models_dir_from_values(None, Some(" /environment "), None, None, external),
+                PathBuf::from("/environment")
+            );
+        }
+        assert_eq!(search_models_dirs(Some(&explicit)), vec![explicit]);
+    }
+
+    #[test]
+    fn common_defaults_use_xdg_then_home_and_prefer_the_mounted_drive() {
+        let home = Some(OsStr::new("/Users/speaker"));
+        let xdg = Some(OsStr::new("/private/user data"));
+        assert_eq!(
+            models_dir_from_values(None, Some("  "), None, home, false),
+            PathBuf::from("/Users/speaker/.local/share/isosyll/teacher-models")
+        );
+        assert_eq!(
+            models_dir_from_values(None, None, xdg, home, false),
+            PathBuf::from("/private/user data/isosyll/teacher-models")
+        );
+        assert_eq!(
+            models_dir_from_values(None, None, xdg, home, true),
+            PathBuf::from(DEFAULT_MODELS_DIR)
+        );
+        assert_eq!(
+            user_models_dir_from_values(Some(OsStr::new("relative")), home),
+            PathBuf::from("/Users/speaker/.local/share/isosyll/teacher-models")
+        );
+        for home in [None, Some(OsStr::new("relative"))] {
+            assert_eq!(
+                user_models_dir_from_values(None, home),
+                PathBuf::from(DEFAULT_MODELS_DIR)
             );
         }
     }
-    let ext = PathBuf::from(DEFAULT_MODELS_DIR);
-    if ext.is_dir() {
-        push_unique(ext);
+
+    #[test]
+    fn discovery_retains_legacy_mac_cache_and_deduplicates_primary() {
+        let common = PathBuf::from("/Users/speaker/.local/share/isosyll/teacher-models");
+        let legacy =
+            PathBuf::from("/Users/speaker/Library/Application Support/isosyll/teacher-models");
+        let home = Some(OsStr::new("/Users/speaker"));
+        assert_eq!(
+            search_dirs_from_values(common.clone(), common.clone(), home, false),
+            vec![common.clone(), legacy.clone()]
+        );
+        assert_eq!(
+            search_dirs_from_values(legacy.clone(), common.clone(), home, true),
+            vec![legacy, common, PathBuf::from(DEFAULT_MODELS_DIR)]
+        );
     }
-    dirs
 }

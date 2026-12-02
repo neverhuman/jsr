@@ -122,14 +122,18 @@ fn enforces_anti_dominance_noise_skip_and_held_out_anti_leakage() {
     let mut ledger = ProfileLedger::open(tmp.path()).unwrap();
 
     // Seed a Dev prompt in ledger to verify live speech matching its 6-gram never leaks into Train.
-    let mut dev_prompt = PromptItem::new(
-        PromptTier::CorePhonetic,
-        "builtin",
-        "Bright clouds drifted past the quiet harbor before sunrise.",
-        "Bright clouds drifted past the quiet harbor before sunrise.",
-        Some("dev_fam"),
-    );
-    dev_prompt.split = DataSplit::Dev;
+    let dev_prompt = (0..1024)
+        .map(|index| {
+            PromptItem::new(
+                PromptTier::CorePhonetic,
+                "builtin",
+                "Bright clouds drifted past the quiet harbor before sunrise.",
+                "Bright clouds drifted past the quiet harbor before sunrise.",
+                Some(&format!("dev_fam_{index}")),
+            )
+        })
+        .find(|prompt| prompt.split == DataSplit::Dev)
+        .unwrap();
     let dev_pcm = synthetic_pcm(2.5);
     let pending = PendingSave {
         attempt_id: 1,
@@ -250,7 +254,9 @@ fn rejects_tampered_live_wav_before_ledger_commit() {
         .unwrap()
         .unwrap();
     // Overwrite WAV with different samples.
-    let tampered = synthetic_pcm(1.9);
+    // Preserve the valid format and length so this specifically exercises PCM identity.
+    let mut tampered = pcm.clone();
+    tampered[0] ^= 1;
     ultra_frontend::write_wav_pcm16(
         &tmp.path().join(&cap.audio_relpath),
         crate::rate::SAMPLE_RATE_HZ,
@@ -270,7 +276,8 @@ fn rejects_tampered_live_wav_before_ledger_commit() {
             2_000,
         )
         .unwrap_err();
-    assert!(err.contains("SHA mismatch"));
+    assert!(err.contains("decoded PCM hash mismatch"), "{err}");
+    assert!(ledger.materialize().unwrap().captures.is_empty());
 }
 
 #[test]
@@ -333,86 +340,6 @@ fn reopen_clip_undoes_ledger_commit_and_restores_flagged_diff_across_reload() {
     // Reloading from disk preserves reopened state.
     let reloaded = LiveInboxStore::open(tmp.path()).unwrap();
     assert_eq!(reloaded.pending_diffs(&AgreementConfig::default()).len(), 1);
-}
-
-#[test]
-fn auto_admit_prunes_temporary_live_wav_while_keeping_ledger_wav() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut ledger = ProfileLedger::open(tmp.path()).unwrap();
-    let mut inbox = LiveInboxStore::open(tmp.path()).unwrap();
-    let pcm = synthetic_pcm(2.0);
-    let cap = inbox
-        .capture_clip(
-            "s1",
-            1,
-            0,
-            pcm.len() as u64,
-            "we should ship this feature cleanly",
-            0.94,
-            0.88,
-            &pcm,
-            1_000,
-        )
-        .unwrap()
-        .unwrap();
-    let live_wav = tmp.path().join(&cap.audio_relpath);
-    assert!(live_wav.is_file());
-    let score = LiveTeacherScore::from_inference(
-        &cap,
-        "thewhisper-large-v3-turbo",
-        "rev1",
-        "int8",
-        "We should ship this feature cleanly.",
-        0.96,
-        0.88,
-        Some(0.01),
-        1.05,
-        90,
-        1_200,
-    );
-    LiveInboxStore::append_teacher_score(tmp.path(), &score).unwrap();
-    let (auto, _) = inbox
-        .reconcile_scores(
-            &mut ledger,
-            "s1",
-            "ben--bose",
-            "c1",
-            &AgreementConfig::default(),
-            2_000,
-        )
-        .unwrap();
-    assert_eq!(auto.len(), 1);
-    assert!(!live_wav.exists(), "temporary live WAV should be pruned");
-    let mat = ledger.materialize().unwrap();
-    assert_eq!(mat.captures.len(), 1);
-    assert!(tmp.path().join(&mat.captures[0].audio_relpath).is_file());
-
-    // Even after temporary live WAV pruning, resolve_clip_wav finds the ledger WAV and
-    // re-editing replaces the auto-admitted entry cleanly via LedgerPayload::Undo!
-    let resolved = inbox.resolve_clip_wav(&cap.clip_id).unwrap();
-    assert!(resolved.is_file());
-    let edited = inbox
-        .admit_manual(
-            &mut ledger,
-            &cap.clip_id,
-            LiveClipDecision::AcceptedEdited,
-            "We should ship this feature super cleanly.",
-            DecidedBy::UserTui,
-            "s1",
-            "ben--bose",
-            "c1",
-            3_000,
-        )
-        .unwrap()
-        .unwrap();
-    let mat2 = ledger.materialize().unwrap();
-    assert_eq!(mat2.captures.len(), 1);
-    assert_eq!(mat2.captures[0].utt_id, edited.utt_id);
-    assert_eq!(
-        mat2.captures[0].spoken_text,
-        "We should ship this feature super cleanly."
-    );
-    assert!(mat2.captures[0].high_value_error);
 }
 
 #[test]
@@ -491,3 +418,6 @@ fn two_family_teacher_consensus_waits_for_both_and_flags_consensus_or_split() {
         other => panic!("expected FlaggedDiff, got {other:?}"),
     }
 }
+
+#[path = "live_inbox_retention_tests.rs"]
+mod retention;

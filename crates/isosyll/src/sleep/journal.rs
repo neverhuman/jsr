@@ -3,6 +3,7 @@
 pub(super) struct Journal {
     pcm: Box<[i16]>,
     end: u64,
+    retained_start: u64,
 }
 
 impl Journal {
@@ -11,6 +12,7 @@ impl Journal {
         Self {
             pcm: vec![0; capacity].into_boxed_slice(),
             end: 0,
+            retained_start: 0,
         }
     }
 
@@ -19,7 +21,9 @@ impl Journal {
     }
 
     pub(super) fn base(&self) -> u64 {
-        self.end.saturating_sub(self.pcm.len() as u64)
+        self.end
+            .saturating_sub(self.pcm.len() as u64)
+            .max(self.retained_start)
     }
 
     pub(super) fn end(&self) -> u64 {
@@ -27,7 +31,12 @@ impl Journal {
     }
 
     pub(super) fn len(&self) -> usize {
-        self.end.min(self.pcm.len() as u64) as usize
+        (self.end - self.base()) as usize
+    }
+
+    /// Forget an epoch's pre-roll without resetting absolute source coordinates.
+    pub(super) fn clear_retained(&mut self) {
+        self.retained_start = self.end;
     }
 
     pub(super) fn push(&mut self, sample: i16) -> Result<(), String> {

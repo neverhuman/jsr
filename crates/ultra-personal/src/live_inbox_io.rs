@@ -2,7 +2,6 @@
 //! for the per-profile `F1 Cockpit` Live Learn inbox.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
 #[cfg(unix)]
@@ -11,17 +10,15 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use ultra_frontend::{read_audio_16k_mono, write_wav_pcm16};
+use ultra_frontend::write_wav_pcm16;
 
-use crate::bank::{DataSplit, PromptItem, PromptTier};
-use crate::ledger::{CaptureRecord, ProfileLedger};
-use crate::matcher::{clipping_fraction, PendingSave};
-use crate::rate::{measure_rate, RateBucket, SAMPLE_RATE_HZ};
-use crate::text::{align_words, char_similarity, normalise_words, sha256_hex, word_six_grams};
+use crate::matcher::clipping_fraction;
+use crate::rate::{measure_rate, SAMPLE_RATE_HZ};
+use crate::text::{normalise_words, sha256_hex};
 
 use super::{
     LiveClipCapture, LiveInboxEvent, LiveInboxRow, LiveTeacherScore, LIVE_INBOX_FILE,
-    LIVE_INBOX_SCHEMA, LIVE_SCORE_SCHEMA,
+    LIVE_INBOX_SCHEMA,
 };
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -117,9 +114,7 @@ pub(super) fn append_jsonl<T: Serialize + DeserializeOwned>(
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
     file.write_all(line.as_bytes())?;
     file.sync_all()?;
-    if let Ok(dir) = File::open(parent) {
-        let _ = dir.sync_all();
-    }
+    File::open(parent)?.sync_all()?;
     Ok(())
 }
 
@@ -146,6 +141,7 @@ pub(super) fn write_atomic_json<T: Serialize>(path: &Path, value: &T) -> io::Res
     file.sync_all()?;
     drop(file);
     fs::rename(&tmp, path)?;
+    crate::storage::sync_dir(parent)?;
     Ok(())
 }
 
@@ -165,42 +161,21 @@ pub(super) fn write_private_live_wav(
     ensure_private_dir(&audio_dir)?;
     let rel = format!("live_audio/{clip_id}.wav");
     let dst = profile_dir.join(&rel);
-    let tmp = audio_dir.join(format!(".{clip_id}.wav.tmp"));
+    if !crate::storage::safe_name(clip_id) {
+        return Err(invalid("invalid live clip identifier"));
+    }
+    let tmp = audio_dir.join(crate::storage::random_id(".tmp_live_")?);
+    reject_symlinks(&dst)?;
+    reject_symlinks(&tmp)?;
     write_wav_pcm16(&tmp, SAMPLE_RATE_HZ, pcm_16k)
         .map_err(|err| io::Error::other(err.to_string()))?;
     #[cfg(unix)]
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-    if let Ok(f) = File::open(&tmp) {
-        let _ = f.sync_all();
-    }
-    fs::rename(&tmp, &dst)?;
+    File::open(&tmp)?.sync_all()?;
+    fs::hard_link(&tmp, &dst)?; // Never replace an earlier durable capture.
+    fs::remove_file(&tmp)?; // Only this writer's unpublished temporary alias.
+    crate::storage::sync_dir(&audio_dir)?;
     Ok((rel, pcm16_sha256(pcm_16k)))
-}
-
-pub(super) fn read_validated_inbox(path: &Path) -> io::Result<Vec<LiveInboxRow>> {
-    let rows: Vec<LiveInboxRow> = read_jsonl(path)?;
-    for row in &rows {
-        if row.schema != LIVE_INBOX_SCHEMA {
-            return Err(invalid(format!(
-                "unsupported live inbox schema '{}'",
-                row.schema
-            )));
-        }
-    }
-    Ok(rows)
-}
-
-pub(super) fn read_validated_scores(path: &Path) -> io::Result<Vec<LiveTeacherScore>> {
-    let scores: Vec<LiveTeacherScore> = read_jsonl(path)?;
-    for score in &scores {
-        if score.schema != LIVE_SCORE_SCHEMA {
-            return Err(invalid(format!(
-                "unsupported live score schema '{}'",
-                score.schema
-            )));
-        }
-    }
-    Ok(scores)
 }
 
 pub(super) fn append_inbox_event(inbox_path: &Path, event: LiveInboxEvent) -> io::Result<()> {
@@ -222,14 +197,6 @@ pub(super) fn set_asr_awake_flag(profile_dir: &Path, awake: bool) {
 
 pub(super) fn is_asr_awake(profile_dir: &Path) -> bool {
     profile_dir.join(super::LIVE_ASR_AWAKE_FILE).is_file()
-}
-
-/// Remove a temporary `live_audio/*.wav` file once its clip is auto-admitted or pruned.
-pub(super) fn remove_live_wav(profile_dir: &Path, audio_relpath: &str) {
-    let path = profile_dir.join(audio_relpath);
-    if reject_symlinks(&path).is_ok() {
-        let _ = fs::remove_file(path);
-    }
 }
 
 /// Resolve the readable WAV path for a live clip: checks temporary `live_audio/<clip_id>.wav`
@@ -277,8 +244,7 @@ pub fn persist_clip_to_disk(
     }
     let rate = measure_rate(fast_text, pcm_16k);
     let clip_frac = clipping_fraction(pcm_16k);
-    let audio_hash = pcm16_sha256(pcm_16k);
-    let clip_id = format!("live_{now_ms}_{}", &audio_hash[..10]);
+    let clip_id = crate::storage::random_id("live_")?;
     let (audio_relpath, audio_sha256) = write_private_live_wav(profile_dir, &clip_id, pcm_16k)?;
     let cap = LiveClipCapture {
         clip_id,
@@ -307,90 +273,11 @@ pub fn persist_clip_to_disk(
     Ok(Some(cap))
 }
 
-pub(super) fn collect_held_out_six_grams(
-    ledger: &ProfileLedger,
-) -> Result<BTreeSet<String>, String> {
-    let mat = ledger.materialize().map_err(|e| e.to_string())?;
-    let mut grams = BTreeSet::new();
-    for rec in &mat.captures {
-        if matches!(rec.split, DataSplit::Dev | DataSplit::Seal) {
-            grams.extend(word_six_grams(&rec.spoken_text));
-        }
-    }
-    Ok(grams)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn commit_clip_to_ledger(
-    profile_dir: &Path,
-    ledger: &mut ProfileLedger,
-    cap: &LiveClipCapture,
-    prev_admitted_utt_id: Option<&str>,
-    admitted_text: &str,
-    source: &str,
-    high_value_error: bool,
-    held_out_grams: &BTreeSet<String>,
-    session_id: &str,
-    profile_id: &str,
-    chain_revision_id: &str,
-    now_ms: u64,
-) -> Result<Option<CaptureRecord>, String> {
-    let grams = word_six_grams(admitted_text);
-    if grams.iter().any(|g| held_out_grams.contains(g)) {
-        return Ok(None);
-    }
-    let wav_path = resolve_clip_wav(profile_dir, &cap.audio_relpath, prev_admitted_utt_id)
-        .ok_or_else(|| format!("live clip '{}' WAV file missing", cap.clip_id))?;
-    reject_symlinks(&wav_path).map_err(|e| e.to_string())?;
-    let pcm = read_audio_16k_mono(&wav_path).map_err(|e| e.to_string())?;
-    let actual_sha = pcm16_sha256(&pcm);
-    if actual_sha != cap.audio_sha256 {
-        return Err(format!(
-            "live clip '{}' audio SHA mismatch (expected {}, found {})",
-            cap.clip_id, cap.audio_sha256, actual_sha
-        ));
-    }
-    if let Some(old_utt_id) = prev_admitted_utt_id {
-        ledger
-            .append_undo(
-                old_utt_id,
-                &format!("live_{}", cap.clip_id),
-                "live_snippet_reedit",
-                now_ms,
-            )
-            .map_err(|e| e.to_string())?;
-    }
-    let mut prompt = PromptItem::new(
-        PromptTier::PersonalDomain,
-        source,
-        admitted_text,
-        admitted_text,
-        Some(&format!("live_{}", cap.clip_id)),
-    );
-    prompt.split = DataSplit::Train;
-    let rate = measure_rate(admitted_text, &pcm);
-    let ref_w = normalise_words(admitted_text);
-    let hyp_w = normalise_words(&cap.fast_text);
-    let word_sim = align_words(&ref_w, &hyp_w).edits.similarity();
-    let char_sim = char_similarity(admitted_text, &cap.fast_text);
-    let pending = PendingSave {
-        attempt_id: cap.segment_id,
-        prompt,
-        live_hyp: cap.fast_text.clone(),
-        final_hyp: Some(cap.fast_text.clone()),
-        pcm_16k: pcm,
-        word_sim,
-        char_sim,
-        rate,
-        target_rate: RateBucket::All,
-        high_value_error,
-        acoustic_drift: false,
-        note: source.to_owned(),
-        captured_at_ms: cap.captured_at_ms,
-        commit_deadline_ms: now_ms,
-    };
-    let rec = ledger
-        .commit_pending(&pending, session_id, profile_id, chain_revision_id, now_ms)
-        .map_err(|e| e.to_string())?;
-    Ok(Some(rec))
-}
+#[path = "live_inbox_admission.rs"]
+mod admission;
+pub(super) use admission::{
+    collect_held_out_six_grams, commit_clip_to_ledger, stored_prompt_id, verified_clip_pcm,
+};
+#[path = "live_inbox_validation.rs"]
+mod validation;
+pub(super) use validation::{read_validated_inbox, read_validated_scores};

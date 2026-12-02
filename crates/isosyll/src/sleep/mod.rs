@@ -8,6 +8,7 @@
 mod detectors;
 mod journal;
 mod panic_recovery;
+mod park;
 mod types;
 
 pub(crate) use panic_recovery::is_recoverable as detector_panic_is_recoverable;
@@ -31,6 +32,7 @@ pub struct Route {
     detectors: detectors::Detectors,
     enabled: bool,
     detector_failed: bool,
+    detector_epoch_start: u64,
     state: ModelState,
     state_since: Instant,
     state_durations: [Duration; 5],
@@ -44,6 +46,10 @@ pub struct Route {
     begin_epoch: bool,
     in_flight_end: Option<u64>,
     eof: bool,
+    park_token: Option<u64>,
+    park_boundary_taken: bool,
+    disconnect_reason: Option<String>,
+    disconnect_boundary_taken: bool,
     wake_count: u64,
     last_wake: Option<WakeReason>,
     pending_wake: Option<(u64, WakeReason, Instant)>,
@@ -62,6 +68,7 @@ impl Route {
             detectors: detectors::Detectors::default(),
             enabled,
             detector_failed: false,
+            detector_epoch_start: 0,
             state: if enabled {
                 ModelState::Sleeping
             } else {
@@ -79,6 +86,10 @@ impl Route {
             begin_epoch: enabled,
             in_flight_end: None,
             eof: false,
+            park_token: None,
+            park_boundary_taken: false,
+            disconnect_reason: None,
+            disconnect_boundary_taken: false,
             wake_count: 0,
             last_wake: None,
             pending_wake: None,
@@ -108,12 +119,7 @@ impl Route {
     fn wake(&mut self, reason: WakeReason) {
         if self.state == ModelState::Sleeping {
             // These bounds are in original capture coordinates, never ASR-local time.
-            let start = self
-                .journal
-                .base()
-                .max(self.journal.end().saturating_sub(REPLAY_SAMPLES))
-                .max(self.last_forwarded_end)
-                .max(self.cursor);
+            let start = self.next_wake_start();
             self.skip_to(start);
             self.begin_epoch = true;
             self.wake_count += 1;
@@ -121,6 +127,16 @@ impl Route {
             self.pending_wake = Some((self.journal.end(), reason, Instant::now()));
             self.transition(ModelState::Waking);
         }
+    }
+
+    /// Earliest PCM the next wake can replay, in absolute capture coordinates.
+    /// The training presentation bridge reads this without waking or decoding.
+    pub(crate) fn next_wake_start(&self) -> u64 {
+        self.journal
+            .base()
+            .max(self.journal.end().saturating_sub(REPLAY_SAMPLES))
+            .max(self.last_forwarded_end)
+            .max(self.cursor)
     }
 
     fn detection(&mut self, detection: Detection) {
@@ -180,7 +196,10 @@ impl Route {
             }
             self.journal.push(sample)?;
             if self.enabled && !self.detector_failed {
-                match self.detectors.push(sample, self.journal.end()) {
+                match self.detectors.push(
+                    sample,
+                    self.journal.end().saturating_sub(self.detector_epoch_start),
+                ) {
                     Ok(detection) => self.detection(detection),
                     Err(reason) => self.detector_fallback(reason),
                 }
@@ -304,7 +323,11 @@ impl Route {
     }
 
     pub fn is_done(&self) -> bool {
-        self.eof && self.cursor == self.journal.end() && self.in_flight_end.is_none()
+        self.park_token.is_none()
+            && self.disconnect_reason.is_none()
+            && self.eof
+            && self.cursor == self.journal.end()
+            && self.in_flight_end.is_none()
     }
 
     /// Notification predicate: silence does not wake a parked inference worker.

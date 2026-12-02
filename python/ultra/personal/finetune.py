@@ -10,10 +10,9 @@ Addresses all five real codebase fine-tuning pitfalls:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-import json
 import os
 import sys
+import time
 from typing import Callable
 
 import numpy as np
@@ -25,7 +24,7 @@ _ULTRA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _ULTRA_DIR not in sys.path:
     sys.path.insert(0, _ULTRA_DIR)
 
-from train.asr import ASRModel, ModelConfig, SpecAugConfig, spec_augment  # noqa: E402
+from train.asr import ASRModel, SpecAugConfig, spec_augment  # noqa: E402
 from train.ctc import FeasibilityStats, ctc_loss  # noqa: E402
 from train.features import LogMel  # noqa: E402
 from train.transducer import StatelessPredictor, joiner_logprobs, rnnt_nll  # noqa: E402
@@ -37,32 +36,14 @@ from .dataset import (  # noqa: E402
     speed_perturb_pcm,
 )
 from .lora import inject_lora, merge_lora  # noqa: E402
-
-
-@dataclass
-class PersonalTrainConfig:
-    """Short-run personal adaptation config (explicitly overrides 60k-step from-scratch defaults)."""
-
-    mode: str = "light"  # "light" (upper encoder + joiner) | "lora" (merged FP32 LoRA) | "full"
-    rate_profile: str = "normal"  # "normal" | "fast" | "turbo" | "all"
-    steps: int = 120
-    warmup_steps: int = 12
-    encoder_lr: float = 1e-5
-    heads_lr: float = 3e-5
-    lora_lr: float = 2e-4
-    lora_rank: int = 8
-    lora_alpha: float = 16.0
-    upper_blocks: int = 4
-    weight_decay: float = 1e-3
-    grad_clip: float = 1.0
-    l2sp_lambda: float = 1e-4
-    ema_decay: float = 0.999
-    batch_sec: float = 30.0
-    max_batch: int = 8
-    personal_share: float = 0.75
-    specaug_enabled: bool = True
-    seed: int = 42
-    device: str = "cpu"
+from .config import PersonalTrainConfig  # noqa: E402
+from .checkpoint import (  # noqa: E402, F401
+    ensure_checkpoint_outputs_fresh, save_checkpoint, wise_ft_interpolate, write_json,
+)
+from .preflight import (  # noqa: E402
+    load_training_checkpoint, lora_target_matches, seed_everything,
+    validate_device, validate_encodings, validate_train_config,
+)
 
 
 def _resolve_upper_block_prefixes(model: ASRModel, upper_blocks: int) -> tuple[str, ...]:
@@ -98,7 +79,10 @@ def configure_trainable_params(
         p.requires_grad = False
 
     if cfg.mode == "lora":
-        inject_lora(model, rank=cfg.lora_rank, alpha=cfg.lora_alpha)
+        lora_target_matches(model)
+        replaced = inject_lora(model, rank=cfg.lora_rank, alpha=cfg.lora_alpha)
+        if not replaced:
+            raise ValueError("LoRA selected zero matching linear layers")
         for name, p in model.named_parameters():
             if ".lora_a" in name or ".lora_b" in name or name.startswith("joiner.out.") or name.startswith("ctc_head."):
                 p.requires_grad = True
@@ -230,23 +214,6 @@ def weighted_ctc_safe_loss(
     }
 
 
-@torch.no_grad()
-def wise_ft_interpolate(
-    base_sd: dict[str, torch.Tensor],
-    tuned_sd: dict[str, torch.Tensor],
-    alpha: float,
-) -> dict[str, torch.Tensor]:
-    """WiSE-FT weight-space interpolation `theta_alpha = (1 - alpha) * base + alpha * tuned`."""
-    alpha = float(alpha)
-    out: dict[str, torch.Tensor] = {}
-    for k, v0 in base_sd.items():
-        if k in tuned_sd and v0.is_floating_point():
-            out[k] = ((1.0 - alpha) * v0.float() + alpha * tuned_sd[k].float()).to(v0.dtype)
-        else:
-            out[k] = v0.clone()
-    return out
-
-
 def _collate_batch(
     items: list[tuple[PersonalUtterance, float]],
     logmel: LogMel,
@@ -260,17 +227,15 @@ def _collate_batch(
     weights: list[float] = []
 
     for utt, speed in items:
-        wav = read_wav_pcm16_mono(utt.audio_path)
+        wav = read_wav_pcm16_mono(utt.audio_path, expected_pcm_sha256=utt.audio_sha256 or None)
         wav = speed_perturb_pcm(wav, speed)
         f = logmel(torch.from_numpy(wav))
         if f.shape[0] < 4:
             f = torch.zeros(4, 80, dtype=torch.float32)
         rt = encode_rnnt(utt.text)
         ct = encode_ctc(utt.text)
-        if not rt:
-            rt = [1]
-        if not ct:
-            ct = [1]
+        if not rt or not ct:
+            raise ValueError(f"empty tokenization for {utt.utt_id}")
         feats_list.append(f)
         rnnt_list.append(rt)
         ctc_list.append(ct)
@@ -317,22 +282,35 @@ def finetune_personal(
     cfg: PersonalTrainConfig,
     *,
     wise_alphas: tuple[float, ...] = (),
+    progress: Callable[[dict], None] | None = None,
 ) -> dict:
     """Run one complete personal multi-rate adaptation round from a verified float master `.pt`."""
-    ckpt = torch.load(base_checkpoint_path, map_location="cpu", weights_only=False)
-    model_cfg = ModelConfig.from_dict(ckpt["model_config"])
-    # Personal fine-tuning always runs exact RNN-T lattice (no k2 pruning drop on tiny/fast sets).
-    exact_cfg = ModelConfig(**{**model_cfg.to_dict(), "encoder": model_cfg.encoder, "rnnt_loss": "exact"})
-    model = ASRModel(exact_cfg)
-    # Strip any k2 simple_am/simple_lm keys cleanly when loading pruned-trained float masters.
-    base_sd = {
-        k: v.clone()
-        for k, v in ckpt["model"].items()
-        if not k.startswith("simple_am.") and not k.startswith("simple_lm.")
-    }
-    model.load_state_dict(base_sd, strict=True)
-
-    device = torch.device(cfg.device)
+    validate_train_config(cfg)
+    device = validate_device(cfg.device)
+    seed_everything(cfg.seed)
+    ckpt, model, admission = load_training_checkpoint(
+        base_checkpoint_path, expected_sha256=cfg.base_checkpoint_sha256,
+        weights_source=cfg.base_weights,
+    )
+    exact_cfg = model.cfg
+    base_sd = {key: value.clone() for key, value in model.state_dict().items()}
+    all_utts = sampler.primary + sampler.bridge + sampler.replay
+    validate_encodings(all_utts, encode_rnnt, encode_ctc, model)
+    # Check actual PCM length, not untrusted metadata, before any optimizer exists.
+    for utt in all_utts:
+        duration = read_wav_pcm16_mono(
+            utt.audio_path, expected_pcm_sha256=utt.audio_sha256 or None,
+        ).size / 16000.0
+        if duration > cfg.max_utterance_sec:
+            raise ValueError(f"utterance {utt.utt_id} exceeds max_utterance_sec")
+    if any(not 0.0 <= alpha <= 1.0 for alpha in wise_alphas):
+        raise ValueError("WiSE alphas must be finite values in [0,1]")
+    tags = [f"a{int(round(alpha * 100)):03d}" for alpha in wise_alphas]
+    if len(set(tags)) != len(tags):
+        raise ValueError("WiSE alpha output names collide")
+    ensure_checkpoint_outputs_fresh(out_checkpoint_path, wise_alphas)
+    sampler.rng.seed(cfg.seed)
+    sampler.batch_sec, sampler.max_batch = cfg.batch_sec, cfg.max_batch
     model.to(device)
     param_groups, trainable_names, frozen_names = configure_trainable_params(model, cfg)
     model.train()
@@ -361,8 +339,11 @@ def finetune_personal(
 
     loss_history: list[float] = []
     ctc_masked_total = 0
+    started = time.monotonic()
 
     for step in range(1, cfg.steps + 1):
+        if cfg.max_runtime_sec > 0 and time.monotonic() - started >= cfg.max_runtime_sec:
+            raise TimeoutError("personal training runtime budget exceeded")
         model.train()
         enforce_frozen_eval(model)
         # Cosine schedule with short linear warmup.
@@ -410,6 +391,7 @@ def finetune_personal(
         torch.nn.utils.clip_grad_norm_(
             [p for p in model.parameters() if p.requires_grad],
             cfg.grad_clip,
+            error_if_nonfinite=True,
         )
         opt.step()
 
@@ -428,6 +410,9 @@ def finetune_personal(
 
         loss_history.append(float(loss.detach().cpu()))
         ctc_masked_total += int(out["ctc_masked"])
+        if progress is not None:
+            progress({"step": step, "steps": cfg.steps, "loss": loss_history[-1],
+                      "elapsed_sec": time.monotonic() - started, "device": str(device)})
 
     # Merge FP32 LoRA back into standard nn.Linear weights (both live and EMA).
     model_cpu = model.to("cpu")
@@ -450,10 +435,20 @@ def finetune_personal(
         "model_config": exact_cfg.to_dict(),
         "step": int(ckpt.get("step", 0)) + cfg.steps,
         "tokenizer_sha256": ckpt.get("tokenizer_sha256"),
+        "ctc_tokenizer_sha256": ckpt.get("ctc_tokenizer_sha256"),
         "personal_meta": {
             "mode": cfg.mode,
             "rate_profile": cfg.rate_profile,
             "steps": cfg.steps,
+            "seed": cfg.seed,
+            "device": str(device),
+            "batch_sec": cfg.batch_sec,
+            "max_batch": cfg.max_batch,
+            "max_utterance_sec": cfg.max_utterance_sec,
+            "requested_personal_share": sampler.personal_share,
+            "replay_utterances": len(sampler.replay),
+            "evaluated": False,
+            **admission,
             "trainable_params": len(trainable_names),
             "frozen_params": len(frozen_names),
             "realized_personal_share": sampler.realized_personal_share(),
@@ -462,16 +457,17 @@ def finetune_personal(
             "loss_end": loss_history[-1] if loss_history else None,
         },
     }
-    torch.save(payload, out_checkpoint_path)
+    save_checkpoint(payload, out_checkpoint_path)
 
     wise_paths: dict[str, str] = {}
     for alpha in wise_alphas:
         tag = f"a{int(round(alpha * 100)):03d}"
-        w_path = out_checkpoint_path.replace(".pt", f".wise_{tag}.pt")
+        w_path = os.path.splitext(out_checkpoint_path)[0] + f".wise_{tag}.pt"
         w_payload = dict(payload)
         w_payload["model"] = wise_ft_interpolate(base_sd, final_sd, alpha)
         w_payload["ema"] = wise_ft_interpolate(base_sd, final_ema_sd, alpha)
-        torch.save(w_payload, w_path)
+        w_payload["personal_meta"] = {**payload["personal_meta"], "wise_alpha": alpha}
+        save_checkpoint(w_payload, w_path)
         wise_paths[tag] = w_path
 
     summary = {
@@ -479,6 +475,5 @@ def finetune_personal(
         "wise_checkpoints": wise_paths,
         **payload["personal_meta"],
     }
-    with open(out_checkpoint_path + ".summary.json", "w", encoding="utf-8") as fh:
-        json.dump(summary, fh, indent=2)
+    write_json(summary, out_checkpoint_path + ".summary.json")
     return summary

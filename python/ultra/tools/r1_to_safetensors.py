@@ -188,6 +188,10 @@ def convert(
     enc = cfg["encoder"]
     if bundle is not None and assets_from_native is not None:
         raise ConvertError("pass at most one of --bundle or --assets-from-native")
+    # Admit tokenizer/assets before publishing any export bytes.
+    bundle_manifest = read_bundle(bundle, p.get("tokenizer_sha256")) if bundle is not None else None
+    native_arch = (read_native_assets(assets_from_native, p.get("tokenizer_sha256"))
+                   if assets_from_native is not None else None)
     if use_ema:
         weights_src = p.get("ema") or p.get("ema_model")
         if weights_src is None:
@@ -209,7 +213,7 @@ def convert(
         )
     if os.path.exists(out) and os.listdir(out):
         raise ConvertError(f"{out} is not empty; outputs go to a fresh directory, never overwrite")
-    os.makedirs(out, exist_ok=True)
+    os.makedirs(out, mode=0o700, exist_ok=True)
     sd = {k: v.detach().to("cpu").float().numpy() for k, v in weights_src.items()}
     import torch
 
@@ -228,7 +232,7 @@ def convert(
     files = {"weights": {"path": "weights.safetensors", "sha256": sha256_file(wpath)}}
     features = None
     if bundle is not None:
-        man = read_bundle(bundle, p.get("tokenizer_sha256"))
+        man = bundle_manifest
         for key, name in COPIED.items():
             shutil.copyfile(os.path.join(bundle, name), os.path.join(out, name))
             files[key] = {"path": name, "sha256": sha256_file(os.path.join(out, name))}
@@ -239,7 +243,6 @@ def convert(
                       "checkpoint_sha256": man["model"].get("checkpoint_sha256"),
                       "same_checkpoint": man["model"].get("checkpoint_sha256") == p["_sha256"]}
     elif assets_from_native is not None:
-        native_arch = read_native_assets(assets_from_native, p.get("tokenizer_sha256"))
         for key, name in COPIED.items():
             shutil.copyfile(os.path.join(assets_from_native, name), os.path.join(out, name))
             files[key] = {"path": name, "sha256": sha256_file(os.path.join(out, name))}
@@ -268,7 +271,9 @@ def convert(
             "params": int(sum(v.size for v in sd.values())),
         },
         "source": {"checkpoint": os.path.abspath(ckpt), "checkpoint_sha256": p["_sha256"],
-                   "tokenizer_sha256": p.get("tokenizer_sha256"), "bundle": bundle_rec},
+                   "tokenizer_sha256": p.get("tokenizer_sha256"), "bundle": bundle_rec,
+                   "weights_source": "ema" if use_ema else "model",
+                   "personal_adaptation": p.get("personal_meta")},
         "files": files,
         "features": features,
         "streaming": {"encoder_rate_hz": 25, "subsampling": 4, "chunk_frames": enc["chunk"],
@@ -286,6 +291,8 @@ def convert(
     with open(apath + ".tmp", "w") as fh:
         json.dump(arch, fh, indent=1)
     os.replace(apath + ".tmp", apath)
+    for name in os.listdir(out):
+        os.chmod(os.path.join(out, name), 0o600)
     return arch
 
 
