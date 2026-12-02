@@ -18,6 +18,7 @@ pub(super) enum KeyOutcome {
     Cancel,
     Stop,
     Pause(bool),
+    ReconnectNow,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -431,6 +432,10 @@ pub(super) fn handle_key(
             schedule.set_frozen(app.frozen);
         }
         KeyCode::Char('p') if !input_done && !quitting => {
+            if app.state == SourceState::Reconnecting {
+                app.set_toast("Retrying microphone connection…");
+                return Ok(KeyOutcome::ReconnectNow);
+            }
             let paused = app.state != SourceState::Paused;
             app.apply(UiEvent::State(if paused {
                 SourceState::Paused
@@ -489,6 +494,7 @@ pub(super) fn control_for_outcome(outcome: &KeyOutcome) -> Option<Control> {
         KeyOutcome::Cancel => Some(Control::Cancel),
         KeyOutcome::Stop => Some(Control::Stop),
         KeyOutcome::Pause(paused) => Some(Control::Pause(*paused)),
+        KeyOutcome::ReconnectNow => Some(Control::ReconnectNow),
         KeyOutcome::Continue | KeyOutcome::Break => None,
     }
 }

@@ -43,7 +43,8 @@ use app::{SourceState, UiEvent};
 use cadence::{UiTimings, VisualClock};
 use input::{control_for_outcome, handle_key, KeyOutcome};
 use loop_tick::{
-    apply_source_ready, build_app, dispatch_voice_events, sample_diagnostic_json, LoopHousekeeping,
+    apply_input_disconnected, apply_input_reconnected, apply_source_ready, build_app,
+    dispatch_voice_events, sample_diagnostic_json, LoopHousekeeping,
 };
 use output::diagnostic;
 use resource_state::{activity, apply_resource, history_result};
@@ -155,7 +156,10 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                 && target_fps > 0
                 && !matches!(
                     app.state,
-                    SourceState::Paused | SourceState::Cancelled | SourceState::Failed
+                    SourceState::Paused
+                        | SourceState::Reconnecting
+                        | SourceState::Cancelled
+                        | SourceState::Failed
                 );
             if visual_clock.configure(sampling, target_fps.max(1), clock_now) {
                 ui_timings.reset_phase();
@@ -274,7 +278,9 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                                 deadline = Some(Instant::now() + finish::DRAIN_TIMEOUT);
                                 workers.stop.store(true, Ordering::Release);
                             }
-                            KeyOutcome::Continue | KeyOutcome::Pause(_) => {}
+                            KeyOutcome::Continue
+                            | KeyOutcome::Pause(_)
+                            | KeyOutcome::ReconnectNow => {}
                         }
                         schedule.mark_input_dirty();
                     }
@@ -306,7 +312,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                     app.now_ms = now;
                     match message {
                     Ok(Wire::Ui(event)) => {
-                        if quitting && matches!(event,UiEvent::State(SourceState::Listening | SourceState::Paused)) { continue; }
+                        if quitting && matches!(event,UiEvent::State(SourceState::Listening | SourceState::Paused | SourceState::Reconnecting)) { continue; }
                         match &event {
                             UiEvent::Final { id,text,.. } => {
                                 schedule.activity(now);
@@ -333,7 +339,7 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                                     dispatch_voice_events(&fired, &mut app, &mut schedule, &history, &mut terminal);
                                 }
                             }
-                            UiEvent::State(state) => { schedule.set_paused(*state == SourceState::Paused); schedule.mark_input_dirty(); }
+                            UiEvent::State(state) => { schedule.set_paused(matches!(*state, SourceState::Paused | SourceState::Reconnecting)); schedule.mark_input_dirty(); }
                             _ => {}
                         }
                         if app.apply(event) { schedule.mark_dirty(); }
@@ -388,6 +394,23 @@ pub fn run(args: &TuiArgs) -> Result<bool, String> {
                         if app.live_learn.playback.resume_failed(token) { app.set_toast(format!("Input remains parked: {reason} · p retries dictation")); }
                         else { review.resume_failed(&mut app, token, reason); }
                         schedule.mark_input_dirty();
+                    }
+                    Ok(Wire::InputDisconnected { reason }) => {
+                        if !quitting {
+                            workers.tap_ctrl.training.lock().map_err(|_| "training bridge poisoned")?.request(None);
+                            apply_input_disconnected(&mut app, &reason);
+                            schedule.set_paused(true);
+                            schedule.mark_input_dirty();
+                        }
+                        diagnostic(&mut diagnostics,json!({"kind":"input_disconnected","resource_elapsed_s":start.elapsed().as_secs_f64(),"reason":reason}))?;
+                    }
+                    Ok(Wire::InputReconnected { format, opened_at, identity_changed, paused }) => {
+                        if !quitting {
+                            apply_input_reconnected(&mut app, &format, identity_changed, paused, now);
+                            schedule.set_paused(paused);
+                            schedule.mark_input_dirty();
+                        }
+                        diagnostic(&mut diagnostics,json!({"kind":"input_reconnected","resource_elapsed_s":opened_at.saturating_duration_since(resource_start).as_secs_f64(),"device":format.label,"sample_rate":format.sample_rate,"channels":format.channels,"format":format.sample_format,"microphone":format.is_microphone,"identity_changed":identity_changed}))?;
                     }
                     Ok(Wire::LiveLearnClip { segment_id, start_sample, end_sample, text, words, pcm_16k }) => {
                         let out = app.live_learn.on_live_clip(segment_id, start_sample, end_sample, &text, &words, &pcm_16k, now);

@@ -390,7 +390,7 @@ fn draw_inspector_view(
 fn state_color(app: &App, p: Palette) -> Color {
     match app.state {
         SourceState::Listening => p.green,
-        SourceState::Paused | SourceState::Draining => p.yellow,
+        SourceState::Paused | SourceState::Reconnecting | SourceState::Draining => p.yellow,
         SourceState::Finished => p.cyan,
         SourceState::Cancelled | SourceState::Failed => p.red,
     }

@@ -7,6 +7,15 @@ impl AudioSource {
         if self.parked {
             return Ok(());
         }
+        if self.disconnected {
+            self.fence_floor = self.fence_floor.max(self.training_fence_16k());
+            self.pending.clear();
+            self.eof = true;
+            self.flushed = true;
+            self.disconnected = false;
+            self.parked = true;
+            return Ok(());
+        }
         if self.eof {
             return Err(AudioError::Backend("input has already ended".into()));
         }
@@ -22,6 +31,73 @@ impl AudioSource {
         self.fence_floor = self.fence_floor.max(self.training_fence_16k());
         self.parked = true;
         Ok(())
+    }
+
+    /// Close the disconnected stream boundary without losing monotonic coordinates.
+    pub(crate) fn mark_disconnected(&mut self) {
+        self.fence_floor = self.fence_floor.max(self.training_fence_16k());
+        self.pending.clear();
+        self.levels = NativeLevels::default();
+        self.eof = true;
+        self.flushed = true;
+        self.disconnected = true;
+    }
+
+    /// Reopen capture after a hardware disconnect or audio route change.
+    /// Tries each preferred stable device ID in order; if `allow_default_fallback`
+    /// is set and none are available, falls back to the current system default input.
+    pub(crate) fn reconnect(
+        &mut self,
+        preferred_ids: &[&str],
+        allow_default_fallback: bool,
+    ) -> Result<AudioFormat, AudioError> {
+        if !self.disconnected {
+            return Err(AudioError::Backend("source is not disconnected".into()));
+        }
+        match &mut self.source {
+            Source::File(_) => {
+                let _ = (preferred_ids, allow_default_fallback);
+                Err(AudioError::Backend("file input cannot reconnect".into()))
+            }
+            #[cfg(target_os = "macos")]
+            Source::Microphone(capture) => {
+                let reopened = open_macos_reconnect(preferred_ids, allow_default_fallback)?;
+                let resampler = Resampler16k::new(reopened.format.sample_rate)
+                    .map_err(|e| AudioError::Format(e.to_string()))?;
+                self.format = reopened.format.clone();
+                *capture = reopened;
+                self.resampler = resampler;
+                self.pending.clear();
+                self.levels = NativeLevels::default();
+                self.native_frame_base = self.input_frames;
+                self.epoch_output_start = self.output_samples;
+                self.epoch_native_start = self.input_frames;
+                self.eof = false;
+                self.flushed = false;
+                self.parked = false;
+                self.disconnected = false;
+                Ok(self.format.clone())
+            }
+            #[cfg(target_os = "linux")]
+            Source::LinuxPipe(capture) => {
+                let reopened = open_linux_reconnect(preferred_ids, allow_default_fallback)?;
+                let resampler = Resampler16k::new(reopened.format.sample_rate)
+                    .map_err(|e| AudioError::Format(e.to_string()))?;
+                self.format = reopened.format.clone();
+                *capture = reopened;
+                self.resampler = resampler;
+                self.pending.clear();
+                self.levels = NativeLevels::default();
+                self.native_frame_base = self.input_frames;
+                self.epoch_output_start = self.output_samples;
+                self.epoch_native_start = self.input_frames;
+                self.eof = false;
+                self.flushed = false;
+                self.parked = false;
+                self.disconnected = false;
+                Ok(self.format.clone())
+            }
+        }
     }
 
     /// Reopen only the same stable identity. Failure leaves the drained source parked.
@@ -85,8 +161,58 @@ impl AudioSource {
         self.eof = false;
         self.flushed = false;
         self.parked = false;
+        self.disconnected = false;
         Ok(self.format.clone())
     }
+}
+
+#[cfg(target_os = "macos")]
+fn open_macos_reconnect(
+    preferred_ids: &[&str],
+    allow_default_fallback: bool,
+) -> Result<macos::Capture, AudioError> {
+    let mut last_error = None;
+    let mut tried = Vec::with_capacity(preferred_ids.len());
+    for &id in preferred_ids {
+        if id.is_empty() || tried.contains(&id) {
+            continue;
+        }
+        tried.push(id);
+        match macos::Capture::open_checked(Some(id), None) {
+            Ok(capture) => return Ok(capture),
+            Err(error) if error.is_permission_denied() => return Err(error),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    if allow_default_fallback || tried.is_empty() {
+        return macos::Capture::open_checked(None, None);
+    }
+    Err(last_error
+        .unwrap_or_else(|| AudioError::Backend("preferred microphone is unavailable".into())))
+}
+
+#[cfg(target_os = "linux")]
+fn open_linux_reconnect(
+    preferred_ids: &[&str],
+    allow_default_fallback: bool,
+) -> Result<linux_pipe::PipeCapture, AudioError> {
+    let mut last_error = None;
+    let mut tried = Vec::with_capacity(preferred_ids.len());
+    for &id in preferred_ids {
+        if id.is_empty() || id.ends_with(":default") || tried.contains(&id) {
+            continue;
+        }
+        tried.push(id);
+        match linux_pipe::PipeCapture::open(Some(id)) {
+            Ok(capture) => return Ok(capture),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    if allow_default_fallback || tried.is_empty() {
+        return linux_pipe::PipeCapture::open(None);
+    }
+    Err(last_error
+        .unwrap_or_else(|| AudioError::Backend("preferred microphone is unavailable".into())))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]

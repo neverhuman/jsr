@@ -75,3 +75,65 @@ fn sleeping_epoch_does_not_retain_previous_microphone_audio_on_resume() {
     assert!(!route.journal.audible_tail(1280));
     assert!(route.journal.copy(4999, &mut [0]).is_err());
 }
+
+#[test]
+fn disconnect_boundary_drains_accepted_prefix_and_reconnects_monotonically() {
+    let mut route = Route::new(false);
+    route.ingest(&[41; 700]).unwrap();
+    let first = route.next_chunk().unwrap().unwrap();
+    route.disconnect_input("mic disconnected".into()).unwrap();
+    assert!(!route.is_done());
+    assert!(route.take_disconnect_boundary().is_none());
+    assert!(!route.can_reconnect());
+
+    route
+        .complete_chunk(first.end_sample(), true, true)
+        .unwrap();
+    assert_eq!(consume(&mut route).len(), 380);
+    assert!(!route.is_done());
+    assert_eq!(
+        route.take_disconnect_boundary().as_deref(),
+        Some("mic disconnected")
+    );
+    assert_eq!(route.take_disconnect_boundary(), None);
+    assert!(route.can_reconnect());
+    assert!(route.ingest(&[9]).is_err());
+
+    route.reconnect_input().unwrap();
+    assert_eq!(route.stats().captured_samples, 700);
+    assert_eq!(route.journal.base(), 700);
+    assert_eq!(route.journal.len(), 0);
+    route.ingest(&[19; 320]).unwrap();
+    let next = route.next_chunk().unwrap().unwrap();
+    assert_eq!(next.start_sample, 700);
+    assert!(next.begin_epoch);
+    assert_eq!(next.pcm, vec![19; 320]);
+}
+
+#[test]
+fn disconnect_allows_clean_stop_and_park_transition() {
+    let mut route = Route::new(true);
+    route.ingest(&[0; 2000]).unwrap();
+    route.disconnect_input("route changed".into()).unwrap();
+    assert_eq!(
+        route.take_disconnect_boundary().as_deref(),
+        Some("route changed")
+    );
+    assert!(!route.is_done());
+    route.finish_disconnected_input().unwrap();
+    assert!(route.is_done());
+
+    let mut parked_route = Route::new(true);
+    parked_route.ingest(&[0; 2000]).unwrap();
+    parked_route
+        .disconnect_input("route changed".into())
+        .unwrap();
+    assert_eq!(
+        parked_route.take_disconnect_boundary().as_deref(),
+        Some("route changed")
+    );
+    parked_route.park_disconnected_input(7).unwrap();
+    assert_eq!(parked_route.take_park_boundary(), Some(7));
+    parked_route.resume_input(7).unwrap();
+    assert_eq!(parked_route.state, ModelState::Sleeping);
+}

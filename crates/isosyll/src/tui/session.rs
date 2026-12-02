@@ -51,6 +51,15 @@ pub(super) enum Wire {
         token: u64,
         reason: String,
     },
+    InputDisconnected {
+        reason: String,
+    },
+    InputReconnected {
+        format: AudioFormat,
+        opened_at: Instant,
+        identity_changed: bool,
+        paused: bool,
+    },
     LiveLearnClip {
         segment_id: u64,
         start_sample: u64,
@@ -69,6 +78,7 @@ pub(super) enum Control {
     Pause(bool),
     Park(u64),
     Resume(u64),
+    ReconnectNow,
     Stop,
     Cancel,
 }

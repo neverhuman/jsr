@@ -102,6 +102,7 @@ pub struct App {
     pub train: Option<TrainSession>,
     pub train_requested: bool,
     pub train_error: Option<String>,
+    pub train_device_changed: Option<String>,
     pub(super) train_recovery: Option<super::training::FailedTrainingTake>,
     pub train_profile_overlay: bool,
     pub train_scores: super::train_scores::TrainScoresState,
@@ -202,6 +203,7 @@ impl App {
             train: None,
             train_requested: false,
             train_error: None,
+            train_device_changed: None,
             train_recovery: None,
             train_profile_overlay: false,
             train_scores: super::train_scores::TrainScoresState::default(),
@@ -329,6 +331,10 @@ impl App {
             self.set_toast(
                 "Training is paused after a storage failure; dictation remains available",
             );
+            return;
+        }
+        if let Some(notice) = self.train_device_changed.clone() {
+            self.set_toast(notice);
             return;
         }
         self.train_requested = true;

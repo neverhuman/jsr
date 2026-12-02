@@ -77,6 +77,30 @@ impl fmt::Display for AudioError {
     }
 }
 
+impl AudioError {
+    pub(crate) fn is_recoverable_disconnect(&self) -> bool {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            matches!(self, Self::Disconnected)
+        }
+        #[cfg(not(any(target_os = "macos", test)))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn is_permission_denied(&self) -> bool {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            matches!(self, Self::PermissionDenied)
+        }
+        #[cfg(not(any(target_os = "macos", test)))]
+        {
+            false
+        }
+    }
+}
+
 impl std::error::Error for AudioError {}
 
 impl From<std::io::Error> for AudioError {
@@ -164,6 +188,7 @@ pub struct AudioSource {
     eof: bool,
     flushed: bool,
     parked: bool,
+    disconnected: bool,
     output_samples: u64,
     epoch_output_start: u64,
     epoch_native_start: u64,
@@ -237,6 +262,7 @@ impl AudioSource {
             eof: false,
             flushed: false,
             parked: false,
+            disconnected: false,
             output_samples: 0,
             epoch_output_start: 0,
             epoch_native_start: 0,
@@ -249,12 +275,19 @@ impl AudioSource {
         &self.format
     }
 
+    pub fn is_microphone(&self) -> bool {
+        self.format.is_microphone
+    }
+
     pub fn input_frames(&self) -> u64 {
         self.input_frames
     }
 
     /// Pause the source, retaining all audio already accepted into its bounded queue.
     pub fn set_paused(&mut self, paused: bool) -> Result<(), AudioError> {
+        if self.disconnected {
+            return Ok(());
+        }
         match &mut self.source {
             Source::File(f) => {
                 f.set_paused(paused, Instant::now());
@@ -269,6 +302,11 @@ impl AudioSource {
 
     /// Stop acquisition. Subsequent polls drain accepted audio and flush once.
     pub fn stop(&mut self) -> Result<(), AudioError> {
+        if self.disconnected {
+            self.eof = true;
+            self.flushed = true;
+            return Ok(());
+        }
         match &mut self.source {
             Source::File(f) => {
                 f.stop();

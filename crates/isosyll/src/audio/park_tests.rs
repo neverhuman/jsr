@@ -150,3 +150,24 @@ fn resume_format_requires_same_device_rate_channels_and_sample_format() {
         assert!(!same_input_format(&original, &changed));
     }
 }
+
+#[test]
+fn mark_disconnected_preserves_fence_and_allows_stop_pause_and_park() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("synthetic.wav");
+    let pcm: Vec<i16> = (0..48_000 / 2).map(|i| (i % 1000) as i16).collect();
+    ultra_frontend::write_wav_pcm16(&path, 48_000, &pcm).unwrap();
+    let mut source = AudioSource::open(Some(&path), None).unwrap();
+    let now = Instant::now() + Duration::from_secs(10);
+    assert!(matches!(source.poll_at(now).unwrap(), AudioPoll::Packet(_)));
+    let fence_before = source.training_fence_16k();
+    source.mark_disconnected();
+    assert!(source.training_fence_16k() >= fence_before);
+    assert!(source.set_paused(true).is_ok());
+    assert!(source.stop().is_ok());
+    assert!(source.park().is_ok());
+    assert!(AudioError::Disconnected.is_recoverable_disconnect());
+    assert!(!AudioError::PermissionDenied.is_recoverable_disconnect());
+    assert!(AudioError::PermissionDenied.is_permission_denied());
+    assert!(!AudioError::Disconnected.is_permission_denied());
+}

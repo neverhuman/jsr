@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use ultra_engine::run_info;
 
-use super::app::{App, TrainUiConfig};
+use super::app::{App, SourceState, TrainUiConfig, UiEvent};
 use super::cadence::{UiTimings, VisualClock};
 use super::input::ui_thread_cpu_ns;
 use super::resource_state::{activity, percentile, sleep_detail};
@@ -162,6 +162,75 @@ pub(super) fn apply_source_ready(app: &mut App, args: &TuiArgs, format: &AudioFo
     }
 }
 
+pub(super) fn apply_input_disconnected(app: &mut App, reason: &str) {
+    if let Some(train) = app.train.as_mut() {
+        train.invalidate_contexts();
+    }
+    app.apply(UiEvent::State(SourceState::Reconnecting));
+    app.apply(UiEvent::Warning(format!(
+        "{reason} · waiting to reconnect…"
+    )));
+    app.set_toast("Microphone disconnected · reconnecting… (p retry, q quit)");
+}
+
+pub(super) fn apply_input_reconnected(
+    app: &mut App,
+    format: &AudioFormat,
+    identity_changed: bool,
+    paused: bool,
+    now: u64,
+) {
+    app.source = format.label.clone();
+    app.input_format = format!(
+        "{} Hz · {}ch · {}",
+        format.sample_rate, format.channels, format.sample_format
+    );
+    if !identity_changed {
+        app.train_device = Some(format.device_identity());
+        app.train_device_changed = None;
+        app.apply(UiEvent::Warning(String::new()));
+        app.set_toast(format!("Microphone reconnected · {}", format.label));
+    } else {
+        if let Some(train) = app.train.as_mut() {
+            if let Err(error) = train.flush_pending(now) {
+                app.pause_training(format!(
+                    "Pending take was not saved before mic switch: {error}"
+                ));
+            } else {
+                app.train = None;
+                app.train_requested = false;
+            }
+        } else {
+            app.train_requested = false;
+        }
+        let notice = format!(
+            "Microphone switched to {} ({} Hz) · Live Learn/Train paused; restart to collect for this mic",
+            format.label, format.sample_rate
+        );
+        app.train_device_changed = Some(notice.clone());
+        if app.view == ViewMode::Train {
+            app.set_view(ViewMode::Cockpit);
+        }
+        if app.live_learn.is_active() {
+            let _ = app.live_learn.set_enabled(
+                false,
+                &app.train_cfg,
+                app.train_device.as_ref(),
+                &app.source,
+                now,
+            );
+        }
+        app.train_device = Some(format.device_identity());
+        app.apply(UiEvent::Warning(notice.clone()));
+        app.set_toast(notice);
+    }
+    app.apply(UiEvent::State(if paused {
+        SourceState::Paused
+    } else {
+        SourceState::Listening
+    }));
+}
+
 pub(super) struct LoopHousekeeping {
     pub gov_window_ms: u64,
     pub gov_bytes: u64,
@@ -261,6 +330,7 @@ impl LoopHousekeeping {
         let train_on = app.view == ViewMode::Train
             && app.training_enabled()
             && !quitting
+            && app.state != SourceState::Reconnecting
             && !app.train_scores.is_holding_input()
             && !app.live_learn.is_holding_input();
         if !train_on
@@ -281,6 +351,7 @@ impl LoopHousekeeping {
                 && app.view != ViewMode::Train
                 && !train_on
                 && !quitting
+                && app.state != SourceState::Reconnecting
                 && !app.train_scores.is_holding_input()
                 && !app.live_learn.is_holding_input(),
             Ordering::Relaxed,
@@ -451,4 +522,89 @@ pub(super) fn complete_diagnostic_json(
         "chunk_p95_ms": percentile(&stats.chunk_ms, 0.95),
         "chunk_p99_ms": percentile(&stats.chunk_ms, 0.99),
     })
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+    use crate::tui::scheduler::PowerMode;
+
+    fn sample_app() -> App {
+        App::new(
+            "Bose NC 700 HP".into(),
+            "48000 Hz · 1ch · f32".into(),
+            "Baseline".into(),
+            "test".into(),
+            PowerMode::Auto,
+            false,
+        )
+    }
+
+    fn mic(id: &str, name: &str, rate: u32) -> AudioFormat {
+        AudioFormat {
+            label: name.into(),
+            sample_rate: rate,
+            channels: 1,
+            sample_format: "f32".into(),
+            is_microphone: true,
+            device_id: Some(id.into()),
+        }
+    }
+
+    #[test]
+    fn disconnect_and_same_mic_reconnect_restores_listening_and_clears_warning() {
+        let mut app = sample_app();
+        let bose = mic("coreaudio:bose", "Bose NC 700 HP", 48_000);
+        app.train_device = Some(bose.device_identity());
+
+        apply_input_disconnected(&mut app, "microphone disconnected");
+        assert_eq!(app.state, SourceState::Reconnecting);
+        assert!(app.warning.contains("waiting to reconnect"));
+
+        apply_input_reconnected(&mut app, &bose, false, false, 1_000);
+        assert_eq!(app.state, SourceState::Listening);
+        assert!(app.warning.is_empty());
+        assert!(app.train_device_changed.is_none());
+        assert_eq!(app.source, "Bose NC 700 HP");
+    }
+
+    #[test]
+    fn reconnect_on_changed_mic_keeps_dictation_alive_guards_training_and_allows_clean_quit() {
+        let mut app = sample_app();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canonical tempdir");
+        let bose = mic("coreaudio:bose", "Bose NC 700 HP", 48_000);
+        let builtin = mic("coreaudio:builtin", "MacBook Pro Microphone", 48_000);
+        app.train_cfg.personal_dir = Some(root);
+        app.train_device = Some(bose.device_identity());
+        app.ensure_train_session(10);
+        app.set_view(ViewMode::Train);
+        assert!(app.train.is_some());
+
+        apply_input_disconnected(&mut app, "microphone disconnected");
+        apply_input_reconnected(&mut app, &builtin, true, false, 20);
+
+        assert_eq!(app.state, SourceState::Listening);
+        assert_eq!(app.view, ViewMode::Cockpit);
+        assert_eq!(app.source, "MacBook Pro Microphone");
+        assert!(app.train.is_none());
+        assert!(!app.train_requested);
+        assert!(app.train_error.is_none());
+        assert!(app.train_device_changed.is_some());
+        assert!(app.warning.contains("MacBook Pro Microphone"));
+
+        // Attempting to re-arm Train on the switched device refuses without setting a fatal error.
+        app.ensure_train_session(30);
+        assert!(app.train.is_none());
+        assert!(app.train_error.is_none());
+
+        // Clean quit still succeeds (no false storage failure).
+        assert!(app.finish_training(40).is_ok());
+
+        // Returning to the original device clears the device-change guard.
+        apply_input_reconnected(&mut app, &bose, false, true, 50);
+        assert_eq!(app.state, SourceState::Paused);
+        assert!(app.train_device_changed.is_none());
+        assert!(app.warning.is_empty());
+    }
 }

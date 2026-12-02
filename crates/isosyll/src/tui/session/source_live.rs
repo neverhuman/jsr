@@ -37,11 +37,32 @@ pub(super) fn live_worker(
             if cancel.load(Ordering::Acquire) {
                 return Err("session cancelled".into());
             }
-            let (chunk, done, park) = {
+            let (chunk, done, park, disconnect) = {
                 let mut router = route.lock().map_err(|_| "speech journal poisoned")?;
                 let chunk = router.next_chunk()?;
-                (chunk, router.is_done(), router.take_park_boundary())
+                (
+                    chunk,
+                    router.is_done(),
+                    router.take_park_boundary(),
+                    router.take_disconnect_boundary(),
+                )
             };
+            if let Some(reason) = disconnect {
+                let end = route
+                    .lock()
+                    .map_err(|_| "speech journal poisoned")?
+                    .stats()
+                    .captured_samples;
+                if let Some(id) = segmenter.abort_open_epoch_at(end) {
+                    let _ = events.send(Wire::Ui(UiEvent::Incomplete { id, reason }));
+                }
+                segment_training = None;
+                segment_passive = false;
+                previous_end = None;
+                discontinuous = false;
+                early_notified = false;
+                continue;
+            }
             if let Some(token) = park {
                 finish_boundary(
                     &mut segmenter,

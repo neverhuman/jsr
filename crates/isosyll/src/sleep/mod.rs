@@ -48,6 +48,8 @@ pub struct Route {
     eof: bool,
     park_token: Option<u64>,
     park_boundary_taken: bool,
+    disconnect_reason: Option<String>,
+    disconnect_boundary_taken: bool,
     wake_count: u64,
     last_wake: Option<WakeReason>,
     pending_wake: Option<(u64, WakeReason, Instant)>,
@@ -86,6 +88,8 @@ impl Route {
             eof: false,
             park_token: None,
             park_boundary_taken: false,
+            disconnect_reason: None,
+            disconnect_boundary_taken: false,
             wake_count: 0,
             last_wake: None,
             pending_wake: None,
@@ -320,6 +324,7 @@ impl Route {
 
     pub fn is_done(&self) -> bool {
         self.park_token.is_none()
+            && self.disconnect_reason.is_none()
             && self.eof
             && self.cursor == self.journal.end()
             && self.in_flight_end.is_none()
