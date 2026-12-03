@@ -48,20 +48,22 @@ pub(crate) fn commit_clip_to_ledger(
     }
     let pcm = verified_clip_pcm(profile_dir, cap, prev_admitted_utt_id)?;
     let prompt = train_prompt(&cap.clip_id, source, admitted_text)?;
-    if let Some(committed) = ledger
-        .materialize()
-        .map_err(|error| error.to_string())?
-        .captures
-        .into_iter()
-        .find(|record| {
-            record.family_id == prompt.family_id
-                && record.audio_sha256 == cap.audio_sha256
-                && normalise_text(&record.spoken_text) == normalise_text(admitted_text)
-                && record.profile_id == profile_id
-                && record.chain_revision_id == chain_revision_id
-        })
-    {
-        return Ok(Some(committed)); // Recover a ledger commit whose inbox decision acknowledgment failed.
+    if prev_admitted_utt_id.is_none() {
+        if let Some(committed) = ledger
+            .materialize()
+            .map_err(|error| error.to_string())?
+            .captures
+            .into_iter()
+            .find(|record| {
+                record.family_id == prompt.family_id
+                    && record.audio_sha256 == cap.audio_sha256
+                    && normalise_text(&record.spoken_text) == normalise_text(admitted_text)
+                    && record.profile_id == profile_id
+                    && record.chain_revision_id == chain_revision_id
+            })
+        {
+            return Ok(Some(committed)); // Recover a ledger commit whose inbox decision acknowledgment failed.
+        }
     }
     let history = ledger.capture_history().map_err(|e| e.to_string())?;
     let attempt_id = if history

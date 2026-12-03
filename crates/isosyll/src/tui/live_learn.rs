@@ -20,6 +20,8 @@ use crate::audio::playback::ClipPlayer;
 
 #[path = "live_learn_actions.rs"]
 mod actions;
+#[path = "live_learn_editor.rs"]
+pub mod editor;
 #[path = "live_learn_io.rs"]
 mod io_worker;
 #[path = "live_learn_ledger.rs"]
@@ -30,6 +32,7 @@ mod playback;
 mod views;
 
 pub(super) use actions::dispatch_live_learn_key;
+pub use editor::{EditorAction, InlineTextEditor};
 use io_worker::{
     open_profile_for_live_learn, stop_teacher_worker, LiveClipWriteJob, LiveClipWriteReceipt,
     LiveClipWriter,
@@ -46,7 +49,7 @@ pub struct LiveLearnState {
     pub drawer_open: bool,
     pub models_overlay_open: bool,
     pub editing: bool,
-    pub edit_buf: String,
+    pub editor: InlineTextEditor,
     pub selected: usize,
     pub model_selected: usize,
     pub model_rows: Vec<TeacherModelRow>,
@@ -66,6 +69,8 @@ pub struct LiveLearnState {
     pub snippet_sort: SnippetSort,
     pub review_count: usize,
     pub low_conf_total: usize,
+    pub auto_bank_count: usize,
+    pub trained_count: usize,
     pub all_snippet_count: usize,
     pub visible_snippets: Vec<LiveClipSummary>,
     pub pending_diffs: Vec<LiveClipSummary>,
@@ -94,7 +99,7 @@ impl Default for LiveLearnState {
             drawer_open: false,
             models_overlay_open: false,
             editing: false,
-            edit_buf: String::new(),
+            editor: InlineTextEditor::default(),
             selected: 0,
             model_selected: 0,
             model_rows: Vec::new(),
@@ -110,10 +115,12 @@ impl Default for LiveLearnState {
             worker_status: None,
             counts: LiveInboxCounts::default(),
             profile_train_count: 0,
-            snippet_filter: SnippetFilter::NeedsReview,
-            snippet_sort: SnippetSort::LowestConf,
+            snippet_filter: SnippetFilter::All,
+            snippet_sort: SnippetSort::HighestQuality,
             review_count: 0,
             low_conf_total: 0,
+            auto_bank_count: 0,
+            trained_count: 0,
             all_snippet_count: 0,
             visible_snippets: Vec::new(),
             pending_diffs: Vec::new(),
@@ -458,7 +465,7 @@ impl LiveLearnState {
                     &chain_rev,
                     &agreement,
                     now_ms,
-                    1,
+                    16,
                 )
                 .map_err(|e| e.to_string())
         });
@@ -471,7 +478,7 @@ impl LiveLearnState {
                 }
                 if !auto_ids.is_empty() {
                     out.toast = Some(format!(
-                        "✓ Auto-added {} agreed clip(s) to {} training set",
+                        "✓ Auto-added {} high-conf clip(s) to {} training set",
                         auto_ids.len(),
                         prof_id
                     ));

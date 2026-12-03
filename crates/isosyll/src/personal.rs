@@ -17,12 +17,14 @@ use ultra_personal::{
 mod bank;
 #[path = "personal_datasets.rs"]
 mod datasets;
+#[path = "personal_live.rs"]
+mod live;
 #[path = "personal_models.rs"]
 pub(crate) mod models;
 #[path = "personal_profiles.rs"]
 mod profiles;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PersonalCmd {
     Model(models::ModelCommand),
     Profiles {
@@ -64,6 +66,20 @@ pub enum PersonalCmd {
         baseline: PathBuf,
         candidate: Option<PathBuf>,
         out: PathBuf,
+    },
+    LiveStatus {
+        personal_dir: Option<PathBuf>,
+        profile: String,
+        json: bool,
+    },
+    LiveReconcile {
+        personal_dir: Option<PathBuf>,
+        profile: String,
+        teacher_min_mean: Option<f32>,
+        teacher_min_token: Option<f32>,
+        required_teachers: Option<usize>,
+        dry_run: bool,
+        json: bool,
     },
 }
 
@@ -281,8 +297,88 @@ pub fn parse_args(args: &[String]) -> Result<Option<PersonalCmd>, String> {
                 Ok(Some(PersonalCmd::SnapshotVerify { dir }))
             }
         }
+        "live-status" => {
+            let mut personal_dir = None;
+            let mut profile = None;
+            let mut json = false;
+            while let Some(raw) = iter.next() {
+                if raw == "--help" || raw == "-h" {
+                    return Ok(None);
+                }
+                let (flag, inline) = split_flag(raw);
+                match flag {
+                    "--personal-dir" => {
+                        personal_dir = Some(PathBuf::from(next_flag_val(flag, inline, &mut iter)?))
+                    }
+                    "--profile" => profile = Some(next_flag_val(flag, inline, &mut iter)?),
+                    "--json" => json = true,
+                    other => return Err(format!("unknown argument '{other}'")),
+                }
+            }
+            let profile = profile.ok_or("personal live-status needs --profile <id>")?;
+            Ok(Some(PersonalCmd::LiveStatus {
+                personal_dir,
+                profile,
+                json,
+            }))
+        }
+        "live-reconcile" => {
+            let mut personal_dir = None;
+            let mut profile = None;
+            let mut teacher_min_mean = None;
+            let mut teacher_min_token = None;
+            let mut required_teachers = None;
+            let mut dry_run = false;
+            let mut json = false;
+            while let Some(raw) = iter.next() {
+                if raw == "--help" || raw == "-h" {
+                    return Ok(None);
+                }
+                let (flag, inline) = split_flag(raw);
+                match flag {
+                    "--personal-dir" => {
+                        personal_dir = Some(PathBuf::from(next_flag_val(flag, inline, &mut iter)?))
+                    }
+                    "--profile" => profile = Some(next_flag_val(flag, inline, &mut iter)?),
+                    "--teacher-min-mean" => {
+                        let v = next_flag_val(flag, inline, &mut iter)?;
+                        teacher_min_mean = Some(
+                            v.parse::<f32>()
+                                .map_err(|_| format!("--teacher-min-mean: invalid value '{v}'"))?,
+                        );
+                    }
+                    "--teacher-min-token" => {
+                        let v = next_flag_val(flag, inline, &mut iter)?;
+                        teacher_min_token = Some(
+                            v.parse::<f32>()
+                                .map_err(|_| format!("--teacher-min-token: invalid value '{v}'"))?,
+                        );
+                    }
+                    "--required-teachers" => {
+                        let v = next_flag_val(flag, inline, &mut iter)?;
+                        required_teachers = Some(
+                            v.parse::<usize>()
+                                .map_err(|_| format!("--required-teachers: invalid value '{v}'"))?,
+                        );
+                    }
+                    "--dry-run" => dry_run = true,
+                    "--json" => json = true,
+                    other => return Err(format!("unknown argument '{other}'")),
+                }
+            }
+            let profile = profile.ok_or("personal live-reconcile needs --profile <id>")?;
+            Ok(Some(PersonalCmd::LiveReconcile {
+                personal_dir,
+                profile,
+                teacher_min_mean,
+                teacher_min_token,
+                required_teachers,
+                dry_run,
+                json,
+            }))
+        }
         other => Err(format!(
-            "unknown personal subcommand '{other}'; expected profiles|bank-import|bank-generate|snapshot|snapshot-verify|snapshot-import|evaluate|model-activate|model-deactivate"
+            "unknown personal subcommand '{other}'; expected profiles|live-status|live-reconcile|bank-import|bank-generate|snapshot|snapshot-verify|snapshot-import|evaluate|model-activate|model-deactivate"
         )),
     }
 }
@@ -311,6 +407,28 @@ pub fn run(cmd: &PersonalCmd) -> Result<(), String> {
         PersonalCmd::Profiles { personal_dir, json } => {
             profiles::show(&store_for(personal_dir.as_ref()), *json)
         }
+        PersonalCmd::LiveStatus {
+            personal_dir,
+            profile,
+            json,
+        } => live::show_status(&store_for(personal_dir.as_ref()), profile, *json),
+        PersonalCmd::LiveReconcile {
+            personal_dir,
+            profile,
+            teacher_min_mean,
+            teacher_min_token,
+            required_teachers,
+            dry_run,
+            json,
+        } => live::reconcile(
+            &store_for(personal_dir.as_ref()),
+            profile,
+            *teacher_min_mean,
+            *teacher_min_token,
+            *required_teachers,
+            *dry_run,
+            *json,
+        ),
         PersonalCmd::BankImport {
             personal_dir,
             profile,

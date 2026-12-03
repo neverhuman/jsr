@@ -11,9 +11,9 @@ use crate::text::{normalise_text, normalise_words};
 
 use super::io_store;
 use super::{
-    evaluate_agreement, AgreementConfig, AgreementOutcome, DecidedBy, LiveClipCapture,
-    LiveClipDecision, LiveClipState, LiveClipSummary, LiveInboxCounts, LiveInboxEvent,
-    LiveTeacherScore, LIVE_INBOX_FILE, LIVE_SCORES_FILE,
+    evaluate_agreement, representative_teacher_score, AgreementConfig, AgreementOutcome, DecidedBy,
+    LiveClipCapture, LiveClipDecision, LiveClipState, LiveClipSummary, LiveInboxCounts,
+    LiveInboxEvent, LiveTeacherScore, LIVE_INBOX_FILE, LIVE_SCORES_FILE,
 };
 
 #[path = "live_inbox_actions.rs"]
@@ -26,7 +26,8 @@ pub struct LiveInboxStore {
     inbox_path: PathBuf,
     scores_path: PathBuf,
     captures: Vec<LiveClipCapture>,
-    decisions: BTreeMap<String, (LiveClipDecision, String, Option<String>)>,
+    decisions: BTreeMap<String, (LiveClipDecision, String, Option<String>, DecidedBy)>,
+    reopened_clips: BTreeSet<String>,
     scores_by_clip: BTreeMap<String, Vec<LiveTeacherScore>>,
     auto_phrase_counts: BTreeMap<String, usize>,
     reconcile_cursor: usize,
@@ -41,6 +42,7 @@ impl LiveInboxStore {
             profile_dir,
             captures: Vec::new(),
             decisions: BTreeMap::new(),
+            reopened_clips: BTreeSet::new(),
             scores_by_clip: BTreeMap::new(),
             auto_phrase_counts: BTreeMap::new(),
             reconcile_cursor: 0,
@@ -57,6 +59,7 @@ impl LiveInboxStore {
         let rows = io_store::read_validated_inbox(&self.inbox_path)?;
         self.captures.clear();
         self.decisions.clear();
+        self.reopened_clips.clear();
         self.auto_phrase_counts.clear();
         for row in rows {
             match row.event {
@@ -66,19 +69,31 @@ impl LiveInboxStore {
                     decision,
                     admitted_text,
                     admitted_utt_id,
+                    decided_by,
                     ..
                 } => {
+                    if let Some((LiveClipDecision::AutoAdmitted, prev_txt, _, _)) =
+                        self.decisions.get(&clip_id)
+                    {
+                        if let Some(c) = self.auto_phrase_counts.get_mut(&normalise_text(prev_txt))
+                        {
+                            *c = c.saturating_sub(1);
+                        }
+                    }
                     if decision == LiveClipDecision::AutoAdmitted {
                         *self
                             .auto_phrase_counts
                             .entry(normalise_text(&admitted_text))
                             .or_insert(0) += 1;
                     }
-                    self.decisions
-                        .insert(clip_id, (decision, admitted_text, admitted_utt_id));
+                    self.reopened_clips.remove(&clip_id);
+                    self.decisions.insert(
+                        clip_id,
+                        (decision, admitted_text, admitted_utt_id, decided_by),
+                    );
                 }
                 LiveInboxEvent::Reopened { clip_id, .. } => {
-                    if let Some((LiveClipDecision::AutoAdmitted, prev_txt, _)) =
+                    if let Some((LiveClipDecision::AutoAdmitted, prev_txt, _, _)) =
                         self.decisions.remove(&clip_id)
                     {
                         if let Some(c) = self.auto_phrase_counts.get_mut(&normalise_text(&prev_txt))
@@ -86,6 +101,7 @@ impl LiveInboxStore {
                             *c = c.saturating_sub(1);
                         }
                     }
+                    self.reopened_clips.insert(clip_id);
                 }
             }
         }
@@ -160,7 +176,7 @@ impl LiveInboxStore {
         let utt_id = self
             .decisions
             .get(clip_id)
-            .and_then(|(_, _, utt)| utt.as_deref());
+            .and_then(|(_, _, utt, _)| utt.as_deref());
         io_store::resolve_clip_wav(&self.profile_dir, &cap.audio_relpath, utt_id)
     }
 
@@ -272,7 +288,9 @@ impl LiveInboxStore {
         for (index, cap) in pending_caps {
             self.reconcile_cursor = index; // Failed mutations are retried at the same item.
             let next = (index + 1) % total;
-            if self.decisions.contains_key(&cap.clip_id) {
+            if self.decisions.contains_key(&cap.clip_id)
+                || self.reopened_clips.contains(&cap.clip_id)
+            {
                 self.reconcile_cursor = next;
                 continue;
             }
@@ -288,19 +306,25 @@ impl LiveInboxStore {
                 self.reconcile_cursor = next;
                 continue;
             }
-            let norm = normalise_text(&cap.fast_text);
+            let norm = representative_teacher_score(&matching)
+                .map(|s| normalise_text(&s.teacher_text))
+                .unwrap_or_else(|| normalise_text(&cap.fast_text));
             let repeats = self.auto_phrase_counts.get(&norm).copied().unwrap_or(0);
             match evaluate_agreement(&cap, &matching, cfg, repeats) {
-                AgreementOutcome::AutoAdmit => {
-                    let chosen = matching[0].teacher_text.trim().to_owned();
+                AgreementOutcome::AutoAdmit {
+                    chosen_text,
+                    decided_by,
+                    source,
+                    high_value_error,
+                } => {
                     let rec = io_store::commit_clip_to_ledger(
                         &self.profile_dir,
                         ledger,
                         &cap,
                         None,
-                        &chosen,
-                        "live_auto_agree",
-                        false,
+                        &chosen_text,
+                        source,
+                        high_value_error,
                         &held_out_grams,
                         session_id,
                         profile_id,
@@ -313,15 +337,8 @@ impl LiveInboxStore {
                     } else {
                         LiveClipDecision::Discarded
                     };
-                    self.record_decision(
-                        &cap,
-                        dec,
-                        &chosen,
-                        utt_id,
-                        DecidedBy::AutoAgreement,
-                        now_ms,
-                    )
-                    .map_err(|e| e.to_string())?;
+                    self.record_decision(&cap, dec, &chosen_text, utt_id, decided_by, now_ms)
+                        .map_err(|e| e.to_string())?;
                     if dec == LiveClipDecision::AutoAdmitted {
                         auto_admitted.push(cap.clip_id.clone());
                     }
@@ -380,7 +397,10 @@ impl LiveInboxStore {
             LiveClipDecision::AcceptedEdited => "live_user_edited",
             _ => "live_user_manual",
         };
-        let prev_utt_id = self.decisions.get(clip_id).and_then(|(_, _, u)| u.clone());
+        let prev_utt_id = self
+            .decisions
+            .get(clip_id)
+            .and_then(|(_, _, u, _)| u.clone());
         let high_value = normalise_text(trimmed) != normalise_text(&cap.fast_text);
         let rec = io_store::commit_clip_to_ledger(
             &self.profile_dir,
@@ -412,15 +432,15 @@ impl LiveInboxStore {
                     .get(&cap.clip_id)
                     .cloned()
                     .unwrap_or_default();
-                let repeats = self
-                    .auto_phrase_counts
-                    .get(&normalise_text(&cap.fast_text))
-                    .copied()
-                    .unwrap_or(0);
+                let norm = representative_teacher_score(&scores)
+                    .map(|s| normalise_text(&s.teacher_text))
+                    .unwrap_or_else(|| normalise_text(&cap.fast_text));
+                let repeats = self.auto_phrase_counts.get(&norm).copied().unwrap_or(0);
                 let state = super::classify_clip_state(
                     cap,
                     &scores,
                     self.decisions.get(&cap.clip_id),
+                    self.reopened_clips.contains(&cap.clip_id),
                     repeats,
                     cfg,
                 );
@@ -441,6 +461,6 @@ impl LiveInboxStore {
     }
 
     pub fn counts(&self, cfg: &AgreementConfig) -> LiveInboxCounts {
-        super::tally_counts(&self.summaries(cfg))
+        super::tally_counts(&self.summaries(cfg), cfg)
     }
 }

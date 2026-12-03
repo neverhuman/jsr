@@ -174,7 +174,9 @@ fn ensure_model_reports_missing_and_refuses_corrupt_weights_fail_closed() {
     ));
     let err = ensure_model_ready(spec, tmp.path(), true, false, None, |_| {}).unwrap_err();
     assert!(err.to_string().contains("damaged model"));
-    let _ = AgreementOutcome::AutoAdmit;
+    let _ = AgreementOutcome::SkipNoise {
+        reason: String::new(),
+    };
 }
 
 #[test]

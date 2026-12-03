@@ -8,7 +8,7 @@ use ultra_personal::{DecidedBy, LiveClipDecision, LiveClipState};
 use super::super::app::App;
 use super::super::input::KeyOutcome;
 use super::super::tiers::ViewMode;
-use super::{LiveLearnOutcome, LiveLearnState, SnippetFilter};
+use super::{EditorAction, LiveLearnOutcome, LiveLearnState, SnippetFilter};
 
 /// Dispatch `[L]` Live Learn toggle, `[d]` Diff Review, `[D]` Teacher Models, and modal keys.
 /// Returns `Some(KeyOutcome)` if the key was consumed.
@@ -87,7 +87,7 @@ impl LiveLearnState {
         self.drawer_open = true;
         self.models_overlay_open = false;
         self.editing = false;
-        self.edit_buf.clear();
+        self.editor.clear();
         self.last_poll_ms = now_ms;
         if let Some(inbox) = self.inbox.as_mut() {
             let _ = inbox.reload_scores();
@@ -116,11 +116,15 @@ impl LiveLearnState {
     pub fn close_drawer(&mut self, _now_ms: u64) -> LiveLearnOutcome {
         self.drawer_open = false;
         self.editing = false;
-        self.edit_buf.clear();
+        self.editor.clear();
+        let was_holding = self.playback.holding();
         self.playback.stop();
         LiveLearnOutcome {
             dirty: true,
-            toast: None,
+            toast: was_holding.then(|| {
+                "Audio Bank closed · input parked after playback — press [p] to resume dictation"
+                    .into()
+            }),
             pause_mic: None,
         }
     }
@@ -142,15 +146,18 @@ impl LiveLearnState {
             KeyCode::Esc | KeyCode::Char('d') => self.close_drawer(now_ms),
             KeyCode::Char('1') => self.set_snippet_filter(SnippetFilter::NeedsReview),
             KeyCode::Char('2') => self.set_snippet_filter(SnippetFilter::LowConfidence),
-            KeyCode::Char('3') => self.set_snippet_filter(SnippetFilter::All),
+            KeyCode::Char('3') => self.set_snippet_filter(SnippetFilter::AutoBank),
+            KeyCode::Char('4') => self.set_snippet_filter(SnippetFilter::Trained),
+            KeyCode::Char('5') => self.set_snippet_filter(SnippetFilter::All),
             KeyCode::Tab => self.set_snippet_filter(self.snippet_filter.next()),
             KeyCode::Char('s') => {
-                self.snippet_sort = self.snippet_sort.toggle();
+                self.snippet_sort = self.snippet_sort.next();
                 self.selected = 0;
                 self.refresh_views();
                 LiveLearnOutcome {
                     dirty: true,
-                    ..LiveLearnOutcome::default()
+                    toast: Some(format!("Audio Bank sort → {}", self.snippet_sort.label())),
+                    pause_mic: None,
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => {
@@ -186,6 +193,7 @@ impl LiveLearnState {
             KeyCode::Char('u') => self.undo_last_decision(now_ms, session),
             KeyCode::Char('e') => self.begin_edit_selected(),
             KeyCode::Char('x') | KeyCode::Backspace => self.discard_selected(now_ms),
+            KeyCode::Char('r') => self.replay_selected(),
             KeyCode::Char(' ') => self.toggle_play_selected(),
             _ => LiveLearnOutcome::default(),
         }
@@ -193,16 +201,23 @@ impl LiveLearnState {
 
     fn begin_edit_selected(&mut self) -> LiveLearnOutcome {
         if let Some(item) = self.selected_snippet() {
-            let seed = match &item.state {
-                LiveClipState::FlaggedDiff { teacher_text, .. } => teacher_text.clone(),
-                LiveClipState::UserAdmitted { admitted_text, .. } => admitted_text.clone(),
-                _ => item
-                    .scores
-                    .last()
-                    .map(|s| s.teacher_text.clone())
-                    .unwrap_or_else(|| item.capture.fast_text.clone()),
-            };
-            self.edit_buf = seed;
+            let mut seeds: Vec<(&'static str, String)> = Vec::new();
+            match &item.state {
+                LiveClipState::AutoAdmitted { admitted_text, .. }
+                | LiveClipState::UserAdmitted { admitted_text, .. } => {
+                    seeds.push(("Admitted", admitted_text.clone()));
+                }
+                LiveClipState::FlaggedDiff { teacher_text, .. } => {
+                    seeds.push(("Teacher", teacher_text.clone()));
+                }
+                _ => {}
+            }
+            for (idx, score) in item.scores.iter().enumerate() {
+                let label = if idx == 0 { "Teacher" } else { "Teacher 2" };
+                seeds.push((label, score.teacher_text.clone()));
+            }
+            seeds.push(("Fast", item.capture.fast_text.clone()));
+            self.editor.open(seeds);
             self.editing = true;
         }
         LiveLearnOutcome {
@@ -217,19 +232,16 @@ impl LiveLearnState {
         now_ms: u64,
         session: Option<&mut ultra_personal::TrainSession>,
     ) -> LiveLearnOutcome {
-        match key.code {
-            KeyCode::Esc => {
+        match self.editor.handle_key(key) {
+            EditorAction::Cancel => {
                 self.editing = false;
-                self.edit_buf.clear();
                 LiveLearnOutcome {
                     dirty: true,
                     ..LiveLearnOutcome::default()
                 }
             }
-            KeyCode::Enter => {
-                let text = self.edit_buf.trim().to_owned();
+            EditorAction::Submit(text) => {
                 self.editing = false;
-                self.edit_buf.clear();
                 self.admit_selected(
                     LiveClipDecision::AcceptedEdited,
                     Some(text),
@@ -237,21 +249,16 @@ impl LiveLearnState {
                     session,
                 )
             }
-            KeyCode::Backspace => {
-                self.edit_buf.pop();
-                LiveLearnOutcome {
-                    dirty: true,
-                    ..LiveLearnOutcome::default()
-                }
-            }
-            KeyCode::Char(c) if !c.is_control() => {
-                self.edit_buf.push(c);
-                LiveLearnOutcome {
-                    dirty: true,
-                    ..LiveLearnOutcome::default()
-                }
-            }
-            _ => LiveLearnOutcome::default(),
+            EditorAction::ReplayAudio => self.replay_selected(),
+            EditorAction::SeedCycled(label) => LiveLearnOutcome {
+                dirty: true,
+                toast: Some(format!("Edit seed → {label}")),
+                pause_mic: None,
+            },
+            EditorAction::Continue => LiveLearnOutcome {
+                dirty: true,
+                ..LiveLearnOutcome::default()
+            },
         }
     }
 
@@ -270,7 +277,9 @@ impl LiveLearnState {
             None => match decision {
                 LiveClipDecision::AcceptedTeacher => match &diff.state {
                     LiveClipState::FlaggedDiff { teacher_text, .. } => teacher_text.clone(),
-                    _ => diff.capture.fast_text.clone(),
+                    _ => ultra_personal::representative_teacher_score(&diff.scores)
+                        .map(|s| s.teacher_text.clone())
+                        .unwrap_or_else(|| diff.capture.fast_text.clone()),
                 },
                 _ => diff.capture.fast_text.clone(),
             },
@@ -334,10 +343,21 @@ impl LiveLearnState {
         now_ms: u64,
         session: Option<&mut ultra_personal::TrainSession>,
     ) -> LiveLearnOutcome {
-        let Some(clip_id) = self.last_undo_clip_id.clone() else {
+        let clip_id = self.last_undo_clip_id.clone().or_else(|| {
+            self.selected_snippet().and_then(|item| {
+                matches!(
+                    item.state,
+                    LiveClipState::AutoAdmitted { .. }
+                        | LiveClipState::UserAdmitted { .. }
+                        | LiveClipState::Discarded { .. }
+                )
+                .then(|| item.capture.clip_id.clone())
+            })
+        });
+        let Some(clip_id) = clip_id else {
             return LiveLearnOutcome {
                 dirty: true,
-                toast: Some("Nothing to undo in Diff Review".into()),
+                toast: Some("Nothing to undo in Audio Bank".into()),
                 pause_mic: None,
             };
         };

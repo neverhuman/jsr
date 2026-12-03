@@ -7,18 +7,21 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
-use ultra_personal::{align_words, normalise_words, LiveClipState, WordMatchState};
+use ultra_personal::{
+    align_words, normalise_words, representative_teacher_score, DecidedBy, LiveClipState,
+    WordMatchState,
+};
 
 pub(super) use super::live_models::{live_learn_header_badge, segment_live_badge, truncate};
 use super::Palette;
 use crate::tui::app::App;
-use crate::tui::live_learn::{SnippetFilter, SnippetSort};
+use crate::tui::live_learn::SnippetFilter;
 use crate::tui::sanitize::sanitize_display;
 
-/// Render the centered `[d]` Snippets, Low-Confidence & Diff Review drawer over `F1 Cockpit`.
+/// Render the centered `[d]` Audio Bank, Confidence Rank & Text Editor drawer over `F1 Cockpit`.
 pub(super) fn draw_live_diff_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
-    let w = area.width.saturating_sub(4).clamp(48, 116).min(area.width);
-    let h = area.height.saturating_sub(2).clamp(15, 27).min(area.height);
+    let w = area.width.saturating_sub(4).clamp(52, 124).min(area.width);
+    let h = area.height.saturating_sub(2).clamp(16, 29).min(area.height);
     let rect = Rect {
         x: area.x + area.width.saturating_sub(w) / 2,
         y: area.y + area.height.saturating_sub(h) / 2,
@@ -26,7 +29,7 @@ pub(super) fn draw_live_diff_overlay(frame: &mut Frame<'_>, area: Rect, app: &Ap
         height: h,
     };
     frame.render_widget(Clear, rect);
-    let outer = p.block(" LIVE LEARN · [d] SNIPPETS, LOW-CONF & FAST vs TEACHER REVIEW ");
+    let outer = p.block(" LIVE LEARN · [d] AUDIO BANK, CONFIDENCE RANK & TEXT EDITOR ");
     let inner = outer.inner(rect);
     frame.render_widget(outer, rect);
     if inner.width < 24 || inner.height < 11 {
@@ -38,7 +41,7 @@ pub(super) fn draw_live_diff_overlay(frame: &mut Frame<'_>, area: Rect, app: &Ap
         .constraints([
             Constraint::Length(3),
             Constraint::Min(4),
-            Constraint::Length(8),
+            Constraint::Length(9),
             Constraint::Length(2),
         ])
         .split(inner);
@@ -69,10 +72,7 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
             Style::default().fg(p.muted)
         }
     };
-    let sort_label = match ll.snippet_sort {
-        SnippetSort::LowestConf => "Lowest Conf ↑",
-        SnippetSort::Newest => "Newest ↓",
-    };
+    let sort_label = ll.snippet_sort.label();
     let lines = vec![
         Line::from(vec![
             Span::styled(" Profile: ", Style::default().fg(p.muted)),
@@ -89,31 +89,36 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
                 format!("{} ({worker})", sanitize_display(&ll.cfg.teacher_model)),
                 Style::default().fg(p.foreground),
             ),
+            Span::styled(
+                format!("  Q:{}", ll.counts.queued),
+                Style::default().fg(p.muted),
+            ),
         ]),
         Line::from(vec![
             Span::styled(
-                format!(" [1] Review ({})  ", ll.review_count),
+                format!(" [1] Review ({}) ", ll.review_count),
                 tab_style(ll.snippet_filter == SnippetFilter::NeedsReview),
             ),
             Span::styled(
-                format!("[2] Low Conf ({})  ", ll.low_conf_total),
+                format!("[2] Low ({}) ", ll.low_conf_total),
                 tab_style(ll.snippet_filter == SnippetFilter::LowConfidence),
             ),
             Span::styled(
-                format!("[3] All ({})  ", ll.all_snippet_count),
+                format!("[3] Auto ({}) ", ll.auto_bank_count),
+                tab_style(ll.snippet_filter == SnippetFilter::AutoBank),
+            ),
+            Span::styled(
+                format!("[4] Trained ({}) ", ll.trained_count),
+                tab_style(ll.snippet_filter == SnippetFilter::Trained),
+            ),
+            Span::styled(
+                format!("[5] All ({}) ", ll.all_snippet_count),
                 tab_style(ll.snippet_filter == SnippetFilter::All),
             ),
-            Span::styled(" ·  Sort [s]: ", Style::default().fg(p.muted)),
+            Span::styled("· [s] ", Style::default().fg(p.muted)),
             Span::styled(
                 sort_label,
                 Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(
-                    "  ·  Auto:+{} Man:+{} Q:{}",
-                    ll.counts.auto_admitted, ll.counts.user_admitted, ll.counts.queued
-                ),
-                Style::default().fg(p.muted),
             ),
         ]),
     ];
@@ -124,8 +129,10 @@ fn draw_snippet_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
     let ll = &app.live_learn;
     let tab_name = match ll.snippet_filter {
         SnippetFilter::NeedsReview => "NEEDS REVIEW (DIFFS + LOW CONF)",
-        SnippetFilter::LowConfidence => "LOW-CONFIDENCE SNIPPETS",
-        SnippetFilter::All => "ALL CAPTURED SNIPPETS",
+        SnippetFilter::LowConfidence => "LOW TEACHER CONFIDENCE (CHASE)",
+        SnippetFilter::AutoBank => "AUTO-ACCEPTED AUDIO BANK (HIGH TEACHER CONF)",
+        SnippetFilter::Trained => "TRAINED AUDIO BANK (AUTO + EDITED)",
+        SnippetFilter::All => "FULL AUDIO BANK",
     };
     let title = if ll.visible_snippets.is_empty() {
         format!(" {tab_name} ")
@@ -154,12 +161,12 @@ fn draw_snippet_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
                     st.last_error.as_deref().unwrap_or("unknown")
                 )
             } else {
-                "  No snippets in this view. Press [3] for All Snippets or speak naturally.".into()
+                "  No clips in this tab. Press [5] for Full Audio Bank or speak naturally.".into()
             }
         } else if ll.active {
-            "  No snippets in this view yet — speak naturally or press [3] for All Snippets.".into()
+            "  No clips in this tab yet — speak naturally or press [5] for Full Audio Bank.".into()
         } else {
-            "  Press [L] in Cockpit to arm Live Learn, or [3] to browse saved snippets.".into()
+            "  Press [L] in Cockpit to arm Live Learn, or [5] to browse saved clips.".into()
         };
         frame.render_widget(
             Paragraph::new(msg).style(Style::default().fg(p.muted)),
@@ -175,32 +182,67 @@ fn draw_snippet_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
         let marker = if sel { "▶ " } else { "  " };
         let fast_conf_pct =
             (item.capture.fast_min_conf.min(item.capture.fast_mean_conf) * 100.0).round() as u32;
-        let (tag, tag_color, right_preview) = match &item.state {
+        let teacher_pct = item.teacher_mean_prob().map(|m| (m * 100.0).round() as u32);
+        let (tag, tag_color, primary_text, secondary_text) = match &item.state {
+            LiveClipState::AutoAdmitted {
+                admitted_text,
+                decided_by,
+                ..
+            } => {
+                let badge = match decided_by {
+                    DecidedBy::AutoTeacherConsensus => "[★2/2]",
+                    DecidedBy::AutoTeacherHighConf => "[★AUT]",
+                    _ => "[AUTO]",
+                };
+                (badge, p.green, admitted_text.as_str(), None)
+            }
             LiveClipState::FlaggedDiff {
                 teacher_text,
                 consensus: Some((a, t)),
                 ..
-            } if a == t && *t >= 2 => ("★2/2 ", p.green, Some(teacher_text.as_str())),
+            } if a == t && *t >= 2 => (
+                "★2/2 ",
+                p.green,
+                item.capture.fast_text.as_str(),
+                Some(teacher_text.as_str()),
+            ),
             LiveClipState::FlaggedDiff {
                 teacher_text,
                 consensus: Some(_),
                 ..
-            } => ("SPLIT", p.yellow, Some(teacher_text.as_str())),
-            LiveClipState::FlaggedDiff { teacher_text, .. } => {
-                ("[DIFF]", p.yellow, Some(teacher_text.as_str()))
-            }
-            LiveClipState::AutoAdmitted { .. } => ("[AUTO]", p.green, None),
+            } => (
+                "SPLIT",
+                p.yellow,
+                item.capture.fast_text.as_str(),
+                Some(teacher_text.as_str()),
+            ),
+            LiveClipState::FlaggedDiff { teacher_text, .. } => (
+                "[DIFF]",
+                p.yellow,
+                item.capture.fast_text.as_str(),
+                Some(teacher_text.as_str()),
+            ),
             LiveClipState::UserAdmitted { admitted_text, .. } => {
-                ("[EDIT]", p.cyan, Some(admitted_text.as_str()))
+                ("[EDIT]", p.cyan, admitted_text.as_str(), None)
             }
-            LiveClipState::Queued if item.capture.is_low_confidence() => ("[LOW ]", p.red, None),
-            LiveClipState::Queued => ("[ Q  ]", p.muted, None),
-            LiveClipState::Discarded { .. } => ("[DROP]", p.border, None),
+            LiveClipState::Queued if item.capture.is_low_confidence() => {
+                ("[LOW ]", p.red, item.capture.fast_text.as_str(), None)
+            }
+            LiveClipState::Queued => ("[ Q  ]", p.muted, item.capture.fast_text.as_str(), None),
+            LiveClipState::Discarded { .. } => {
+                ("[DROP]", p.border, item.capture.fast_text.as_str(), None)
+            }
         };
         let style = if sel {
             Style::default().fg(p.cyan).add_modifier(Modifier::BOLD)
         } else {
             p.text()
+        };
+        let (t_label, t_color) = match teacher_pct {
+            Some(pct) if pct >= 90 => (format!("T:{pct:>3}% "), p.green),
+            Some(pct) if pct >= 75 => (format!("T:{pct:>3}% "), p.yellow),
+            Some(pct) => (format!("T:{pct:>3}% "), p.red),
+            None => ("T: --  ".to_owned(), p.muted),
         };
         let mut spans = vec![
             Span::styled(marker, style),
@@ -209,10 +251,15 @@ fn draw_snippet_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
                 Style::default().fg(tag_color).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!(
-                    "{:.1}s F:{:>3}%  ",
-                    item.capture.duration_sec, fast_conf_pct
-                ),
+                format!("{:>4.1}s ", item.capture.duration_sec),
+                Style::default().fg(p.muted),
+            ),
+            Span::styled(
+                t_label,
+                Style::default().fg(t_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("F:{fast_conf_pct:>3}%  "),
                 Style::default().fg(if fast_conf_pct < 75 {
                     p.yellow
                 } else {
@@ -221,13 +268,13 @@ fn draw_snippet_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
             ),
             Span::styled(
                 truncate(
-                    &sanitize_display(&item.capture.fast_text),
-                    if right_preview.is_some() { 30 } else { 62 },
+                    &sanitize_display(primary_text),
+                    if secondary_text.is_some() { 26 } else { 58 },
                 ),
                 style,
             ),
         ];
-        if let Some(right) = right_preview {
+        if let Some(right) = secondary_text {
             spans.push(Span::styled(" → ", Style::default().fg(p.muted)));
             spans.push(Span::styled(
                 truncate(&sanitize_display(right), 34),
@@ -241,7 +288,7 @@ fn draw_snippet_list(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
 
 fn draw_selected_detail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
     let ll = &app.live_learn;
-    let block = p.block(" SNIPPET INSPECTION · [Space] LISTEN · [e] EDIT ");
+    let block = p.block(" AUDIO BANK DETAIL · [Space] LISTEN · [r] REPLAY · [e] EDIT TEXT ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(item) = ll.selected_snippet() else {
@@ -261,7 +308,22 @@ fn draw_selected_detail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
             *mean_prob,
             reason.as_str(),
         )),
-        _ => item.scores.last().map(|s| {
+        LiveClipState::AutoAdmitted { decided_by, .. } => {
+            let reason = match decided_by {
+                DecidedBy::AutoTeacherConsensus => "auto-accepted (teacher consensus)",
+                DecidedBy::AutoTeacherHighConf => "auto-accepted (high teacher conf)",
+                _ => "auto-accepted (fast == teacher)",
+            };
+            representative_teacher_score(&item.scores).map(|s| {
+                (
+                    s.teacher_text.as_str(),
+                    s.model_id.as_str(),
+                    s.teacher_mean_prob,
+                    reason,
+                )
+            })
+        }
+        _ => representative_teacher_score(&item.scores).map(|s| {
             (
                 s.teacher_text.as_str(),
                 s.model_id.as_str(),
@@ -301,15 +363,34 @@ fn draw_selected_detail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
         );
         lines.push(Line::from(fast_spans));
         lines.push(Line::from(teacher_spans));
+        if let LiveClipState::AutoAdmitted { admitted_text, .. }
+        | LiveClipState::UserAdmitted { admitted_text, .. } = &item.state
+        {
+            if normalise_words(admitted_text) != normalise_words(teacher_text) {
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        " Admitted Text  : ",
+                        Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        sanitize_display(admitted_text).into_owned(),
+                        Style::default().fg(p.cyan),
+                    ),
+                ]));
+            }
+        }
         if !ll.editing {
+            let qual_pct = item.quality_score().map_or(0.0, |q| q * 100.0);
+            let min_pct = item.teacher_min_prob().unwrap_or(0.0) * 100.0;
             lines.push(Line::styled(
                 format!(
-                    " Clip: {:.1}s · {:.0} WPM · Fast min {:.0}% / mean {:.0}% · Teacher {:.0}% · {}",
+                    " Clip: {:.1}s · {:.0} WPM · Quality {:.0}% · Teacher {:.0}%/min {:.0}% · Fast {:.0}% · {}",
                     item.capture.duration_sec,
                     item.capture.wpm,
-                    item.capture.fast_min_conf * 100.0,
-                    item.capture.fast_mean_conf * 100.0,
+                    qual_pct,
                     mean_prob * 100.0,
+                    min_pct,
+                    item.capture.fast_mean_conf * 100.0,
                     sanitize_display(reason)
                 ),
                 Style::default().fg(p.muted),
@@ -348,13 +429,26 @@ fn draw_selected_detail(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette
     }
 
     if ll.editing {
+        let seed_tag = ll.editor.active_seed_label().unwrap_or("Edit");
+        let (before, cur, after) = ll.editor.split_for_render();
         lines.push(Line::from(vec![
             Span::styled(
-                " Edit [Enter]   : ",
+                format!(" Edit [{seed_tag}] : "),
                 Style::default().fg(p.magenta).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("{}_", sanitize_display(&ll.edit_buf)),
+                sanitize_display(before).into_owned(),
+                Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                sanitize_display(cur).into_owned(),
+                Style::default()
+                    .fg(p.background)
+                    .bg(p.cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                sanitize_display(after).into_owned(),
                 Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
             ),
         ]));
@@ -371,18 +465,40 @@ fn draw_controls(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
     let line = if app.live_learn.editing {
         Line::from(vec![
             Span::styled(
-                " [Enter]",
-                Style::default().fg(p.green).add_modifier(Modifier::BOLD),
+                " [←/→]",
+                Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
             ),
+            Span::styled(" Move ", Style::default().fg(p.muted)),
             Span::styled(
-                " Save edited snippet to training set   ",
-                Style::default().fg(p.muted),
+                "[Alt+←/→]",
+                Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
             ),
+            Span::styled(" Word ", Style::default().fg(p.muted)),
             Span::styled(
-                "[Esc]",
+                "[Ctrl+W]",
+                Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" DelWord ", Style::default().fg(p.muted)),
+            Span::styled(
+                "[Tab]",
+                Style::default().fg(p.magenta).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" Seed ", Style::default().fg(p.muted)),
+            Span::styled(
+                "[Ctrl+P/F2]",
                 Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(" Cancel edit", Style::default().fg(p.muted)),
+            Span::styled(" Listen ", Style::default().fg(p.muted)),
+            Span::styled(
+                "[Enter]",
+                Style::default().fg(p.green).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" Save ", Style::default().fg(p.muted)),
+            Span::styled(
+                "[Esc]",
+                Style::default().fg(p.red).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" Cancel", Style::default().fg(p.muted)),
         ])
     } else {
         let play_label = if app.live_learn.player.is_playing() {
@@ -392,17 +508,17 @@ fn draw_controls(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
         };
         let mut spans = vec![
             Span::styled(
-                " [1-3/Tab]",
+                " [1-5/Tab]",
                 Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(" Filter ", Style::default().fg(p.muted)),
+            Span::styled(" Bank ", Style::default().fg(p.muted)),
             Span::styled(
                 "[s]",
                 Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(" Sort ", Style::default().fg(p.muted)),
+            Span::styled(" Rank ", Style::default().fg(p.muted)),
             Span::styled(
-                "[Space]",
+                "[Space/r]",
                 Style::default().fg(p.yellow).add_modifier(Modifier::BOLD),
             ),
             Span::styled(play_label, Style::default().fg(p.muted)),
@@ -431,19 +547,18 @@ fn draw_controls(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
                 Style::default().fg(p.red).add_modifier(Modifier::BOLD),
             ),
             Span::styled(" Drop ", Style::default().fg(p.muted)),
-        ];
-        if app.live_learn.last_undo_clip_id.is_some() {
-            spans.push(Span::styled(
+            Span::styled(
                 "[u]",
                 Style::default().fg(p.cyan).add_modifier(Modifier::BOLD),
-            ));
-            spans.push(Span::styled(" Undo ", Style::default().fg(p.muted)));
-        }
-        spans.push(Span::styled(
-            "[Esc/d]",
-            Style::default().fg(p.muted).add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(" Close", Style::default().fg(p.muted)));
+            ),
+            Span::styled(" Undo ", Style::default().fg(p.muted)),
+            Span::styled(
+                "[Esc/d]",
+                Style::default().fg(p.muted).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" Close", Style::default().fg(p.muted)),
+        ];
+        let _ = &mut spans;
         Line::from(spans)
     };
     frame.render_widget(Paragraph::new(line).style(p.text()), area);

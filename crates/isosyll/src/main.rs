@@ -105,6 +105,8 @@ isosyll personal - microphone-locked personal self-training datasets & multi-rat
 
 USAGE:
     isosyll personal profiles [--personal-dir DIR] [--json]
+    isosyll personal live-status --profile ID [--personal-dir DIR] [--json]
+    isosyll personal live-reconcile --profile ID [--teacher-min-mean 0.90] [--teacher-min-token 0.55] [--dry-run] [--json]
     isosyll personal bank-import --profile ID <FILE>... [--max-sentences N] [--personal-dir DIR]
     isosyll personal snapshot --profile ID [--id SNAP_ID] [--portable-out FRESH_DIR] [--json] [--personal-dir DIR]
     isosyll personal snapshot-verify DIR
