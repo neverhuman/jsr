@@ -81,6 +81,8 @@ pub enum LiveClipDecision {
 #[serde(rename_all = "snake_case")]
 pub enum DecidedBy {
     AutoAgreement,
+    AutoTeacherHighConf,
+    AutoTeacherConsensus,
     UserTui,
     UserCli,
 }
@@ -201,7 +203,10 @@ impl LiveWorkerStatus {
     }
 }
 
-/// Thresholds controlling automatic Fast==Teacher training admission vs. TUI diff flagging.
+/// Thresholds controlling automatic training admission vs. TUI review flagging.
+///
+/// Admission is driven by offline strong-teacher confidence and consensus rather than
+/// requiring exact agreement with the weaker real-time model.
 #[derive(Debug, Clone)]
 pub struct AgreementConfig {
     pub required_teachers: usize,
@@ -215,6 +220,16 @@ pub struct AgreementConfig {
     pub max_compression_ratio: f32,
     pub max_clipping_frac: f32,
     pub max_auto_repeats_per_phrase: usize,
+    /// Auto-admit a single strong teacher with high calibrated confidence even when fast differs.
+    pub allow_teacher_high_conf_auto: bool,
+    pub teacher_auto_min_mean_prob: f32,
+    pub teacher_auto_min_token_prob: f32,
+    pub teacher_auto_max_no_speech_prob: f32,
+    pub teacher_auto_max_compression_ratio: f32,
+    /// Auto-admit when >= 2 independent teachers unanimously agree on the normalized transcript.
+    pub consensus_auto_min_mean_prob: f32,
+    pub consensus_auto_min_token_prob: f32,
+    pub consensus_auto_max_no_speech_prob: f32,
 }
 
 impl Default for AgreementConfig {
@@ -223,14 +238,22 @@ impl Default for AgreementConfig {
             required_teachers: 1,
             min_words: 3,
             min_duration_sec: 0.7,
-            max_duration_sec: 22.0,
+            max_duration_sec: 25.0,
             min_teacher_mean_prob: 0.85,
-            min_teacher_min_prob: 0.55,
+            min_teacher_min_prob: 0.50,
             max_no_speech_prob: 0.30,
             discard_no_speech_prob: 0.80,
             max_compression_ratio: 2.2,
             max_clipping_frac: 0.01,
             max_auto_repeats_per_phrase: 3,
+            allow_teacher_high_conf_auto: true,
+            teacher_auto_min_mean_prob: 0.90,
+            teacher_auto_min_token_prob: 0.55,
+            teacher_auto_max_no_speech_prob: 0.20,
+            teacher_auto_max_compression_ratio: 2.0,
+            consensus_auto_min_mean_prob: 0.85,
+            consensus_auto_min_token_prob: 0.45,
+            consensus_auto_max_no_speech_prob: 0.25,
         }
     }
 }
@@ -238,24 +261,72 @@ impl Default for AgreementConfig {
 /// Decision produced by comparing fast real-time Isosyll against one or more offline teachers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgreementOutcome {
-    AutoAdmit,
-    FlaggedDiff { wer: f64, reason: String },
-    SkipNoise { reason: String },
+    AutoAdmit {
+        chosen_text: String,
+        decided_by: DecidedBy,
+        source: &'static str,
+        high_value_error: bool,
+    },
+    FlaggedDiff {
+        wer: f64,
+        reason: String,
+    },
+    SkipNoise {
+        reason: String,
+    },
 }
 
-/// Pure, deterministic Fast-vs-Teacher agreement classifier.
+/// Pick the best representative teacher transcript (highest consensus vote, then highest confidence).
+pub fn representative_teacher_score(scores: &[LiveTeacherScore]) -> Option<&LiveTeacherScore> {
+    if scores.is_empty() {
+        return None;
+    }
+    if scores.len() == 1 {
+        return Some(&scores[0]);
+    }
+    let mut counts: std::collections::BTreeMap<Vec<String>, usize> =
+        std::collections::BTreeMap::new();
+    for s in scores {
+        *counts.entry(normalise_words(&s.teacher_text)).or_insert(0) += 1;
+    }
+    scores.iter().max_by(|a, b| {
+        let ca = counts
+            .get(&normalise_words(&a.teacher_text))
+            .copied()
+            .unwrap_or(0);
+        let cb = counts
+            .get(&normalise_words(&b.teacher_text))
+            .copied()
+            .unwrap_or(0);
+        ca.cmp(&cb).then_with(|| {
+            a.teacher_mean_prob
+                .partial_cmp(&b.teacher_mean_prob)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    })
+}
+
+/// Pure, deterministic teacher-authority admission classifier.
+///
+/// Auto-admits when:
+/// 1. Fast == Teacher (`wer == 0`) with clean teacher confidence, OR
+/// 2. >= 2 offline teachers unanimously agree with calibrated confidence (`consensus_auto_*`), OR
+/// 3. A single strong offline teacher meets the strict high-confidence gate (`teacher_auto_*`)
+///    when `allow_teacher_high_conf_auto` is enabled.
+///
+/// Any clip correcting a fast-model error (`wer > 0`) is marked `high_value_error = true` (1.75x).
 pub fn evaluate_agreement(
     cap: &LiveClipCapture,
     scores: &[LiveTeacherScore],
     cfg: &AgreementConfig,
     existing_auto_repeats: usize,
 ) -> AgreementOutcome {
-    if scores.is_empty() {
+    let Some(chosen) = representative_teacher_score(scores) else {
         return AgreementOutcome::FlaggedDiff {
             wer: 1.0,
             reason: "no teacher score yet".into(),
         };
-    }
+    };
     let worst_nsp = scores
         .iter()
         .filter_map(|s| s.no_speech_prob)
@@ -269,6 +340,9 @@ pub fn evaluate_agreement(
             reason: format!("non-speech clip (no_speech_prob={worst_nsp:.2})"),
         };
     }
+
+    let chosen_text = chosen.teacher_text.trim().to_owned();
+    let teacher_words = normalise_words(&chosen_text).len();
     let max_wer = scores.iter().map(|s| s.wer_vs_fast).fold(0.0_f64, f64::max);
     let worst_mean = scores
         .iter()
@@ -283,33 +357,15 @@ pub fn evaluate_agreement(
         .map(|s| s.compression_ratio)
         .fold(0.0_f32, f32::max);
 
-    if max_wer > 0.0 {
-        let reason = match teacher_consensus_ratio(scores) {
-            Some((agree, total)) if agree == total => {
-                format!(
-                    "{agree}/{total} teachers agree vs fast ({:.0}% WER)",
-                    max_wer * 100.0
-                )
-            }
-            Some((agree, total)) => {
-                format!("teachers split ({agree}/{total}) — listen [Space]")
-            }
-            None => format!("fast vs teacher differ ({:.0}% WER)", max_wer * 100.0),
-        };
+    if teacher_words < cfg.min_words {
         return AgreementOutcome::FlaggedDiff {
             wer: max_wer,
-            reason,
-        };
-    }
-    if cap.word_count < cfg.min_words {
-        return AgreementOutcome::FlaggedDiff {
-            wer: 0.0,
-            reason: format!("short clip ({} words < {})", cap.word_count, cfg.min_words),
+            reason: format!("short clip ({teacher_words} words < {})", cfg.min_words),
         };
     }
     if cap.duration_sec < cfg.min_duration_sec || cap.duration_sec > cfg.max_duration_sec {
         return AgreementOutcome::FlaggedDiff {
-            wer: 0.0,
+            wer: max_wer,
             reason: format!(
                 "duration {:.1}s outside auto-admit window",
                 cap.duration_sec
@@ -318,15 +374,35 @@ pub fn evaluate_agreement(
     }
     if cap.clipping_frac > cfg.max_clipping_frac {
         return AgreementOutcome::FlaggedDiff {
-            wer: 0.0,
+            wer: max_wer,
             reason: format!("audio clipped ({:.1}%)", cap.clipping_frac * 100.0),
         };
     }
-    if worst_mean < cfg.min_teacher_mean_prob
-        || worst_min < cfg.min_teacher_min_prob
-        || worst_nsp > cfg.max_no_speech_prob
-        || max_comp >= cfg.max_compression_ratio
-    {
+
+    let repeat_guard = |outcome: AgreementOutcome| {
+        if existing_auto_repeats >= cfg.max_auto_repeats_per_phrase {
+            AgreementOutcome::SkipNoise {
+                reason: "duplicate phrase cap reached for auto-admit".into(),
+            }
+        } else {
+            outcome
+        }
+    };
+
+    // Path 1: Fast == Teacher agreement.
+    if max_wer == 0.0 {
+        if worst_mean >= cfg.min_teacher_mean_prob
+            && worst_min >= cfg.min_teacher_min_prob
+            && worst_nsp <= cfg.max_no_speech_prob
+            && max_comp < cfg.max_compression_ratio
+        {
+            return repeat_guard(AgreementOutcome::AutoAdmit {
+                chosen_text,
+                decided_by: DecidedBy::AutoAgreement,
+                source: "live_auto_agree",
+                high_value_error: false,
+            });
+        }
         return AgreementOutcome::FlaggedDiff {
             wer: 0.0,
             reason: format!(
@@ -336,19 +412,118 @@ pub fn evaluate_agreement(
             ),
         };
     }
-    if existing_auto_repeats >= cfg.max_auto_repeats_per_phrase {
-        return AgreementOutcome::SkipNoise {
-            reason: "duplicate phrase cap reached for auto-admit".into(),
+
+    // Path 2: Multi-teacher consensus (>= 2 independent teachers).
+    if let Some((agree, total)) = teacher_consensus_ratio(scores) {
+        if agree == total {
+            if worst_mean >= cfg.consensus_auto_min_mean_prob
+                && worst_min >= cfg.consensus_auto_min_token_prob
+                && worst_nsp <= cfg.consensus_auto_max_no_speech_prob
+                && max_comp < cfg.teacher_auto_max_compression_ratio
+            {
+                return repeat_guard(AgreementOutcome::AutoAdmit {
+                    chosen_text,
+                    decided_by: DecidedBy::AutoTeacherConsensus,
+                    source: "live_auto_consensus",
+                    high_value_error: true,
+                });
+            }
+            return AgreementOutcome::FlaggedDiff {
+                wer: max_wer,
+                reason: format!(
+                    "{agree}/{total} teachers agree ({:.0}%/min {:.0}% < {:.0}%/{:.0}% auto gate)",
+                    worst_mean * 100.0,
+                    worst_min * 100.0,
+                    cfg.consensus_auto_min_mean_prob * 100.0,
+                    cfg.consensus_auto_min_token_prob * 100.0,
+                ),
+            };
+        }
+        return AgreementOutcome::FlaggedDiff {
+            wer: max_wer,
+            reason: format!("teachers split ({agree}/{total}) — listen [Space]"),
         };
     }
-    AgreementOutcome::AutoAdmit
+
+    // Path 3: Single strong teacher high-confidence authority (even when real-time fast erred).
+    if cfg.allow_teacher_high_conf_auto
+        && worst_mean >= cfg.teacher_auto_min_mean_prob
+        && worst_min >= cfg.teacher_auto_min_token_prob
+        && worst_nsp <= cfg.teacher_auto_max_no_speech_prob
+        && max_comp < cfg.teacher_auto_max_compression_ratio
+    {
+        return repeat_guard(AgreementOutcome::AutoAdmit {
+            chosen_text,
+            decided_by: DecidedBy::AutoTeacherHighConf,
+            source: "live_auto_teacher",
+            high_value_error: true,
+        });
+    }
+
+    let reason = if cfg.allow_teacher_high_conf_auto {
+        format!(
+            "teacher {:.0}%/min {:.0}% below {:.0}%/{:.0}% auto gate (WER {:.0}%)",
+            worst_mean * 100.0,
+            worst_min * 100.0,
+            cfg.teacher_auto_min_mean_prob * 100.0,
+            cfg.teacher_auto_min_token_prob * 100.0,
+            max_wer * 100.0,
+        )
+    } else {
+        format!("fast vs teacher differ ({:.0}% WER)", max_wer * 100.0)
+    };
+    AgreementOutcome::FlaggedDiff {
+        wer: max_wer,
+        reason,
+    }
+}
+
+/// Composite quality/confidence score in `[0.0, 1.0]` driven by offline strong teacher(s)
+/// and acoustic cleanliness. Returns `None` when no offline teacher has scored the clip yet.
+pub fn clip_quality_score(cap: &LiveClipCapture, scores: &[LiveTeacherScore]) -> Option<f32> {
+    if scores.is_empty() {
+        return None;
+    }
+    let mean = scores
+        .iter()
+        .map(|s| s.teacher_mean_prob)
+        .fold(1.0_f32, f32::min)
+        .clamp(0.0, 1.0);
+    let min = scores
+        .iter()
+        .map(|s| s.teacher_min_prob)
+        .fold(1.0_f32, f32::min)
+        .clamp(0.0, 1.0);
+    let nsp = scores
+        .iter()
+        .filter_map(|s| s.no_speech_prob)
+        .fold(0.0_f32, f32::max)
+        .clamp(0.0, 1.0);
+    let comp = scores
+        .iter()
+        .map(|s| s.compression_ratio)
+        .fold(0.0_f32, f32::max);
+    let acoustic =
+        (1.0 - (cap.clipping_frac * 5.0).min(0.5) - (nsp * 0.5).min(0.5)).clamp(0.0, 1.0);
+    let mut q = 0.65 * mean + 0.25 * min + 0.10 * acoustic;
+    match teacher_consensus_ratio(scores) {
+        Some((agree, total)) if agree == total && total >= 2 => q += 0.05,
+        Some((agree, total)) if agree < total => q -= 0.15,
+        _ => {}
+    }
+    if comp > 1.8 {
+        q -= ((comp - 1.8) * 0.15).min(0.30);
+    }
+    Some(q.clamp(0.0, 1.0))
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LiveClipState {
     Queued,
     AutoAdmitted {
+        admitted_text: String,
         utt_id: Option<String>,
+        decided_by: DecidedBy,
     },
     FlaggedDiff {
         teacher_text: String,
@@ -368,12 +543,58 @@ pub enum LiveClipState {
     },
 }
 
-/// Joined view of a live clip for `F1 Cockpit` inline chips and `[d]` Diff Review drawer.
+/// Joined view of a live clip for `F1 Cockpit` inline chips and `[d]` Audio Bank drawer.
 #[derive(Debug, Clone)]
 pub struct LiveClipSummary {
     pub capture: LiveClipCapture,
     pub scores: Vec<LiveTeacherScore>,
     pub state: LiveClipState,
+}
+
+impl LiveClipSummary {
+    pub fn quality_score(&self) -> Option<f32> {
+        clip_quality_score(&self.capture, &self.scores)
+    }
+
+    pub fn teacher_mean_prob(&self) -> Option<f32> {
+        (!self.scores.is_empty()).then(|| {
+            self.scores
+                .iter()
+                .map(|s| s.teacher_mean_prob)
+                .fold(1.0_f32, f32::min)
+        })
+    }
+
+    pub fn teacher_min_prob(&self) -> Option<f32> {
+        (!self.scores.is_empty()).then(|| {
+            self.scores
+                .iter()
+                .map(|s| s.teacher_min_prob)
+                .fold(1.0_f32, f32::min)
+        })
+    }
+
+    pub fn max_wer_vs_fast(&self) -> Option<f64> {
+        (!self.scores.is_empty()).then(|| {
+            self.scores
+                .iter()
+                .map(|s| s.wer_vs_fast)
+                .fold(0.0_f64, f64::max)
+        })
+    }
+
+    /// True when the offline teacher(s) are uncertain or split, or (if unscored) fast model is low-conf.
+    pub fn is_teacher_low_confidence(&self, cfg: &AgreementConfig) -> bool {
+        if self.scores.is_empty() {
+            return self.capture.is_low_confidence();
+        }
+        if matches!(teacher_consensus_ratio(&self.scores), Some((a, t)) if a < t) {
+            return true;
+        }
+        let mean = self.teacher_mean_prob().unwrap_or(0.0);
+        let min = self.teacher_min_prob().unwrap_or(0.0);
+        mean < cfg.teacher_auto_min_mean_prob || min < cfg.teacher_auto_min_token_prob
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -403,14 +624,17 @@ pub fn teacher_consensus_ratio(scores: &[LiveTeacherScore]) -> Option<(usize, us
 pub(super) fn classify_clip_state(
     cap: &LiveClipCapture,
     scores: &[LiveTeacherScore],
-    decision: Option<&(LiveClipDecision, String, Option<String>)>,
+    decision: Option<&(LiveClipDecision, String, Option<String>, DecidedBy)>,
+    reopened: bool,
     repeats: usize,
     cfg: &AgreementConfig,
 ) -> LiveClipState {
-    if let Some((dec, txt, utt)) = decision {
+    if let Some((dec, txt, utt, by)) = decision {
         return match dec {
             LiveClipDecision::AutoAdmitted => LiveClipState::AutoAdmitted {
+                admitted_text: txt.clone(),
                 utt_id: utt.clone(),
+                decided_by: *by,
             },
             LiveClipDecision::Discarded => LiveClipState::Discarded {
                 reason: "discarded".into(),
@@ -425,28 +649,41 @@ pub(super) fn classify_clip_state(
     if scores.len() < cfg.required_teachers.max(1) {
         return LiveClipState::Queued;
     }
-    let latest = &scores[scores.len() - 1];
+    let chosen = representative_teacher_score(scores).unwrap_or(&scores[scores.len() - 1]);
+    if reopened {
+        return LiveClipState::FlaggedDiff {
+            teacher_text: chosen.teacher_text.clone(),
+            model_id: chosen.model_id.clone(),
+            wer: chosen.wer_vs_fast,
+            mean_prob: chosen.teacher_mean_prob,
+            consensus: teacher_consensus_ratio(scores),
+            reason: "reopened for manual review".into(),
+        };
+    }
     match evaluate_agreement(cap, scores, cfg, repeats) {
         AgreementOutcome::FlaggedDiff { wer, reason } => LiveClipState::FlaggedDiff {
-            teacher_text: latest.teacher_text.clone(),
-            model_id: latest.model_id.clone(),
+            teacher_text: chosen.teacher_text.clone(),
+            model_id: chosen.model_id.clone(),
             wer,
-            mean_prob: latest.teacher_mean_prob,
+            mean_prob: chosen.teacher_mean_prob,
             consensus: teacher_consensus_ratio(scores),
             reason,
         },
         AgreementOutcome::SkipNoise { reason } => LiveClipState::Discarded { reason },
-        AgreementOutcome::AutoAdmit => LiveClipState::Queued,
+        AgreementOutcome::AutoAdmit { .. } => LiveClipState::Queued,
     }
 }
 
-pub(super) fn tally_counts(summaries: &[LiveClipSummary]) -> LiveInboxCounts {
+pub(super) fn tally_counts(
+    summaries: &[LiveClipSummary],
+    cfg: &AgreementConfig,
+) -> LiveInboxCounts {
     let mut counts = LiveInboxCounts::default();
     for item in summaries {
         match item.state {
             LiveClipState::Queued => {
                 counts.queued += 1;
-                if item.capture.is_low_confidence() {
+                if item.is_teacher_low_confidence(cfg) {
                     counts.low_conf += 1;
                 }
             }
@@ -454,7 +691,7 @@ pub(super) fn tally_counts(summaries: &[LiveClipSummary]) -> LiveInboxCounts {
             LiveClipState::UserAdmitted { .. } => counts.user_admitted += 1,
             LiveClipState::FlaggedDiff { .. } => {
                 counts.flagged += 1;
-                if item.capture.is_low_confidence() {
+                if item.is_teacher_low_confidence(cfg) {
                     counts.low_conf += 1;
                 }
             }

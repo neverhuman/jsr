@@ -307,6 +307,12 @@ pub(super) fn spawn_teacher_worker(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Ok(threads) = std::env::var("ISOSYLL_TEACHER_THREADS") {
+        let trimmed = threads.trim();
+        if !trimmed.is_empty() {
+            cmd.arg("--threads").arg(trimmed);
+        }
+    }
     if !cfg.auto_pull {
         cmd.arg("--no-auto-pull");
     }

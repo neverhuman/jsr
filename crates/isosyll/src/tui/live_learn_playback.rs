@@ -258,6 +258,21 @@ impl Playback {
 }
 
 impl LiveLearnState {
+    pub(in crate::tui) fn replay_selected(&mut self) -> LiveLearnOutcome {
+        let toast = if let (Some(dir), Some(item)) = (&self.profile_dir, self.selected_snippet()) {
+            let (dir, id) = (dir.clone(), item.capture.clip_id.clone());
+            self.playback.request(dir, id);
+            "Replaying verified snippet · input parked"
+        } else {
+            "Snippet audio unavailable"
+        };
+        LiveLearnOutcome {
+            dirty: true,
+            toast: Some(toast.into()),
+            pause_mic: None,
+        }
+    }
+
     pub(in crate::tui) fn toggle_play_selected(&mut self) -> LiveLearnOutcome {
         let toast = if self.player.is_playing() {
             self.playback.stop();

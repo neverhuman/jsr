@@ -76,12 +76,20 @@ fn cockpit_live_learn_auto_admits_agreements_and_renders_diff_drawer() {
     assert!(msg.contains("Live Learn ON"));
     let prof_dir = app.live_learn.profile_dir.clone().unwrap();
 
-    // Capture a live Cockpit clip with split-word mistake ("TO DAY" vs "today").
+    // Capture two live Cockpit clips:
+    // 1) High-confidence teacher correction -> auto-admitted by Teacher-Authority!
+    // 2) Borderline teacher correction -> stays in FlaggedDiff for manual [d] review.
     let pcm = synthetic_pcm(2.2);
+    let pcm2 = synthetic_pcm(2.0);
     app.apply(UiEvent::Final {
         id: 1,
         text: "I'M TEACHING A CLASS TO DAY".into(),
         wall_ms: 42.0,
+    });
+    app.apply(UiEvent::Final {
+        id: 2,
+        text: "WE DEPLOYED JANKER TODAY".into(),
+        wall_ms: 40.0,
     });
     let out = app.live_learn.on_live_clip(
         1,
@@ -93,13 +101,21 @@ fn cockpit_live_learn_auto_admits_agreements_and_renders_diff_drawer() {
         1_500,
     );
     assert!(out.dirty);
+    let _ = app.live_learn.on_live_clip(
+        2,
+        40_000,
+        40_000 + pcm2.len() as u64,
+        "WE DEPLOYED JANKER TODAY",
+        &[],
+        &pcm2,
+        1_600,
+    );
     app.live_learn.flush_writer();
 
-    // Simulate offline teacher scoring the clip with the corrected text.
+    // Simulate offline teacher scoring both clips.
     let inbox_ro = LiveInboxStore::open(&prof_dir).unwrap();
-    let cap = &inbox_ro.captures()[0];
-    let score = LiveTeacherScore::from_inference(
-        cap,
+    let score1 = LiveTeacherScore::from_inference(
+        &inbox_ro.captures()[0],
         "thewhisper-large-v3-turbo",
         "2495b5a00a3bafe2f9320f99ca8913201f6a7b91",
         "int8",
@@ -111,13 +127,30 @@ fn cockpit_live_learn_auto_admits_agreements_and_renders_diff_drawer() {
         400,
         2_000,
     );
-    LiveInboxStore::append_teacher_score(&prof_dir, &score).unwrap();
+    let score2 = LiveTeacherScore::from_inference(
+        &inbox_ro.captures()[1],
+        "thewhisper-large-v3-turbo",
+        "2495b5a00a3bafe2f9320f99ca8913201f6a7b91",
+        "int8",
+        "We deployed Jankurai today.",
+        0.84,
+        0.46,
+        Some(0.04),
+        1.0,
+        380,
+        2_100,
+    );
+    LiveInboxStore::append_teacher_score(&prof_dir, &score1).unwrap();
+    LiveInboxStore::append_teacher_score(&prof_dir, &score2).unwrap();
 
     let tick_out = app.live_learn.tick(false, 3_000);
     assert!(tick_out.dirty);
+    assert_eq!(app.live_learn.counts.auto_admitted, 1);
+    assert_eq!(app.live_learn.auto_bank_count, 1);
     assert_eq!(app.live_learn.pending_diffs.len(), 1);
+    assert_eq!(durable_train_count(&prof_dir), 1);
 
-    // Render Cockpit with inline DIFF chip AND `[d]` Live Diff Review drawer!
+    // Render Cockpit with inline DIFF chip AND `[d]` Audio Bank Studio drawer!
     let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
     let mut renderer = Renderer::default();
     term.draw(|f| renderer.draw(f, &app)).unwrap();
@@ -126,10 +159,13 @@ fn cockpit_live_learn_auto_admits_agreements_and_renders_diff_drawer() {
     assert!(cockpit_screen.contains("DIFF"));
 
     app.live_learn.open_drawer(3_100);
+    // Switch to [1] Review to inspect the borderline FlaggedDiff clip.
+    app.live_learn
+        .handle_drawer_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE), 3_150);
     term.draw(|f| renderer.draw(f, &app)).unwrap();
     let drawer_screen = buffer_text(&term);
-    assert!(drawer_screen.contains("FAST vs TEACHER REVIEW"));
-    assert!(drawer_screen.contains("I'm teaching a class today."));
+    assert!(drawer_screen.contains("AUDIO BANK"));
+    assert!(drawer_screen.contains("We deployed Jankurai today."));
 
     // Press `[t]` to accept Teacher transcript into training ledger!
     let admit = app
@@ -138,7 +174,7 @@ fn cockpit_live_learn_auto_admits_agreements_and_renders_diff_drawer() {
     assert!(admit.toast.as_deref().is_some_and(|t| t.contains("Added")));
     assert!(app.live_learn.pending_diffs.is_empty());
     assert_eq!(app.live_learn.counts.user_admitted, 1);
-    assert_eq!(durable_train_count(&prof_dir), 1);
+    assert_eq!(durable_train_count(&prof_dir), 2);
 }
 
 #[test]
@@ -193,8 +229,8 @@ fn live_learn_off_writes_nothing_and_drawer_supports_edit_and_discard() {
         "2495b5a00a3bafe2f9320f99ca8913201f6a7b91",
         "int8",
         "So what's going on today?",
-        0.95,
-        0.89,
+        0.84,
+        0.48,
         Some(0.02),
         1.0,
         350,
@@ -247,21 +283,31 @@ fn batch_accept_a_admits_high_conf_teacher_and_keeps_borderline_for_review() {
     assert!(enabled.contains("Live Learn ON"), "{enabled}");
     let dir = app.live_learn.profile_dir.clone().unwrap();
 
+    let pcm0 = synthetic_pcm(2.0);
     let pcm1 = synthetic_pcm(2.0);
     let pcm2 = synthetic_pcm(2.1);
     app.live_learn.on_live_clip(
-        10,
+        9,
         0,
-        pcm1.len() as u64,
+        pcm0.len() as u64,
         "I'M TEACHING A CLASS TO DAY",
+        &[],
+        &pcm0,
+        1_050,
+    );
+    app.live_learn.on_live_clip(
+        10,
+        35_000,
+        35_000 + pcm1.len() as u64,
+        "DEPLOY THE SERVICE TO DAY",
         &[],
         &pcm1,
         1_100,
     );
     app.live_learn.on_live_clip(
         11,
-        35_000,
-        35_000 + pcm2.len() as u64,
+        75_000,
+        75_000 + pcm2.len() as u64,
         "MAYBE MUMBLE WORD HERE",
         &[],
         &pcm2,
@@ -269,7 +315,8 @@ fn batch_accept_a_admits_high_conf_teacher_and_keeps_borderline_for_review() {
     );
     app.live_learn.flush_writer();
     let inbox = LiveInboxStore::open(&dir).unwrap();
-    let s1 = LiveTeacherScore::from_inference(
+    // Clip 0: 96% mean / 91% min -> Teacher-Authority auto-admits on tick()!
+    let s0 = LiveTeacherScore::from_inference(
         &inbox.captures()[0],
         "thewhisper-large-v3-turbo",
         "2495b5a00a3bafe2f9320f99ca8913201f6a7b91",
@@ -279,30 +326,47 @@ fn batch_accept_a_admits_high_conf_teacher_and_keeps_borderline_for_review() {
         0.91,
         Some(0.01),
         1.0,
+        290,
+        1_900,
+    );
+    // Clip 1: 93% mean / 48% min -> below auto-admit min-token gate, queued for [A] batch accept!
+    let s1 = LiveTeacherScore::from_inference(
+        &inbox.captures()[1],
+        "thewhisper-large-v3-turbo",
+        "2495b5a00a3bafe2f9320f99ca8913201f6a7b91",
+        "int8",
+        "Deploy the service today.",
+        0.93,
+        0.48,
+        Some(0.01),
+        1.0,
         300,
         2_000,
     );
+    // Clip 2: 78% mean / 42% min -> borderline, stays in FlaggedDiff after [A].
     let s2 = LiveTeacherScore::from_inference(
-        &inbox.captures()[1],
+        &inbox.captures()[2],
         "thewhisper-large-v3-turbo",
         "2495b5a00a3bafe2f9320f99ca8913201f6a7b91",
         "int8",
         "Maybe mumbled words here.",
         0.78,
-        0.52,
+        0.42,
         Some(0.05),
         1.0,
         310,
         2_100,
     );
+    LiveInboxStore::append_teacher_score(&dir, &s0).unwrap();
     LiveInboxStore::append_teacher_score(&dir, &s1).unwrap();
     LiveInboxStore::append_teacher_score(&dir, &s2).unwrap();
 
     app.live_learn.tick(false, 3_000);
     app.live_learn.open_drawer(3_100);
+    assert_eq!(app.live_learn.counts.auto_admitted, 1);
     assert_eq!(app.live_learn.pending_diffs.len(), 2);
 
-    // [A] queues the 96% Teacher clip; one acknowledged mutation is processed per tick.
+    // [A] queues the 93% Teacher clip; one acknowledged mutation is processed per tick.
     let res = app.live_learn.handle_drawer_key(
         KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT),
         3_200,
@@ -312,7 +376,7 @@ fn batch_accept_a_admits_high_conf_teacher_and_keeps_borderline_for_review() {
     app.live_learn.tick(false, 4_300);
     assert_eq!(app.live_learn.counts.user_admitted, 1);
     assert_eq!(app.live_learn.pending_diffs.len(), 1);
-    assert_eq!(durable_train_count(&dir), 1);
+    assert_eq!(durable_train_count(&dir), 2);
 }
 
 #[test]
@@ -359,8 +423,8 @@ fn undo_restores_decision_cross_session_badges_isolated_and_models_overlay_rende
         "2495b5a00a3bafe2f9320f99ca8913201f6a7b91",
         "int8",
         "Yesterday was today.",
-        0.95,
-        0.88,
+        0.84,
+        0.46,
         Some(0.01),
         1.0,
         250,

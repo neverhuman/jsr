@@ -1,11 +1,11 @@
-//! Snippet filter/sort views (`[1] Review`, `[2] Low Conf`, `[3] All`, `[s] Lowest Conf`)
-//! and `[D]` Offline Teacher Model Inventory key handlers for `F1 Cockpit` Live Learn.
+//! Snippet filter/sort views (`[1] Review`, `[2] Low Conf`, `[3] Auto-Bank`, `[4] Trained`,
+//! `[5] All`, `[s]` Quality/Confidence ranking) and `[D]` Offline Teacher Model Inventory.
 #![forbid(unsafe_code)]
 
 use std::cmp::Ordering;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ultra_personal::{LiveClipState, LiveClipSummary};
+use ultra_personal::{AgreementConfig, LiveClipState, LiveClipSummary};
 
 use super::io_worker::{
     locate_teacher_binary, query_hf_auth_status, query_teacher_inventory, save_hf_token_via_cli,
@@ -13,15 +13,19 @@ use super::io_worker::{
 };
 use super::{LiveLearnOutcome, LiveLearnState};
 
-/// Active filter tab inside the `[d]` Snippets & Diffs drawer.
+/// Active filter tab inside the `[d]` Audio Bank & Review Studio drawer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SnippetFilter {
-    /// Teacher disagreements + unscored low-confidence snippets needing a quick look.
-    #[default]
+    /// Teacher disagreements, borderline teacher confidence, and unscored low-conf snippets.
     NeedsReview,
-    /// Every non-discarded snippet containing low-confidence words (<75% word or <85% mean).
+    /// Low teacher confidence / split teachers (or unscored low fast confidence) for chasing weak clips.
     LowConfidence,
-    /// Every non-discarded captured snippet (queued, diffs, auto-trained, manual).
+    /// High-confidence teacher auto-accepted clips (spot-check, listen, and edit any errors).
+    AutoBank,
+    /// All admitted clips in `ledger.jsonl` (auto-accepted + manually accepted/edited).
+    Trained,
+    /// Full Audio Bank: every non-discarded captured clip across the profile.
+    #[default]
     All,
 }
 
@@ -29,45 +33,79 @@ impl SnippetFilter {
     pub fn next(self) -> Self {
         match self {
             Self::NeedsReview => Self::LowConfidence,
-            Self::LowConfidence => Self::All,
+            Self::LowConfidence => Self::AutoBank,
+            Self::AutoBank => Self::Trained,
+            Self::Trained => Self::All,
             Self::All => Self::NeedsReview,
         }
     }
 }
 
-/// Active sort order inside the `[d]` Snippets & Diffs drawer.
+/// Active sort order inside the `[d]` Audio Bank & Review Studio drawer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SnippetSort {
-    /// Surface weakest / lowest-confidence recordings first so users find shaky clips fast.
+    /// Highest teacher quality/confidence & consensus at the top (scored clips before unscored).
     #[default]
-    LowestConf,
+    HighestQuality,
+    /// Lowest teacher confidence / split teachers first so users can chase weak clips fast.
+    LowestTeacherConf,
+    /// Highest Fast-vs-Teacher disagreement weighted by teacher confidence (highest training value).
+    HighestImpact,
     /// Reverse-chronological order (most recently spoken first).
     Newest,
 }
 
 impl SnippetSort {
-    pub fn toggle(self) -> Self {
+    pub fn next(self) -> Self {
         match self {
-            Self::LowestConf => Self::Newest,
-            Self::Newest => Self::LowestConf,
+            Self::HighestQuality => Self::LowestTeacherConf,
+            Self::LowestTeacherConf => Self::HighestImpact,
+            Self::HighestImpact => Self::Newest,
+            Self::Newest => Self::HighestQuality,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::HighestQuality => "High Quality ↓",
+            Self::LowestTeacherConf => "Low T-Conf ↑",
+            Self::HighestImpact => "Impact (WER) ↓",
+            Self::Newest => "Newest ↓",
         }
     }
 }
 
-/// Effective confidence score used to bubble shaky recordings to the top when sorting.
-pub(super) fn effective_confidence(item: &LiveClipSummary) -> f32 {
-    let fast = item.capture.fast_min_conf.min(item.capture.fast_mean_conf);
-    match &item.state {
-        LiveClipState::FlaggedDiff { mean_prob, .. } => fast.min(*mean_prob),
-        _ => fast,
+/// Ranking key for `HighestQuality`: `(is_scored, score)` so teacher-scored clips always rank
+/// ahead of unscored clips, with highest teacher quality/confidence at the top.
+pub(super) fn highest_quality_key(item: &LiveClipSummary) -> (u8, f32) {
+    match item.quality_score() {
+        Some(q) => (1, q),
+        None => (0, item.capture.fast_mean_conf.clamp(0.0, 1.0)),
     }
 }
 
-/// Filter and sort live inbox summaries for the `[d]` drawer.
+/// Ranking key for `LowestTeacherConf`: surfaces split/uncertain teacher clips first,
+/// falling back to fast confidence when unscored.
+pub(super) fn lowest_confidence_key(item: &LiveClipSummary) -> f32 {
+    match item.quality_score() {
+        Some(q) => q,
+        None => item.capture.fast_min_conf.min(item.capture.fast_mean_conf),
+    }
+}
+
+/// Ranking key for `HighestImpact`: prioritizes confident teacher corrections where real-time erred.
+pub(super) fn impact_key(item: &LiveClipSummary) -> f32 {
+    let wer = item.max_wer_vs_fast().unwrap_or(0.0) as f32;
+    let q = item.quality_score().unwrap_or(0.0);
+    wer.min(2.0) * (0.25 + 0.75 * q)
+}
+
+/// Filter and sort live inbox summaries for the `[d]` Audio Bank drawer.
 pub(super) fn filter_and_sort_snippets(
     summaries: &[LiveClipSummary],
     filter: SnippetFilter,
     sort: SnippetSort,
+    cfg: &AgreementConfig,
 ) -> Vec<LiveClipSummary> {
     let mut items: Vec<LiveClipSummary> = summaries
         .iter()
@@ -77,17 +115,40 @@ pub(super) fn filter_and_sort_snippets(
                 matches!(s.state, LiveClipState::FlaggedDiff { .. })
                     || (matches!(s.state, LiveClipState::Queued) && s.capture.is_low_confidence())
             }
-            SnippetFilter::LowConfidence => s.capture.is_low_confidence(),
+            SnippetFilter::LowConfidence => s.is_teacher_low_confidence(cfg),
+            SnippetFilter::AutoBank => matches!(s.state, LiveClipState::AutoAdmitted { .. }),
+            SnippetFilter::Trained => matches!(
+                s.state,
+                LiveClipState::AutoAdmitted { .. } | LiveClipState::UserAdmitted { .. }
+            ),
             SnippetFilter::All => true,
         })
         .cloned()
         .collect();
     match sort {
-        SnippetSort::LowestConf => {
+        SnippetSort::HighestQuality => {
             items.sort_by(|a, b| {
-                let ca = effective_confidence(a);
-                let cb = effective_confidence(b);
+                let (sa, qa) = highest_quality_key(a);
+                let (sb, qb) = highest_quality_key(b);
+                sb.cmp(&sa)
+                    .then_with(|| qb.partial_cmp(&qa).unwrap_or(Ordering::Equal))
+                    .then_with(|| b.capture.captured_at_ms.cmp(&a.capture.captured_at_ms))
+            });
+        }
+        SnippetSort::LowestTeacherConf => {
+            items.sort_by(|a, b| {
+                let ca = lowest_confidence_key(a);
+                let cb = lowest_confidence_key(b);
                 ca.partial_cmp(&cb)
+                    .unwrap_or(Ordering::Equal)
+                    .then_with(|| b.capture.captured_at_ms.cmp(&a.capture.captured_at_ms))
+            });
+        }
+        SnippetSort::HighestImpact => {
+            items.sort_by(|a, b| {
+                let ia = impact_key(a);
+                let ib = impact_key(b);
+                ib.partial_cmp(&ia)
                     .unwrap_or(Ordering::Equal)
                     .then_with(|| b.capture.captured_at_ms.cmp(&a.capture.captured_at_ms))
             });
@@ -173,15 +234,33 @@ impl LiveLearnState {
         self.low_conf_total = summaries
             .iter()
             .filter(|s| {
-                !matches!(s.state, LiveClipState::Discarded { .. }) && s.capture.is_low_confidence()
+                !matches!(s.state, LiveClipState::Discarded { .. })
+                    && s.is_teacher_low_confidence(&self.agreement_cfg)
+            })
+            .count();
+        self.auto_bank_count = summaries
+            .iter()
+            .filter(|s| matches!(s.state, LiveClipState::AutoAdmitted { .. }))
+            .count();
+        self.trained_count = summaries
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.state,
+                    LiveClipState::AutoAdmitted { .. } | LiveClipState::UserAdmitted { .. }
+                )
             })
             .count();
         self.all_snippet_count = summaries
             .iter()
             .filter(|s| !matches!(s.state, LiveClipState::Discarded { .. }))
             .count();
-        self.visible_snippets =
-            filter_and_sort_snippets(&summaries, self.snippet_filter, self.snippet_sort);
+        self.visible_snippets = filter_and_sort_snippets(
+            &summaries,
+            self.snippet_filter,
+            self.snippet_sort,
+            &self.agreement_cfg,
+        );
         if self.selected >= self.visible_snippets.len() {
             self.selected = self.visible_snippets.len().saturating_sub(1);
         }

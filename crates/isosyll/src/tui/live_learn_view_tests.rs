@@ -98,9 +98,14 @@ fn low_confidence_snippets_surface_immediately_sorted_lowest_first_and_are_edita
     // Without ANY offline teacher score, the 44% low-conf snippet is already flagged!
     assert_eq!(app.live_learn.counts.low_conf, 1);
     assert_eq!(app.live_learn.review_count, 1);
-    assert_eq!(app.live_learn.visible_snippets.len(), 1);
+    // Default view is [5] All sorted Highest Quality first: OPEN DASHBOARD (95%) before RUN JANKER AUDIT (44%).
+    assert_eq!(app.live_learn.visible_snippets.len(), 2);
     assert_eq!(
-        app.live_learn.visible_snippets[0].capture.low_conf_words,
+        app.live_learn.visible_snippets[0].capture.fast_text,
+        "OPEN DASHBOARD"
+    );
+    assert_eq!(
+        app.live_learn.visible_snippets[1].capture.low_conf_words,
         vec!["JANKER"]
     );
 
@@ -110,23 +115,24 @@ fn low_confidence_snippets_surface_immediately_sorted_lowest_first_and_are_edita
     term.draw(|f| renderer.draw(f, &app)).unwrap();
     assert!(buffer_text(&term).contains("LOW 44%"));
 
-    // Open [d] -> [2] Low Conf shows the 44% clip; [3] All shows both clips sorted lowest conf first!
+    // Open [d] -> press [s] to switch to Low T-Conf ↑ so the 44% clip moves to the top!
     app.live_learn.open_drawer(2_000);
     app.live_learn
-        .handle_drawer_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE), 2_050);
+        .handle_drawer_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE), 2_050);
     assert_eq!(app.live_learn.visible_snippets.len(), 2);
     assert_eq!(
         app.live_learn.visible_snippets[0].capture.fast_text,
         "RUN JANKER AUDIT"
     );
 
-    // Press [e] on the unscored low-conf snippet, fix "JANKER" -> "Jankurai", save to ledger!
+    // Press [2] Low Conf -> [e] on the unscored low-conf snippet, fix "JANKER" -> "Jankurai", save!
     app.live_learn
         .handle_drawer_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE), 2_100);
+    assert_eq!(app.live_learn.visible_snippets.len(), 1);
     app.live_learn
         .handle_drawer_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE), 2_150);
     assert!(app.live_learn.editing);
-    app.live_learn.edit_buf = "Run Jankurai audit".into();
+    app.live_learn.editor.set_text("Run Jankurai audit");
     let saved = app
         .live_learn
         .handle_drawer_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), 2_200);
@@ -230,13 +236,157 @@ fn models_overlay_plus_toggles_two_family_consensus_and_renders_2_of_2_badge() {
     }
     app.live_learn.models_overlay_open = false;
     app.live_learn.tick(false, 3_000);
+    assert_eq!(app.live_learn.counts.auto_admitted, 1);
     app.live_learn.open_drawer(3_100);
     let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
     let mut renderer = Renderer::default();
     term.draw(|f| renderer.draw(f, &app)).unwrap();
     let screen = buffer_text(&term);
-    assert!(screen.contains("★2/2"));
-    assert!(screen.contains("2/2 teachers agree"));
+    assert!(screen.contains("★2/2"), "{screen}");
+    assert!(
+        screen.contains("auto-accepted (teacher consensus)"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn audio_bank_ranks_highest_quality_first_and_reedits_auto_admitted_clip_with_cursor_editor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = App::new(
+        "Bose NC 700 HP".into(),
+        "16000 Hz · 1ch · f32".into(),
+        "v4.2.0".into(),
+        "test".into(),
+        PowerMode::Auto,
+        false,
+    );
+    app.train_cfg = TrainUiConfig {
+        personal_dir: Some(tmp.path().to_path_buf()),
+        ..TrainUiConfig::default()
+    };
+    app.train_device = Some(synthetic_device());
+    app.live_learn.cfg.auto_pull = false;
+    let enabled = app.live_learn.set_enabled(
+        true,
+        &app.train_cfg,
+        app.train_device.as_ref(),
+        &app.source,
+        1_000,
+    );
+    assert!(enabled.contains("Live Learn ON"), "{enabled}");
+    let dir = app.live_learn.profile_dir.clone().unwrap();
+
+    let pcm = synthetic_pcm(2.0);
+    // Capture 3 clips: low (68%), mid (84%), high (97% auto-admitted).
+    app.live_learn
+        .on_live_clip(1, 0, pcm.len() as u64, "LOW CONF CLIP", &[], &pcm, 1_100);
+    app.live_learn.on_live_clip(
+        2,
+        40_000,
+        40_000 + pcm.len() as u64,
+        "MID CONF CLIP",
+        &[],
+        &pcm,
+        1_200,
+    );
+    app.live_learn.on_live_clip(
+        3,
+        80_000,
+        80_000 + pcm.len() as u64,
+        "I LOVE JANKER TOOLS",
+        &[],
+        &pcm,
+        1_300,
+    );
+    app.live_learn.flush_writer();
+
+    let inbox = LiveInboxStore::open(&dir).unwrap();
+    let specs = [
+        (0, "Low conf clip.", 0.68_f32, 0.35_f32),
+        (1, "Mid conf clip.", 0.84, 0.48),
+        (2, "I love Janker tools.", 0.97, 0.91),
+    ];
+    for (idx, text, mean, min) in specs {
+        let sc = LiveTeacherScore::from_inference(
+            &inbox.captures()[idx],
+            "thewhisper-large-v3-turbo",
+            "rev1",
+            "int8",
+            text,
+            mean,
+            min,
+            Some(0.01),
+            1.0,
+            250,
+            1_500 + idx as u64 * 100,
+        );
+        LiveInboxStore::append_teacher_score(&dir, &sc).unwrap();
+    }
+
+    app.live_learn.tick(false, 3_000);
+    assert_eq!(app.live_learn.counts.auto_admitted, 1);
+    assert_eq!(app.live_learn.auto_bank_count, 1);
+    assert_eq!(durable_train_count(&dir), 1);
+
+    // Default [d] opens on [5] All sorted Highest Quality first: 97% -> 84% -> 68%.
+    app.live_learn.open_drawer(3_100);
+    assert_eq!(app.live_learn.visible_snippets.len(), 3);
+    assert_eq!(app.live_learn.visible_snippets[0].capture.segment_id, 3);
+    assert_eq!(app.live_learn.visible_snippets[1].capture.segment_id, 2);
+    assert_eq!(app.live_learn.visible_snippets[2].capture.segment_id, 1);
+
+    // Press [s] -> LowestTeacherConf puts the 68% clip on top for chasing!
+    app.live_learn
+        .handle_drawer_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE), 3_150);
+    assert_eq!(app.live_learn.visible_snippets[0].capture.segment_id, 1);
+    assert_eq!(app.live_learn.visible_snippets[2].capture.segment_id, 3);
+
+    // Switch to [3] Auto-Bank -> only the auto-admitted 97% clip appears.
+    app.live_learn
+        .handle_drawer_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE), 3_200);
+    assert_eq!(app.live_learn.visible_snippets.len(), 1);
+    assert_eq!(app.live_learn.visible_snippets[0].capture.segment_id, 3);
+
+    // Press [e] on the AutoAdmitted clip ("I love Janker tools."), move cursor left over
+    // "tools." + space (7 chars), replace "er" with "urai" -> "I love Jankurai tools."!
+    app.live_learn
+        .handle_drawer_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE), 3_250);
+    assert!(app.live_learn.editing);
+    assert_eq!(app.live_learn.editor.text(), "I love Janker tools.");
+    for _ in 0..7 {
+        app.live_learn
+            .handle_drawer_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), 3_260);
+    }
+    // Backspace "er"
+    app.live_learn
+        .handle_drawer_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE), 3_270);
+    app.live_learn
+        .handle_drawer_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE), 3_275);
+    for ch in "urai".chars() {
+        app.live_learn
+            .handle_drawer_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), 3_280);
+    }
+    assert_eq!(app.live_learn.editor.text(), "I love Jankurai tools.");
+
+    // Render while editing to verify cursor block + edit keybar render cleanly without panic.
+    let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
+    let mut renderer = Renderer::default();
+    term.draw(|f| renderer.draw(f, &app)).unwrap();
+    let edit_screen = buffer_text(&term);
+    assert!(edit_screen.contains("Jankurai"), "{edit_screen}");
+
+    // Save edit -> tombstones old AutoAdmitted utt_id and commits corrected text!
+    let saved = app
+        .live_learn
+        .handle_drawer_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), 3_300);
+    assert!(!app.live_learn.editing);
+    assert!(saved.toast.as_deref().is_some_and(|t| t.contains("Added")));
+    let mat = ultra_personal::ProfileLedger::open(&dir)
+        .unwrap()
+        .materialize()
+        .unwrap();
+    assert_eq!(mat.captures.len(), 1);
+    assert_eq!(mat.captures[0].spoken_text, "I love Jankurai tools.");
 }
 
 #[test]

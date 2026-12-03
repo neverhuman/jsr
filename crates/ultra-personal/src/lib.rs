@@ -37,10 +37,10 @@ pub use ledger::{
     SnapshotSummary,
 };
 pub use live_inbox::{
-    evaluate_agreement, AgreementConfig, AgreementOutcome, DecidedBy, LiveClipCapture,
-    LiveClipDecision, LiveClipState, LiveClipSummary, LiveInboxCounts, LiveInboxEvent,
-    LiveInboxRow, LiveInboxStore, LiveTeacherScore, LiveWorkerStatus, LIVE_INBOX_SCHEMA,
-    LIVE_SCORE_SCHEMA,
+    clip_quality_score, evaluate_agreement, representative_teacher_score, AgreementConfig,
+    AgreementOutcome, DecidedBy, LiveClipCapture, LiveClipDecision, LiveClipState, LiveClipSummary,
+    LiveInboxCounts, LiveInboxEvent, LiveInboxRow, LiveInboxStore, LiveTeacherScore,
+    LiveWorkerStatus, LIVE_INBOX_SCHEMA, LIVE_SCORE_SCHEMA,
 };
 pub use matcher::{
     acceptance_score, clipping_fraction, evaluate_attempt, MatchDecision, MatcherConfig,

@@ -366,3 +366,172 @@ fn capture_import_history(
     );
     captures
 }
+
+#[test]
+fn personal_live_status_and_live_reconcile_parse_dry_run_and_commit() {
+    use ultra_personal::{LiveInboxStore, LiveTeacherScore};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("private-data");
+    let store = ProfileStore::new(&root);
+    let device = ultra_personal::DeviceIdentity {
+        os: "fixture".into(),
+        backend: "fixture".into(),
+        device_id: Some("live-reconcile-fixture".into()),
+        device_name: "Fixture Mic".into(),
+        sample_rate_hz: 16_000,
+        channels: 1,
+        sample_format: "i16".into(),
+        channel_policy: "mono".into(),
+    };
+    let profile = store
+        .open_or_create_for_device("fixture", device, 1_000)
+        .unwrap();
+    let dir = store.profile_dir(&profile.profile_id).unwrap();
+
+    // Parse CLI flags for both new subcommands.
+    let parsed_status = parse_args(&[
+        "live-status".into(),
+        "--profile".into(),
+        profile.profile_id.clone(),
+        "--personal-dir".into(),
+        root.display().to_string(),
+        "--json".into(),
+    ])
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        parsed_status,
+        PersonalCmd::LiveStatus { json: true, .. }
+    ));
+
+    let parsed_reconcile = parse_args(&[
+        "live-reconcile".into(),
+        "--profile".into(),
+        profile.profile_id.clone(),
+        "--personal-dir".into(),
+        root.display().to_string(),
+        "--teacher-min-mean".into(),
+        "0.88".into(),
+        "--teacher-min-token".into(),
+        "0.50".into(),
+        "--required-teachers".into(),
+        "1".into(),
+        "--dry-run".into(),
+        "--json".into(),
+    ])
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        parsed_reconcile,
+        PersonalCmd::LiveReconcile {
+            dry_run: true,
+            json: true,
+            required_teachers: Some(1),
+            ..
+        }
+    ));
+
+    // Seed two scored live clips: one high-conf teacher (95/90), one borderline (80/42).
+    let pcm: Vec<i16> = (0..32_000)
+        .map(|i| (((i % 80) as f32 / 80.0 - 0.5) * 9_000.0) as i16)
+        .collect();
+    let mut inbox = LiveInboxStore::open(&dir).unwrap();
+    let c_hi = inbox
+        .capture_clip(
+            "sess_cli",
+            1,
+            0,
+            pcm.len() as u64,
+            "I AM TEACHING A CLASS TO DAY",
+            0.80,
+            0.50,
+            &pcm,
+            2_000,
+        )
+        .unwrap()
+        .unwrap();
+    let c_lo = inbox
+        .capture_clip(
+            "sess_cli",
+            2,
+            40_000,
+            40_000 + pcm.len() as u64,
+            "MAYBE MUMBLE WORD HERE",
+            0.60,
+            0.35,
+            &pcm,
+            2_500,
+        )
+        .unwrap()
+        .unwrap();
+    LiveInboxStore::append_teacher_score(
+        &dir,
+        &LiveTeacherScore::from_inference(
+            &c_hi,
+            "thewhisper-large-v3-turbo",
+            "rev1",
+            "int8",
+            "I am teaching a class today.",
+            0.95,
+            0.90,
+            Some(0.01),
+            1.0,
+            200,
+            3_000,
+        ),
+    )
+    .unwrap();
+    LiveInboxStore::append_teacher_score(
+        &dir,
+        &LiveTeacherScore::from_inference(
+            &c_lo,
+            "thewhisper-large-v3-turbo",
+            "rev1",
+            "int8",
+            "Maybe mumbled words here.",
+            0.80,
+            0.42,
+            Some(0.04),
+            1.0,
+            210,
+            3_100,
+        ),
+    )
+    .unwrap();
+    drop(inbox);
+
+    // 1) Read-only status succeeds and does not write ledger.
+    run(&parsed_status).unwrap();
+    assert!(ProfileLedger::open(&dir)
+        .unwrap()
+        .materialize()
+        .unwrap()
+        .captures
+        .is_empty());
+
+    // 2) Dry-run reconcile succeeds and writes nothing to ledger.
+    run(&parsed_reconcile).unwrap();
+    assert!(ProfileLedger::open(&dir)
+        .unwrap()
+        .materialize()
+        .unwrap()
+        .captures
+        .is_empty());
+
+    // 3) Real reconcile admits the 95/90 clip into ledger.jsonl and leaves 80/42 flagged.
+    run(&PersonalCmd::LiveReconcile {
+        personal_dir: Some(root),
+        profile: profile.profile_id,
+        teacher_min_mean: None,
+        teacher_min_token: None,
+        required_teachers: None,
+        dry_run: false,
+        json: true,
+    })
+    .unwrap();
+    let mat = ProfileLedger::open(&dir).unwrap().materialize().unwrap();
+    assert_eq!(mat.captures.len(), 1);
+    assert_eq!(mat.captures[0].spoken_text, "I am teaching a class today.");
+    assert!(mat.captures[0].high_value_error);
+}

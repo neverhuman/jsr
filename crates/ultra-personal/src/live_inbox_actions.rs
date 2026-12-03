@@ -8,7 +8,7 @@ impl LiveInboxStore {
         let admitted = self
             .decisions
             .get(clip_id)
-            .and_then(|(_, _, id)| id.as_deref());
+            .and_then(|(_, _, id, _)| id.as_deref());
         io_store::verified_clip_pcm(&self.profile_dir, &capture, admitted)
     }
     pub fn discard_clip(
@@ -36,7 +36,7 @@ impl LiveInboxStore {
         clip_id: &str,
         now_ms: u64,
     ) -> Result<(), String> {
-        let (dec, prev_txt, utt_id) = self
+        let (dec, prev_txt, utt_id, _) = self
             .decisions
             .get(clip_id)
             .cloned()
@@ -53,6 +53,7 @@ impl LiveInboxStore {
         };
         io_store::append_inbox_event(&self.inbox_path, ev).map_err(|e| e.to_string())?;
         self.decisions.remove(clip_id);
+        self.reopened_clips.insert(clip_id.to_owned());
         if dec == LiveClipDecision::AutoAdmitted {
             if let Some(c) = self.auto_phrase_counts.get_mut(&normalise_text(&prev_txt)) {
                 *c = c.saturating_sub(1);
@@ -94,15 +95,28 @@ impl LiveInboxStore {
                 at_ms,
             },
         )?;
+        if let Some((LiveClipDecision::AutoAdmitted, prev_txt, _, _)) =
+            self.decisions.get(&cap.clip_id)
+        {
+            if let Some(c) = self.auto_phrase_counts.get_mut(&normalise_text(prev_txt)) {
+                *c = c.saturating_sub(1);
+            }
+        }
         if decision == LiveClipDecision::AutoAdmitted {
             *self
                 .auto_phrase_counts
                 .entry(normalise_text(admitted_text))
                 .or_insert(0) += 1;
         }
+        self.reopened_clips.remove(&cap.clip_id);
         self.decisions.insert(
             cap.clip_id.clone(),
-            (decision, admitted_text.to_owned(), admitted_utt_id),
+            (
+                decision,
+                admitted_text.to_owned(),
+                admitted_utt_id,
+                decided_by,
+            ),
         );
         Ok(())
     }
