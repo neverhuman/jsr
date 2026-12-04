@@ -159,6 +159,7 @@ OPTIONS:
     --no-ambient        disable automatic Night Ambient mode after 20s of silence
     --reduced-motion    disable animations and Cinema cell FX
     --power MODE        auto (tier/governor cadence, default), eco, or performance; display only
+    --phonemes on|off   real-time acoustic ARPAbet phonemes under text (default off for lowest power; Shift+P toggles live)
     --sleep auto|off    speech-triggered ASR sleep (default auto)
     --history auto|off  automatic resource metrics history (default auto)
     --threads N         inference matrix threads (default 1)
@@ -216,7 +217,11 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
     }
     let mut dec = match a.mode {
         Mode::Final => Dec::Final(Box::new(FinalDecoder::new(&dir, a.threads, a.rms_norm)?)),
-        Mode::Live => Dec::Live(Box::new(LiveDecoder::new(&dir, a.threads)?)),
+        Mode::Live => {
+            let mut d = LiveDecoder::new(&dir, a.threads)?;
+            d.set_phonemes_enabled(a.phonemes == args::AutoOff::Auto);
+            Dec::Live(Box::new(d))
+        }
     };
     let stdout = std::io::stdout();
     for f in &a.files {

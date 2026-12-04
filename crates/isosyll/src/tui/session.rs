@@ -93,6 +93,8 @@ pub(super) struct TapControl {
     pub(super) train_active: AtomicBool,
     pub(super) train_view: AtomicBool,
     pub(super) live_learn_active: AtomicBool,
+    pub(super) phonemes_enabled: AtomicBool,
+    pub(super) token_confidence: AtomicBool,
     pub(super) voice_armed: AtomicBool,
     pub(super) voice_lex_epoch: AtomicU64,
     pub(super) voice_lexicon: Mutex<Option<SessionLexicalMemory>>,
@@ -109,11 +111,18 @@ impl TapControl {
             train_active: AtomicBool::new(false),
             train_view: AtomicBool::new(false),
             live_learn_active: AtomicBool::new(false),
+            phonemes_enabled: AtomicBool::new(false),
+            token_confidence: AtomicBool::new(false),
             voice_armed: AtomicBool::new(false),
             voice_lex_epoch: AtomicU64::new(0),
             voice_lexicon: Mutex::new(None),
             training: Mutex::new(TrainingBridge::default()),
         }
+    }
+
+    pub(super) fn with_phonemes(self, on: bool) -> Self {
+        self.phonemes_enabled.store(on, Ordering::Relaxed);
+        self
     }
 }
 
@@ -365,6 +374,13 @@ fn actions(
                 events
                     .send(Wire::Ui(UiEvent::Partial { id, text }))
                     .map_err(|_| "UI closed")?;
+            }
+            SegAction::Phones { id, phones } => {
+                if !phones.is_empty() {
+                    events
+                        .send(Wire::Ui(UiEvent::Phones { id, phones }))
+                        .map_err(|_| "UI closed")?;
+                }
             }
             SegAction::Endpoint { id, snapshot } => {
                 let take = training

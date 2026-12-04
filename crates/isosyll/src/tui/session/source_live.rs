@@ -22,6 +22,10 @@ pub(super) fn live_worker(
     let mut collector = LayerCollector::new(arch.lower, arch.mid);
     let mut prev_profile = PhaseProfile::default();
     let mut profiling_on = false;
+    let mut phonemes_on = tap_ctrl.phonemes_enabled.load(Ordering::Relaxed);
+    let mut confidence_on = tap_ctrl.token_confidence.load(Ordering::Relaxed);
+    segmenter.set_phonemes_enabled(phonemes_on);
+    segmenter.set_token_confidence(confidence_on);
     let mut attn_target: Option<usize> = None;
     let mut active_hangover_ms: u32 = 600;
     let mut tapped_chunks = 0_u64;
@@ -155,6 +159,16 @@ pub(super) fn live_worker(
                 if want_prof {
                     prev_profile = segmenter.live_profile();
                 }
+            }
+            let want_phonemes = tap_ctrl.phonemes_enabled.load(Ordering::Relaxed);
+            if want_phonemes != phonemes_on {
+                segmenter.set_phonemes_enabled(want_phonemes);
+                phonemes_on = want_phonemes;
+            }
+            let want_conf = tap_ctrl.token_confidence.load(Ordering::Relaxed);
+            if want_conf != confidence_on {
+                segmenter.set_token_confidence(want_conf);
+                confidence_on = want_conf;
             }
             let want_attn = if tier >= 4 {
                 let layer = usize::from(tap_ctrl.attn_layer.load(Ordering::Relaxed));

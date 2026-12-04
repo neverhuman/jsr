@@ -281,3 +281,46 @@ fn showcase_flags_are_explicit_and_leave_voice_and_training_opt_in() {
     assert!(p("tui --showcase=true").is_err());
     assert!(p("tui --true-color=off").is_err());
 }
+
+#[test]
+fn phonemes_flag_defaults_off_for_tui_and_parses_explicit_modes() {
+    let Ok(Command::Tui(def)) = p("tui") else {
+        panic!("tui defaults")
+    };
+    assert!(
+        !def.phonemes,
+        "TUI phonemes must default OFF for lowest power"
+    );
+
+    let Ok(Command::Tui(on)) = p("tui --phonemes") else {
+        panic!("tui --phonemes")
+    };
+    assert!(on.phonemes);
+
+    let Ok(Command::Tui(on_val)) = p("tui --phonemes on") else {
+        panic!("tui --phonemes on")
+    };
+    assert!(on_val.phonemes);
+
+    let Ok(Command::Tui(off_val)) = p("tui --phonemes on --phonemes=off") else {
+        panic!("tui --phonemes=off")
+    };
+    assert!(!off_val.phonemes);
+
+    let Ok(Command::Tui(no_ph)) = p("tui --phonemes --no-phonemes") else {
+        panic!("tui --no-phonemes")
+    };
+    assert!(!no_ph.phonemes);
+
+    assert!(p("tui --phonemes=maybe").is_err());
+
+    let Ok(Command::Transcribe(tr_def)) = p("transcribe --mode live a.wav") else {
+        panic!("transcribe live defaults")
+    };
+    assert_eq!(tr_def.phonemes, AutoOff::Auto);
+
+    let Ok(Command::Transcribe(tr_off)) = p("transcribe --mode live --phonemes off a.wav") else {
+        panic!("transcribe live --phonemes off")
+    };
+    assert_eq!(tr_off.phonemes, AutoOff::Off);
+}

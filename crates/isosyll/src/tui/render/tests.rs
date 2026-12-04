@@ -519,6 +519,13 @@ fn live_phonemes_render_under_text_and_toggle() {
         id: 1,
         phones: "K AE0 F EY1".into(),
     });
+    // Low-power default: phonemes stay OFF until explicitly enabled.
+    assert!(!app.show_phonemes);
+    let (default_off, _) = snapshot(100, 28, &app);
+    assert!(!default_off.contains("/HH EH1 L OW0 W ER1 L D/"));
+    assert!(!default_off.contains("/K AE0 F EY1/"));
+
+    app.toggle_phonemes();
     assert!(app.show_phonemes);
 
     let (with_phones, _) = snapshot(100, 28, &app);
@@ -538,7 +545,8 @@ fn live_phonemes_render_under_text_and_toggle() {
         "expected live segment phonemes in voice/night view:\n{voice_with_phones}"
     );
 
-    app.show_phonemes = false;
+    app.toggle_phonemes();
+    assert!(!app.show_phonemes);
     app.set_view(ViewMode::Cockpit);
     let (hidden, _) = snapshot(100, 28, &app);
     assert!(!hidden.contains("/HH EH1 L OW0 W ER1 L D/"));

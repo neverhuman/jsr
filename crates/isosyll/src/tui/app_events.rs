@@ -10,7 +10,11 @@ use super::{
 impl App {
     pub(crate) fn toggle_phonemes(&mut self) {
         self.show_phonemes = !self.show_phonemes;
-        let state = if self.show_phonemes { "ON" } else { "OFF" };
+        let state = if self.show_phonemes {
+            "ON (live acoustic)"
+        } else {
+            "OFF (low-power)"
+        };
         self.set_toast(format!("Live Acoustic Phonemes → {state}"));
     }
 
@@ -143,7 +147,7 @@ impl App {
     pub fn history_bytes(&self) -> usize {
         self.history
             .iter()
-            .map(|r| r.text.len() + r.note.len())
+            .map(|r| r.text.len() + r.note.len() + r.phones.len())
             .sum()
     }
 

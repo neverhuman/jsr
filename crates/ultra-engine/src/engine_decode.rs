@@ -101,14 +101,16 @@ impl Engine {
             tap,
         )
         .and_then(|_| {
-            if let Some(ph) = &m.phone_head {
-                let d = m.arch.d;
-                let enc_x = ws.enc.last_enc_x();
-                let mut row_off = 0usize;
-                for (dec, &n) in decs.iter_mut().zip(&ws.ns) {
-                    let slice = &enc_x[row_off * d..(row_off + n) * d];
-                    ph.step_chunk(slice, n, &mut dec.phone_state);
-                    row_off += n;
+            if self.phonemes_enabled {
+                if let Some(ph) = &m.phone_head {
+                    let d = m.arch.d;
+                    let enc_x = ws.enc.last_enc_x();
+                    let mut row_off = 0usize;
+                    for (dec, &n) in decs.iter_mut().zip(&ws.ns) {
+                        let slice = &enc_x[row_off * d..(row_off + n) * d];
+                        ph.step_chunk(self.isa, slice, n, &mut dec.phone_state);
+                        row_off += n;
+                    }
                 }
             }
             if self.uses_beam_state() {

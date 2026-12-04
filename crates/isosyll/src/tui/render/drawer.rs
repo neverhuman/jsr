@@ -16,7 +16,7 @@ use crate::tui::tiers::VisualTier;
 /// Draw the interactive Visual Settings Drawer (`v` key).
 pub(super) fn draw_visual_drawer(frame: &mut Frame<'_>, area: Rect, app: &App, p: Palette) {
     let width = area.width.min(76);
-    let height = area.height.min(20);
+    let height = area.height.min(21);
     if width < 24 || height < 10 {
         return;
     }
@@ -111,6 +111,14 @@ pub(super) fn draw_visual_drawer(frame: &mut Frame<'_>, area: Rect, app: &App, p
             "reduced"
         } else {
             "full"
+        }
+    )));
+    lines.push(Line::from(format!(
+        "  [P] Phonemes: {}",
+        if app.show_phonemes {
+            "ON (live acoustic)"
+        } else {
+            "OFF (low-power)"
         }
     )));
     lines.push(Line::from(format!(

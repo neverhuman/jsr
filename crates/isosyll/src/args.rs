@@ -34,6 +34,7 @@ pub struct TranscribeArgs {
     pub model: Option<PathBuf>,
     pub threads: usize,
     pub rms_norm: bool,
+    pub phonemes: AutoOff,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +80,7 @@ pub struct TuiArgs {
     pub teacher_models_dir: Option<PathBuf>,
     pub no_auto_pull: bool,
     pub allow_noncommercial: bool,
+    pub phonemes: bool,
 }
 
 /// Automatic subsystem policy. This does not affect the synchronous stream command.
@@ -216,6 +218,7 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
         teacher_models_dir: None,
         no_auto_pull: false,
         allow_noncommercial: false,
+        phonemes: false,
     };
     let mut files_only = false;
     while let Some(raw) = c.next() {
@@ -274,6 +277,34 @@ fn parse_tui(c: &mut Cursor) -> Result<Command, String> {
             "--voice-macros" => a.voice_macros = Some(PathBuf::from(val(c)?)),
             "--teacher-model" => a.teacher_model = Some(val(c)?),
             "--teacher-models-dir" => a.teacher_models_dir = Some(PathBuf::from(val(c)?)),
+            "--phonemes" => {
+                a.phonemes = match inline {
+                    Some(v) => match v.as_str() {
+                        "on" | "true" | "1" => true,
+                        "off" | "false" | "0" => false,
+                        other => {
+                            return Err(format!("--phonemes must be on or off (got '{other}')"))
+                        }
+                    },
+                    None => match c.items.get(c.pos).map(String::as_str) {
+                        Some("on" | "true" | "1") => {
+                            c.next();
+                            true
+                        }
+                        Some("off" | "false" | "0") => {
+                            c.next();
+                            false
+                        }
+                        _ => true,
+                    },
+                };
+            }
+            "--no-phonemes" => {
+                if inline.is_some() {
+                    return Err("--no-phonemes takes no value".into());
+                }
+                a.phonemes = false;
+            }
             "--no-color"
             | "--list-devices"
             | "--sweep"
@@ -335,6 +366,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
         model: None,
         threads: 1,
         rms_norm: false,
+        phonemes: AutoOff::Auto,
     };
     let mut only_files = false;
     while let Some(raw) = c.next() {
@@ -363,6 +395,18 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
             }
             "--json" => a.json = true,
             "--rms-norm" => a.rms_norm = true,
+            "--phonemes" => {
+                a.phonemes = match val(c)?.as_str() {
+                    "auto" | "on" => AutoOff::Auto,
+                    "off" => AutoOff::Off,
+                    other => {
+                        return Err(format!(
+                            "--phonemes must be auto, on, or off (got '{other}')"
+                        ))
+                    }
+                }
+            }
+            "--no-phonemes" => a.phonemes = AutoOff::Off,
             "--model" => a.model = Some(PathBuf::from(val(c)?)),
             "--threads" => {
                 let v = val(c)?;

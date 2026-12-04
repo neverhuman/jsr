@@ -38,13 +38,16 @@ pub(super) fn next_wait(
         wait = Some(wait.map_or(left, |v| v.min(left)));
     }
     // Keep smooth ~8 Hz ticks while undo grace saves, voice prefix holds, choreography, or flash are active.
+    // While sleeping with no pending passive-learning work, allow the UI to sleep cleanly instead of waking at 8 Hz.
+    let live_learn_busy = app.live_learn.is_active()
+        && (app.sleep.state != ModelState::Sleeping || app.live_learn.has_pending_work());
     if app
         .train
         .as_ref()
         .is_some_and(|t| !t.pending_saves().is_empty() && app.train_error.is_none())
         || app.train_scores.open
         || app.train_scores.is_holding_input()
-        || app.live_learn.is_active()
+        || live_learn_busy
         || app.live_learn.is_holding_input()
         || app.voice.has_pending_prefix()
         || app.voice_choreo.is_active()
@@ -95,6 +98,7 @@ pub(super) fn build_app(args: &TuiArgs, monitor: &Monitor) -> App {
     app.waterfall_mode = args.waterfall;
     app.no_ambient = args.no_ambient;
     app.reduced_motion = args.reduced_motion;
+    app.show_phonemes = args.phonemes;
     if args.showcase {
         super::showcase::enable(&mut app);
     }
@@ -346,6 +350,13 @@ impl LoopHousekeeping {
         tap_ctrl
             .train_view
             .store(app.view == ViewMode::Train, Ordering::Release);
+        tap_ctrl
+            .phonemes_enabled
+            .store(app.show_phonemes, Ordering::Relaxed);
+        tap_ctrl.token_confidence.store(
+            app.heatmap_mode != super::heatmap::HeatMapMode::Off || app.live_learn.is_active(),
+            Ordering::Relaxed,
+        );
         tap_ctrl.live_learn_active.store(
             app.live_learn.is_active()
                 && app.view != ViewMode::Train
@@ -606,5 +617,25 @@ mod reconnect_tests {
         assert_eq!(app.state, SourceState::Paused);
         assert!(app.train_device_changed.is_none());
         assert!(app.warning.is_empty());
+    }
+
+    #[test]
+    fn sleeping_live_learn_without_pending_work_does_not_force_120ms_wakeups() {
+        let mut app = sample_app();
+        app.live_learn.active = true;
+        app.sleep.state = ModelState::Sleeping;
+        let mut schedule = Scheduler::new(PowerMode::Auto, 0);
+        schedule.drawn(0);
+        let clock = VisualClock::default();
+        assert_eq!(
+            next_wait(&app, &schedule, &clock, Duration::from_secs(5), None, 5_000),
+            None,
+            "sleeping Live Learn with empty queues must not force 120 ms wakeups"
+        );
+        app.sleep.state = ModelState::Active;
+        assert_eq!(
+            next_wait(&app, &schedule, &clock, Duration::from_secs(5), None, 5_000),
+            Some(Duration::from_millis(120))
+        );
     }
 }

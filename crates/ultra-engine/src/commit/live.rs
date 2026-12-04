@@ -137,7 +137,18 @@ impl CommitPassSession {
     }
     /// Real-time acoustic ARPAbet phonemes from the optional sidecar `phone_head.safetensors`.
     pub fn live_phones(&self) -> String {
+        if !self.provisional_engine.phonemes_enabled {
+            return String::new();
+        }
         self.provisional_engine.phones(&self.stream)
+    }
+    /// Toggle optional acoustic phoneme decoding on the live provisional stream (zero cost when off).
+    pub fn set_phonemes_enabled(&mut self, on: bool) {
+        self.provisional_engine.set_phonemes_enabled(on);
+    }
+    /// Whether live acoustic phoneme decoding is currently enabled.
+    pub fn phonemes_enabled(&self) -> bool {
+        self.provisional_engine.phonemes_enabled
     }
     /// Flush provisional text, take bounded PCM for an async commit worker, and immediately reset
     /// the live provisional stream so subsequent audio ingestion never stalls.

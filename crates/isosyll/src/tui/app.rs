@@ -174,7 +174,7 @@ impl App {
             theme: ThemeKind::default(),
             colormap: ColormapKind::default(),
             heatmap_mode: HeatMapMode::default(),
-            show_phonemes: true,
+            show_phonemes: false,
             wave_glyph: WaveGlyph::default(),
             visual_drawer: false,
             reduced_motion: false,

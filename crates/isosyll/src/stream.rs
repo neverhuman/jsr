@@ -37,6 +37,10 @@ pub(crate) enum SegAction {
         words: Vec<WordConfidence>,
         phones: String,
     },
+    Phones {
+        id: u64,
+        phones: String,
+    },
     Endpoint {
         id: u64,
         snapshot: CommitSnapshot,
@@ -167,8 +171,12 @@ impl Segmenter {
             self.speech_armed = true;
             self.trailing_blank = 0;
             let hyp = self.sess.provisional_text();
-            let phones = self.sess.live_phones();
-            if hyp != self.last_hyp || phones != self.last_phones {
+            let phones = if self.sess.phonemes_enabled() {
+                self.sess.live_phones()
+            } else {
+                String::new()
+            };
+            if hyp != self.last_hyp {
                 self.last_hyp.clone_from(&hyp);
                 self.last_phones.clone_from(&phones);
                 self.partial_emitted = true;
@@ -177,6 +185,12 @@ impl Segmenter {
                     id: self.next_id,
                     text: hyp,
                     words,
+                    phones,
+                });
+            } else if phones != self.last_phones {
+                self.last_phones.clone_from(&phones);
+                out.push(SegAction::Phones {
+                    id: self.next_id,
                     phones,
                 });
             }
@@ -216,6 +230,7 @@ impl Segmenter {
         for action in actions {
             match action {
                 SegAction::Partial { text, .. } => out.push(SegEvent::Partial(text)),
+                SegAction::Phones { .. } => {}
                 SegAction::Endpoint { snapshot, .. } => {
                     let text = if snapshot.pcm_truncated {
                         snapshot.provisional
@@ -310,6 +325,13 @@ impl Segmenter {
 
     pub(crate) fn set_token_confidence(&mut self, on: bool) {
         self.sess.set_token_confidence(on);
+    }
+
+    pub(crate) fn set_phonemes_enabled(&mut self, on: bool) {
+        self.sess.set_phonemes_enabled(on);
+        if !on {
+            self.last_phones.clear();
+        }
     }
 
     pub(crate) fn set_attention_tap(&mut self, target_layer: Option<usize>) {

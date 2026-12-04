@@ -129,6 +129,10 @@ impl LiveDecoder {
         })
     }
 
+    pub fn set_phonemes_enabled(&mut self, on: bool) {
+        self.engine.set_phonemes_enabled(on);
+    }
+
     pub fn decode(&mut self, pcm: &[i16]) -> Result<String, String> {
         self.decode_with_phones(pcm).map(|(text, _)| text)
     }

@@ -109,6 +109,7 @@ impl CommitPassSession {
         ce.endpoint_reset_ms = 0;
         ce.endpoint_replay_ms = 0;
         ce.tail_pad_samples = 0;
+        ce.phonemes_enabled = false;
         let stream = engine.create_stream();
         let model_ctc_vocab = (cfg.ctc_weight > 0.0)
             .then(|| ctc_head::load_model_ctc_vocab(&engine.model))

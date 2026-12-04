@@ -173,6 +173,7 @@ impl Recorder {
                         forced_advances: snapshot.forced_advances,
                     });
                 }
+                SegAction::Phones { .. } => {}
             }
         }
     }

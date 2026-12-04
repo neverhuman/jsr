@@ -68,6 +68,9 @@ pub struct Engine {
     pub tail_pad_samples: usize,
     /// Opt-in per-token acoustic confidence tracking (`false` default = zero hot-path overhead).
     pub track_confidence: bool,
+    /// Opt-in real-time acoustic phoneme decoding (`false` default = zero hot-path overhead even
+    /// when `phone_head.safetensors` is present on disk).
+    pub phonemes_enabled: bool,
 }
 
 #[path = "engine_decode.rs"]
@@ -123,7 +126,19 @@ impl Engine {
             live_only,
             tail_pad_samples: 0,
             track_confidence: false,
+            phonemes_enabled: false,
         })
+    }
+
+    /// Enable or disable optional `phone_head.safetensors` acoustic CTC decoding (default `false`).
+    pub fn with_phonemes(mut self, on: bool) -> Self {
+        self.phonemes_enabled = on;
+        self
+    }
+
+    /// Runtime toggle for optional acoustic phoneme decoding (`false` = zero hot-path compute).
+    pub fn set_phonemes_enabled(&mut self, on: bool) {
+        self.phonemes_enabled = on;
     }
 
     /// Record whether this engine was loaded in live-only weight mode (skips auxiliary CTC weights).

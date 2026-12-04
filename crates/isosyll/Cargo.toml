@@ -1,7 +1,7 @@
 [package]
 name = "isosyll"
-description = "isosyll: pure-Rust streaming speech recognition CLI and real-time TUI (v5.1.0 live acoustic phonemes runtime, v4.2.0 INT8 release models)"
-version = "5.1.0"
+description = "isosyll: pure-Rust streaming speech recognition CLI and real-time TUI (v5.2.0 low-power compute-gated phonemes runtime, v4.2.0 INT8 release models)"
+version = "5.2.0"
 default-run = "isosyll"
 edition.workspace = true
 license.workspace = true

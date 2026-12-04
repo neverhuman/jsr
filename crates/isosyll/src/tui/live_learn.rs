@@ -154,6 +154,14 @@ impl LiveLearnState {
         self.active
     }
 
+    /// True when passive learning needs sub-second UI polling (in-flight saves, admissions, or open drawer).
+    pub fn has_pending_work(&self) -> bool {
+        !self.in_flight_segments.is_empty()
+            || !self.pending_admissions.is_empty()
+            || self.drawer_open
+            || self.models_overlay_open
+    }
+
     pub fn is_holding_input(&self) -> bool {
         self.playback.holding()
     }

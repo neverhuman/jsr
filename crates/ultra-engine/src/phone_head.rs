@@ -1,11 +1,13 @@
 //! Optional drop-in sidecar Acoustic CTC Phoneme Head (`phone_head.safetensors`).
 //!
 //! Runs directly on the frozen 25 Hz post-`final_norm` Conformer encoder states (`[T_chunk, d]`)
-//! independently of the BPE RNN-T decoder/LM (~0.03 ms per 160 ms chunk), producing true spoken
-//! ARPAbet phonemes for live TUI display and downstream LLM post-correction.
+//! independently of the BPE RNN-T decoder/LM using batched SIMD `PackedF32` GEMM and reusable
+//! scratch buffers (zero heap allocations per chunk; zero FLOPs when `Engine::phonemes_enabled`
+//! is `false`).
 
 use std::path::Path;
 
+use crate::kernels::{gemm_f32, Isa, PackedF32};
 use crate::safetensors::LazyTensors;
 use crate::EngineError;
 
@@ -26,12 +28,14 @@ pub struct PhoneEmission {
     pub prob_q16: u16,
 }
 
-/// Per-stream streaming CTC collapse state for [`PhoneHead`].
+/// Per-stream streaming CTC collapse state and reusable zero-alloc scratch buffers for [`PhoneHead`].
 #[derive(Debug, Clone, Default)]
 pub struct PhoneStreamState {
     pub last_id: u16,
     pub frames: usize,
     pub emissions: Vec<PhoneEmission>,
+    hid: Vec<f32>,
+    logits: Vec<f32>,
 }
 
 impl PhoneStreamState {
@@ -48,12 +52,10 @@ pub struct PhoneHead {
     pub d_in: usize,
     pub d_hid: usize,
     pub n_out: usize,
-    fc1_w: Vec<f32>, // [d_hid, d_in]
-    fc1_b: Vec<f32>, // [d_hid]
-    ln_w: Vec<f32>,  // [d_hid]
-    ln_b: Vec<f32>,  // [d_hid]
-    fc2_w: Vec<f32>, // [n_out, d_hid]
-    fc2_b: Vec<f32>, // [n_out]
+    fc1: PackedF32, // [d_hid, d_in]
+    ln_w: Vec<f32>, // [d_hid]
+    ln_b: Vec<f32>, // [d_hid]
+    fc2: PackedF32, // [n_out, d_hid]
     vocab: Vec<String>,
 }
 
@@ -116,60 +118,82 @@ impl PhoneHead {
             d_in,
             d_hid,
             n_out,
-            fc1_w,
-            fc1_b,
+            fc1: PackedF32::pack(&fc1_w, d_hid, d_in, Some(&fc1_b)),
             ln_w,
             ln_b,
-            fc2_w,
-            fc2_b,
+            fc2: PackedF32::pack(&fc2_w, n_out, d_hid, Some(&fc2_b)),
             vocab,
         })
     }
 
-    /// Run streaming CTC phoneme decoding on `n_frames` contiguous `[n_frames, d_in]` encoder rows.
-    pub fn step_chunk(&self, enc_x: &[f32], n_frames: usize, state: &mut PhoneStreamState) {
-        if n_frames == 0 || enc_x.len() < n_frames * self.d_in {
+    /// Run streaming batched SIMD CTC phoneme decoding on `n_frames` contiguous `[n_frames, d_in]`
+    /// encoder rows, reusing `state`'s scratch buffers with zero per-chunk heap allocations.
+    pub fn step_chunk(
+        &self,
+        isa: Isa,
+        enc_x: &[f32],
+        n_frames: usize,
+        state: &mut PhoneStreamState,
+    ) {
+        let need_in = n_frames * self.d_in;
+        if n_frames == 0 || enc_x.len() < need_in {
             return;
         }
-        let mut hid = vec![0.0f32; self.d_hid];
-        let mut logits = vec![0.0f32; self.n_out];
-        let inv_h = 1.0 / (self.d_hid as f32);
+        let need_hid = n_frames * self.d_hid;
+        if state.hid.len() < need_hid {
+            state.hid.resize(need_hid, 0.0);
+        }
+        let need_log = n_frames * self.n_out;
+        if state.logits.len() < need_log {
+            state.logits.resize(need_log, 0.0);
+        }
 
+        // 1. Batched SIMD fc1 across all frames in the chunk
+        gemm_f32(
+            isa,
+            &self.fc1,
+            &enc_x[..need_in],
+            n_frames,
+            &mut state.hid[..need_hid],
+        );
+
+        // 2. SiLU + LayerNorm (eps = 1e-5) per frame in-place
+        let inv_h = 1.0 / (self.d_hid as f32);
         for f in 0..n_frames {
-            let x = &enc_x[f * self.d_in..(f + 1) * self.d_in];
-            // 1. fc1 + SiLU
+            let row = &mut state.hid[f * self.d_hid..(f + 1) * self.d_hid];
             let mut sum = 0.0f32;
-            for (o, h_out) in hid.iter_mut().enumerate() {
-                let w_row = &self.fc1_w[o * self.d_in..(o + 1) * self.d_in];
-                let mut acc = self.fc1_b[o];
-                for (&xv, &wv) in x.iter().zip(w_row) {
-                    acc += xv * wv;
-                }
-                let s = acc / (1.0 + (-acc).exp());
-                *h_out = s;
+            for v in row.iter_mut() {
+                let s = *v / (1.0 + (-*v).exp());
+                *v = s;
                 sum += s;
             }
-            // 2. LayerNorm (eps = 1e-5)
             let mean = sum * inv_h;
             let mut var = 0.0f32;
-            for &v in &hid {
+            for &v in row.iter() {
                 let d = v - mean;
                 var += d * d;
             }
             let rstd = 1.0 / (var * inv_h + 1e-5).sqrt();
-            for (i, v) in hid.iter_mut().enumerate() {
-                *v = (*v - mean) * rstd * self.ln_w[i] + self.ln_b[i];
+            for ((v, &lw), &lb) in row.iter_mut().zip(&self.ln_w).zip(&self.ln_b) {
+                *v = (*v - mean) * rstd * lw + lb;
             }
-            // 3. fc2 + argmax + confidence
+        }
+
+        // 3. Batched SIMD fc2 across all frames in the chunk
+        gemm_f32(
+            isa,
+            &self.fc2,
+            &state.hid[..need_hid],
+            n_frames,
+            &mut state.logits[..need_log],
+        );
+
+        // 4. Greedy CTC collapse + per-emission softmax confidence
+        for f in 0..n_frames {
+            let logits = &state.logits[f * self.n_out..(f + 1) * self.n_out];
             let mut best_id = 0usize;
             let mut best_val = f32::NEG_INFINITY;
-            for (o, l_out) in logits.iter_mut().enumerate() {
-                let w_row = &self.fc2_w[o * self.d_hid..(o + 1) * self.d_hid];
-                let mut acc = self.fc2_b[o];
-                for (&hv, &wv) in hid.iter().zip(w_row) {
-                    acc += hv * wv;
-                }
-                *l_out = acc;
+            for (o, &acc) in logits.iter().enumerate() {
                 if acc > best_val {
                     best_val = acc;
                     best_id = o;
@@ -178,7 +202,7 @@ impl PhoneHead {
             let id_u16 = best_id as u16;
             if id_u16 != 0 && id_u16 != state.last_id {
                 let mut z = 0.0f32;
-                for &v in &logits {
+                for &v in logits {
                     z += (v - best_val).exp();
                 }
                 let prob = (1.0 / z).clamp(0.0, 1.0);
@@ -218,20 +242,22 @@ mod tests {
 
     fn synthetic_head() -> PhoneHead {
         let (d_in, d_hid, n_out) = (8, 6, 5);
+        let fc1_w: Vec<f32> = (0..d_hid * d_in)
+            .map(|i| ((i as f32 * 0.37).sin()) * 0.5)
+            .collect();
+        let fc1_b = vec![0.05; d_hid];
+        let fc2_w: Vec<f32> = (0..n_out * d_hid)
+            .map(|i| ((i as f32 * 0.73).cos()) * 0.6)
+            .collect();
+        let fc2_b = vec![0.0, 0.2, -0.1, 0.3, 0.1];
         PhoneHead {
             d_in,
             d_hid,
             n_out,
-            fc1_w: (0..d_hid * d_in)
-                .map(|i| ((i as f32 * 0.37).sin()) * 0.5)
-                .collect(),
-            fc1_b: vec![0.05; d_hid],
+            fc1: PackedF32::pack(&fc1_w, d_hid, d_in, Some(&fc1_b)),
             ln_w: vec![1.0; d_hid],
             ln_b: vec![0.0; d_hid],
-            fc2_w: (0..n_out * d_hid)
-                .map(|i| ((i as f32 * 0.73).cos()) * 0.6)
-                .collect(),
-            fc2_b: vec![0.0, 0.2, -0.1, 0.3, 0.1],
+            fc2: PackedF32::pack(&fc2_w, n_out, d_hid, Some(&fc2_b)),
             vocab: vec![
                 "<blank>".into(),
                 "HH".into(),
@@ -250,20 +276,22 @@ mod tests {
             .map(|i| ((i as f32) * 0.19).sin() * 2.0)
             .collect();
 
-        let mut st_full = PhoneStreamState::default();
-        head.step_chunk(&enc, n_frames, &mut st_full);
+        for isa in [Isa::Scalar, Isa::detect()] {
+            let mut st_full = PhoneStreamState::default();
+            head.step_chunk(isa, &enc, n_frames, &mut st_full);
 
-        let mut st_stream = PhoneStreamState::default();
-        for chunk_start in (0..n_frames).step_by(4) {
-            let take = (n_frames - chunk_start).min(4);
-            let slice = &enc[chunk_start * head.d_in..(chunk_start + take) * head.d_in];
-            head.step_chunk(slice, take, &mut st_stream);
+            let mut st_stream = PhoneStreamState::default();
+            for chunk_start in (0..n_frames).step_by(4) {
+                let take = (n_frames - chunk_start).min(4);
+                let slice = &enc[chunk_start * head.d_in..(chunk_start + take) * head.d_in];
+                head.step_chunk(isa, slice, take, &mut st_stream);
+            }
+
+            assert_eq!(st_full.emissions, st_stream.emissions);
+            assert_eq!(
+                head.format_emissions(&st_full.emissions),
+                head.format_emissions(&st_stream.emissions)
+            );
         }
-
-        assert_eq!(st_full.emissions, st_stream.emissions);
-        assert_eq!(
-            head.format_emissions(&st_full.emissions),
-            head.format_emissions(&st_stream.emissions)
-        );
     }
 }

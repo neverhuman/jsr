@@ -103,7 +103,7 @@ pub(super) fn prepare(args: &TuiArgs) -> Result<Prepared, String> {
         "load_model",
         Segmenter::new(&dir, args.threads, false),
     )?;
-    segmenter.set_token_confidence(true);
+    segmenter.set_phonemes_enabled(args.phonemes);
     let (engine, cfg) = segmenter.refiner(args.threads);
     choice.verify(&dir)?;
     let model_status = choice.status(&dir, args);
@@ -150,7 +150,7 @@ pub(super) fn spawn(
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let visual = Arc::new(Mutex::new(Visual::default()));
-    let tap_ctrl = Arc::new(TapControl::new(tier, layer_stride));
+    let tap_ctrl = Arc::new(TapControl::new(tier, layer_stride).with_phonemes(args.phonemes));
     let mut ws = Workspace::default();
     let (finals, final_thread) = final_worker(
         tx.clone(),
