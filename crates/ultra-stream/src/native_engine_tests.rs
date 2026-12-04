@@ -82,6 +82,7 @@ fn tiny_commit_stream() -> NativeEngineAsrStream {
         mel_cfg,
         tokens,
         ctc_head: None,
+        phone_head: None,
         assets: Default::default(),
         int8_prepared: None,
     });

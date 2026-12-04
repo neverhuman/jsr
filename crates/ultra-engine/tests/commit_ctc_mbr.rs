@@ -84,6 +84,7 @@ fn tiny_model(ctc_head: Option<Linear>) -> Arc<Model> {
         pred_cache: None,
         joiner_out: z(v, jn),
         ctc_head,
+        phone_head: None,
         blank_cert_f32: None,
         blank_cert_i8: None,
         rope_inv: vec![1.0; dh / 2],

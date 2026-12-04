@@ -222,16 +222,22 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
     for f in &a.files {
         let pcm = read_pcm(f)?;
         let t0 = Instant::now();
-        let text = match &mut dec {
-            Dec::Final(d) => d.decode(&pcm)?,
-            Dec::Live(d) => d.decode(&pcm)?,
+        let (text, phones) = match &mut dec {
+            Dec::Final(d) => (d.decode(&pcm)?, String::new()),
+            Dec::Live(d) => d.decode_with_phones(&pcm)?,
         };
         let wall_s = t0.elapsed().as_secs_f64();
         let audio_s = pcm.len() as f64 / 16_000.0;
         let line = if a.json {
-            json!({"file": f.display().to_string(), "text": text, "mode": a.mode.as_str(),
-                   "audio_s": audio_s, "wall_s": wall_s})
-            .to_string()
+            if phones.is_empty() {
+                json!({"file": f.display().to_string(), "text": text, "mode": a.mode.as_str(),
+                       "audio_s": audio_s, "wall_s": wall_s})
+                .to_string()
+            } else {
+                json!({"file": f.display().to_string(), "text": text, "phones": phones,
+                       "mode": a.mode.as_str(), "audio_s": audio_s, "wall_s": wall_s})
+                .to_string()
+            }
         } else if a.files.len() > 1 {
             format!("{}\t{text}", f.display())
         } else {

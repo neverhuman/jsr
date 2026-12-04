@@ -8,6 +8,12 @@ use super::{
 };
 
 impl App {
+    pub(crate) fn toggle_phonemes(&mut self) {
+        self.show_phonemes = !self.show_phonemes;
+        let state = if self.show_phonemes { "ON" } else { "OFF" };
+        self.set_toast(format!("Live Acoustic Phonemes → {state}"));
+    }
+
     fn segment_mut(&mut self, id: u64) -> &mut Segment {
         let index = self.history.iter().position(|row| row.id == id);
         match index {
@@ -30,6 +36,7 @@ impl App {
             | UiEvent::Endpoint { id, .. }
             | UiEvent::Final { id, .. }
             | UiEvent::WordConfidences { id, .. }
+            | UiEvent::Phones { id, .. }
             | UiEvent::Incomplete { id, .. } => Some(*id),
             UiEvent::State(_) | UiEvent::Warning(_) | UiEvent::CommitTrace(_) => None,
         };
@@ -88,6 +95,17 @@ impl App {
                     return false;
                 }
                 row.words = words;
+            }
+            UiEvent::Phones { id, phones } => {
+                let phones = bounded_text(
+                    sanitize_display(&phones).into_owned(),
+                    MAX_HISTORY_BYTES / 4,
+                );
+                let row = self.segment_mut(id);
+                if row.phones == phones {
+                    return false;
+                }
+                row.phones = phones;
             }
             UiEvent::CommitTrace(trace) => {
                 self.last_commit = Some(trace);

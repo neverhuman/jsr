@@ -135,6 +135,10 @@ impl CommitPassSession {
     pub fn live_word_confidences(&self) -> Vec<crate::confidence::WordConfidence> {
         self.provisional_engine.word_confidences(&self.stream)
     }
+    /// Real-time acoustic ARPAbet phonemes from the optional sidecar `phone_head.safetensors`.
+    pub fn live_phones(&self) -> String {
+        self.provisional_engine.phones(&self.stream)
+    }
     /// Flush provisional text, take bounded PCM for an async commit worker, and immediately reset
     /// the live provisional stream so subsequent audio ingestion never stalls.
     pub fn take_commit_snapshot(&mut self) -> Result<CommitSnapshot, EngineError> {

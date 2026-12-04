@@ -31,6 +31,7 @@ pub mod lm;
 pub mod model;
 pub mod panel;
 pub mod peek;
+pub mod phone_head;
 pub mod pool;
 pub mod prof;
 pub mod quant;
@@ -52,6 +53,7 @@ pub use lm::{
 };
 pub use model::{Arch, LoadedAssetsIdentity, Model};
 pub use peek::{PeekConfig, PeekEvent, PeekSession, PeekStats};
+pub use phone_head::{PhoneEmission, PhoneHead, PhoneStreamState};
 
 /// Errors from loading an engine weight directory or running a chunk.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

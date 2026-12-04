@@ -205,6 +205,7 @@ impl Model {
             pred_cache,
             joiner_out,
             ctc_head,
+            phone_head: None,
             blank_cert_f32,
             blank_cert_i8: None,
             rope_inv,

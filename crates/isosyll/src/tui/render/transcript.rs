@@ -213,6 +213,17 @@ fn row_lines(
             width,
         ));
     }
+    if app.show_phonemes && !row.phones.is_empty() {
+        let ph_style = Style::default().fg(p.cyan);
+        lines.extend(wrap_spans(
+            vec![
+                Span::styled(" /", Style::default().fg(p.muted)),
+                Span::styled(row.phones.clone(), ph_style),
+                Span::styled("/", Style::default().fg(p.muted)),
+            ],
+            width,
+        ));
+    }
     if !row.note.is_empty() {
         lines.extend(wrap_spans(
             vec![Span::styled(
@@ -246,6 +257,7 @@ struct ViewportKey {
     theme: ThemeKind,
     colormap: ColormapKind,
     heatmap_mode: HeatMapMode,
+    show_phonemes: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -282,6 +294,7 @@ impl TranscriptViewportCache {
             theme: app.theme,
             colormap: app.colormap,
             heatmap_mode: app.heatmap_mode,
+            show_phonemes: app.show_phonemes,
         };
         if self.key.as_ref() != Some(&key) || !self.refresh_headers(app, width, p) {
             if self

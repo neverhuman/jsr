@@ -89,6 +89,7 @@ fn tiny_backend() -> Arc<NativeEngineBackend> {
         assets: Default::default(),
         int8_prepared: None,
         ctc_head: None,
+        phone_head: None,
     });
     let engine = Engine::new(model, Isa::Scalar, Precision::F32).expect("eng");
     Arc::new(NativeEngineBackend {

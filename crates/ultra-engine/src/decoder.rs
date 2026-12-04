@@ -28,6 +28,8 @@ pub struct DecState {
     pub last_non_blank_step: bool,
     /// Beam search state (`Engine::with_beam(k)` or width-1 fused LM); `None` for plain greedy.
     pub beam: Option<crate::beam::BeamState>,
+    /// Optional streaming acoustic CTC phoneme emissions (populated when `phone_head.safetensors` is present).
+    pub phone_state: crate::phone_head::PhoneStreamState,
 }
 
 impl DecState {
@@ -41,6 +43,7 @@ impl DecState {
             forced: 0,
             last_non_blank_step: false,
             beam: None,
+            phone_state: crate::phone_head::PhoneStreamState::default(),
         }
     }
 
@@ -425,6 +428,7 @@ mod tests {
             pred_cache: None,
             joiner_out,
             ctc_head: None,
+            phone_head: None,
             blank_cert_f32: None,
             blank_cert_i8: Some(fake_cert),
             rope_inv: Vec::new(),

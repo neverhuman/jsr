@@ -48,6 +48,8 @@ pub struct Model {
     /// Optional auxiliary CTC linear projection `[ctc_vocab, d]` (fp32, loaded when present in
     /// `weights.safetensors`; zero overhead when unused).
     pub ctc_head: Option<Linear>,
+    /// Optional drop-in sidecar acoustic CTC phoneme head (`phone_head.safetensors`).
+    pub phone_head: Option<crate::phone_head::PhoneHead>,
     /// Exact Cauchy-Schwarz blank-first certificates for fp32 and int8 joiner paths.
     pub blank_cert_f32: Option<BlankCert>,
     pub blank_cert_i8: Option<BlankCert>,
@@ -301,6 +303,7 @@ impl Model {
         drop(st);
         model.refresh_blank_cert_i8();
         model.apply_qat_stem()?;
+        model.phone_head = crate::phone_head::PhoneHead::load_optional(root, model.arch.d)?;
         Ok(model)
     }
 }

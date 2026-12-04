@@ -130,6 +130,10 @@ impl LiveDecoder {
     }
 
     pub fn decode(&mut self, pcm: &[i16]) -> Result<String, String> {
+        self.decode_with_phones(pcm).map(|(text, _)| text)
+    }
+
+    pub fn decode_with_phones(&mut self, pcm: &[i16]) -> Result<(String, String), String> {
         let mut raw = self.engine.create_stream();
         for packet in pcm.chunks(PACKET_SAMPLES) {
             raw.accept_i16(packet).map_err(e2s)?;
@@ -149,7 +153,7 @@ impl LiveDecoder {
                 .decode(&mut [&mut raw], &mut self.ws)
                 .map_err(e2s)?;
         }
-        Ok(self.engine.text(&raw))
+        Ok((self.engine.text(&raw), self.engine.phones(&raw)))
     }
 }
 

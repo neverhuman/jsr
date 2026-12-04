@@ -319,6 +319,13 @@ pub(super) fn draw_spotlight_view(frame: &mut Frame<'_>, area: Rect, app: &App, 
                 stage_lines.push(Line::from(spans));
             }
         }
+        if app.show_phonemes && !seg.phones.is_empty() {
+            stage_lines.push(Line::from(vec![
+                Span::styled("/", Style::default().fg(p.muted)),
+                Span::styled(seg.phones.clone(), Style::default().fg(p.cyan)),
+                Span::styled("/", Style::default().fg(p.muted)),
+            ]));
+        }
         if visible_segs.len() > 1 {
             let rule_w = usize::from(chunks[1].width.saturating_sub(8)).clamp(8, 56);
             stage_lines.push(Line::styled(

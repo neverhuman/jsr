@@ -508,5 +508,42 @@ fn all_visual_tiers_views_and_sizes_render_deterministically_without_panics() {
         .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset));
 }
 
+#[test]
+fn live_phonemes_render_under_text_and_toggle() {
+    let mut app = fixture(false);
+    app.apply(UiEvent::Phones {
+        id: 0,
+        phones: "HH EH1 L OW0 W ER1 L D".into(),
+    });
+    app.apply(UiEvent::Phones {
+        id: 1,
+        phones: "K AE0 F EY1".into(),
+    });
+    assert!(app.show_phonemes);
+
+    let (with_phones, _) = snapshot(100, 28, &app);
+    assert!(
+        with_phones.contains("/HH EH1 L OW0 W ER1 L D/"),
+        "expected committed segment phonemes in transcript:\n{with_phones}"
+    );
+    assert!(
+        with_phones.contains("/K AE0 F EY1/"),
+        "expected live segment phonemes in transcript:\n{with_phones}"
+    );
+
+    app.set_view(ViewMode::Night);
+    let (voice_with_phones, _) = snapshot(100, 28, &app);
+    assert!(
+        voice_with_phones.contains("/K AE0 F EY1/"),
+        "expected live segment phonemes in voice/night view:\n{voice_with_phones}"
+    );
+
+    app.show_phonemes = false;
+    app.set_view(ViewMode::Cockpit);
+    let (hidden, _) = snapshot(100, 28, &app);
+    assert!(!hidden.contains("/HH EH1 L OW0 W ER1 L D/"));
+    assert!(!hidden.contains("/K AE0 F EY1/"));
+}
+
 #[path = "tests/order.rs"]
 mod order;

@@ -77,6 +77,8 @@ pub struct Segment {
     pub note: String,
     /// Per-word real acoustic+beam confidences (empty when unavailable or synthetic bookmark).
     pub words: Vec<WordConfidence>,
+    /// True real-time acoustic ARPAbet phonemes from optional `phone_head.safetensors`.
+    pub phones: String,
 }
 
 impl Segment {
@@ -92,6 +94,7 @@ impl Segment {
             phase: TuiPhase::Provisional,
             note: String::new(),
             words: Vec::new(),
+            phones: String::new(),
         }
     }
 
@@ -148,6 +151,10 @@ pub enum UiEvent {
     WordConfidences {
         id: u64,
         words: Vec<WordConfidence>,
+    },
+    Phones {
+        id: u64,
+        phones: String,
     },
     CommitTrace(CommitTrace),
     Incomplete {

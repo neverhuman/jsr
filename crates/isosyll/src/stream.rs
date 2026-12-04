@@ -35,6 +35,7 @@ pub(crate) enum SegAction {
         id: u64,
         text: String,
         words: Vec<WordConfidence>,
+        phones: String,
     },
     Endpoint {
         id: u64,
@@ -52,6 +53,7 @@ pub struct Segmenter {
     last_tokens_len: usize,
     last_enc_frames: usize,
     last_hyp: String,
+    last_phones: String,
     partial_emitted: bool,
     speech_armed: bool,
     trailing_blank: u64,
@@ -80,6 +82,7 @@ impl Segmenter {
             last_tokens_len: 0,
             last_enc_frames: 0,
             last_hyp: String::new(),
+            last_phones: String::new(),
             partial_emitted: false,
             speech_armed: false,
             trailing_blank: 0,
@@ -97,6 +100,7 @@ impl Segmenter {
         self.partial_emitted = false;
         self.trailing_blank = 0;
         self.last_hyp.clear();
+        self.last_phones.clear();
     }
 
     pub(crate) fn set_hangover_ms(&mut self, ms: u32) {
@@ -163,14 +167,17 @@ impl Segmenter {
             self.speech_armed = true;
             self.trailing_blank = 0;
             let hyp = self.sess.provisional_text();
-            if hyp != self.last_hyp {
+            let phones = self.sess.live_phones();
+            if hyp != self.last_hyp || phones != self.last_phones {
                 self.last_hyp.clone_from(&hyp);
+                self.last_phones.clone_from(&phones);
                 self.partial_emitted = true;
                 let words = self.sess.live_word_confidences();
                 out.push(SegAction::Partial {
                     id: self.next_id,
                     text: hyp,
                     words,
+                    phones,
                 });
             }
         } else if self.speech_armed && delta_frames > 0 {

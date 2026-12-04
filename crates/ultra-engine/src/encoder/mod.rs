@@ -74,6 +74,13 @@ pub struct EncWorkspace {
     pub(crate) attn_tap: Option<crate::telemetry::AttentionTap>,
 }
 
+impl EncWorkspace {
+    /// Post-`final_norm` `[total_rows, d_model]` encoder rows from the most recent `encode_chunk`.
+    pub(crate) fn last_enc_x(&self) -> &[f32] {
+        &self.x
+    }
+}
+
 pub(super) fn grow(v: &mut Vec<f32>, n: usize) -> &mut [f32] {
     if v.len() < n {
         v.resize(n, 0.0);

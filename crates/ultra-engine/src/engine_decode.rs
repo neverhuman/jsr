@@ -101,6 +101,16 @@ impl Engine {
             tap,
         )
         .and_then(|_| {
+            if let Some(ph) = &m.phone_head {
+                let d = m.arch.d;
+                let enc_x = ws.enc.last_enc_x();
+                let mut row_off = 0usize;
+                for (dec, &n) in decs.iter_mut().zip(&ws.ns) {
+                    let slice = &enc_x[row_off * d..(row_off + n) * d];
+                    ph.step_chunk(slice, n, &mut dec.phone_state);
+                    row_off += n;
+                }
+            }
             if self.uses_beam_state() {
                 let mut bs: Vec<&mut crate::beam::BeamState> = decs
                     .iter_mut()
@@ -298,6 +308,22 @@ impl Engine {
     /// Detokenised transcript so far.
     pub fn text(&self, s: &EngineStream) -> String {
         self.text_from(s, 0)
+    }
+
+    /// True acoustic ARPAbet phonemes emitted so far (empty when no `phone_head.safetensors` is loaded).
+    pub fn phones(&self, s: &EngineStream) -> String {
+        match &self.model.phone_head {
+            Some(ph) => ph.format_emissions(&s.dec.phone_state.emissions),
+            None => String::new(),
+        }
+    }
+
+    /// Raw acoustic phoneme emissions with frame timestamps and softmax confidences.
+    pub fn phone_emissions<'a>(
+        &self,
+        s: &'a EngineStream,
+    ) -> &'a [crate::phone_head::PhoneEmission] {
+        &s.dec.phone_state.emissions
     }
 
     /// Dynamic topology summary derived directly from `Model.arch`.

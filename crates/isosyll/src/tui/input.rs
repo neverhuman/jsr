@@ -1,7 +1,5 @@
 //! Keyboard event routing and per-thread UI CPU time measurement for the Adaptive Governor.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
 use super::app::{App, SourceState, UiEvent};
 use super::resource_state::select_history;
 use super::sanitize::osc52_sequence;
@@ -11,6 +9,7 @@ use super::terminal::TerminalGuard;
 use super::tiers::{ViewMode, VisualTier};
 use super::training::TrainingAction;
 use crate::monitor::{HistoryLoader, HistoryRequest};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(super) enum KeyOutcome {
     Continue,
@@ -283,6 +282,7 @@ pub(super) fn handle_key(
                 app.heatmap_mode.label()
             ));
         }
+        KeyCode::Char('P') => app.toggle_phonemes(),
         KeyCode::Char('W') => {
             let path = match &app.voice.macros.source_path {
                 Some(p) => p.clone(),

@@ -72,6 +72,7 @@ pub struct App {
     pub theme: ThemeKind,
     pub colormap: ColormapKind,
     pub heatmap_mode: HeatMapMode,
+    pub show_phonemes: bool,
     pub wave_glyph: WaveGlyph,
     pub visual_drawer: bool,
     pub reduced_motion: bool,
@@ -173,6 +174,7 @@ impl App {
             theme: ThemeKind::default(),
             colormap: ColormapKind::default(),
             heatmap_mode: HeatMapMode::default(),
+            show_phonemes: true,
             wave_glyph: WaveGlyph::default(),
             visual_drawer: false,
             reduced_motion: false,
@@ -280,16 +282,13 @@ impl App {
             self.bookmark_count, mins, rem
         );
         self.history.push_back(Segment {
-            id: next_id,
             start_sample: self.metrics.audio_samples,
             end_sample: self.metrics.audio_samples,
             text: label,
-            stable_prefix_bytes: 0,
-            revisions: 0,
             last_revised_ms: self.now_ms,
             phase: TuiPhase::Final,
             note: "voice bookmark".into(),
-            words: Vec::new(),
+            ..Segment::new(next_id)
         });
         while self.history.len() > MAX_SEGMENTS {
             self.history.pop_front();

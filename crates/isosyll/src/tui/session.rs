@@ -346,10 +346,20 @@ fn actions(
 ) -> Result<(), String> {
     for action in actions {
         match action {
-            SegAction::Partial { id, text, words } => {
+            SegAction::Partial {
+                id,
+                text,
+                words,
+                phones,
+            } => {
                 if !words.is_empty() {
                     events
                         .send(Wire::Ui(UiEvent::WordConfidences { id, words }))
+                        .map_err(|_| "UI closed")?;
+                }
+                if !phones.is_empty() {
+                    events
+                        .send(Wire::Ui(UiEvent::Phones { id, phones }))
                         .map_err(|_| "UI closed")?;
                 }
                 events
