@@ -384,9 +384,25 @@ fn macos_disable_large_cache() {
     eprintln!("note: re-exec without the macOS large malloc cache failed ({err}); continuing");
 }
 
+/// glibc raises its mmap threshold each time a large block is freed, so later per-utterance
+/// buffers come from the heap, fragment it and stay resident. Pinning the threshold at
+/// 128 KiB (which also stops the dynamic raise) returns large buffers to the OS on free.
+/// Measured on x86-64, final mode, 40 panel files: peak RSS 413 -> 396 MB (shipped model),
+/// 417 -> 386 MB (S-20 W4), CPU unchanged; transcripts are unaffected (allocation only).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc_pin_mmap_threshold() {
+    // SAFETY: first statement of main, before any other thread exists; mallopt only
+    // changes the allocator's policy for future allocations.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
+}
+
 fn main() -> ExitCode {
     #[cfg(target_os = "macos")]
     macos_disable_large_cache();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    glibc_pin_mmap_threshold();
     let cmd = match args::parse(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
