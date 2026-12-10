@@ -1,0 +1,9 @@
+{"schema": "jsr.v6-g9-silence/v1",
+ "status": "PROXY (file replay, no microphone): G9 itself needs the live-microphone path",
+ "host": "xbabe4, Apple M3 Ultra, AC power, headless (no audio input device)",
+ "method": "isosyll tui <60 s digital silence WAV> --history off --no-learn --sleep auto|off under script(1); process energy = delta of proc_pid_rusage RUSAGE_INFO_V6 ri_energy_nj over t = 8..58 s (50 s window); probe: mac_g9_py.txt",
+ "model": "v4.2.0 shipped bundle (MANIFEST verified)",
+ "binaries": {"v60": "isosyll-v60, 71222dc2 aarch64 build, sha256 ab577c7c...", "v52": "published isosyll v5.2.0 aarch64-macos (tarball sha256 41d2770d...)"},
+ "runs_mJ_per_s": {"v60_auto": [0.5779, 0.6027], "v60_off": [10.5414, 10.514], "v52_auto": [0.6361, 0.5824], "v52_off": [10.4108, 11.7689]},
+ "ratio_auto_over_off": {"v60": 0.0560, "v52": 0.0549},
+ "reading": "Without capture, the sleep path costs about 0.06x of continuous on both builds, so v6 neither helps nor hurts the replay path. The v5.2.0 release's 0.40x (M4 Max, 2.153 J per 60 s) includes CoreAudio microphone capture, which a file replay does not exercise. G9 (<= 0.15x) must be measured on a Mac with a microphone."}

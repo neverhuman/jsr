@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""G9 probe (macOS): replay a WAV in `isosyll tui` and read the process's own kernel energy
+counter (proc_pid_rusage RUSAGE_INFO_V6 ri_energy_nj) and CPU time over a fixed window."""
+import ctypes, json, os, subprocess, sys, time
+lib = ctypes.CDLL('/usr/lib/libproc.dylib')
+class RU(ctypes.Structure):
+    _fields_ = [('uuid', ctypes.c_uint8 * 16), ('v', ctypes.c_uint64 * 56)]
+def sample(pid):
+    r = RU()
+    if lib.proc_pid_rusage(pid, 6, ctypes.byref(r)) != 0:
+        return None
+    # rusage_info_v6 field order: user_time=0 system_time=1 ... energy_nj=40 (after uuid)
+    return {'cpu_ns_mach': r.v[0] + r.v[1], 'energy_nj': r.v[40], 'billed_energy': r.v[31]}
+binary, model, wav, sleep_mode, t0, t1 = sys.argv[1:7]
+env = dict(os.environ, TERM='xterm-256color')
+p = subprocess.Popen(['script', '-q', '/dev/null', binary, 'tui', wav, '--model', model, '--history', 'off',
+                      '--no-learn', '--sleep', sleep_mode], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, env=env)
+pid = None
+for _ in range(100):
+    time.sleep(0.1)
+    out = subprocess.run(['pgrep', '-P', str(p.pid)], capture_output=True, text=True).stdout.split()
+    if out:
+        pid = int(out[0]); break
+time.sleep(float(t0)); a = sample(pid); ta = time.time()
+time.sleep(float(t1) - float(t0)); b = sample(pid); tb = time.time()
+p.terminate(); subprocess.run(['kill', str(pid)], capture_output=True)
+w = tb - ta
+print(json.dumps({'binary': binary, 'sleep': sleep_mode, 'window_s': round(w, 3),
+                  'energy_mJ_per_s': round((b['energy_nj'] - a['energy_nj']) / 1e6 / w, 4),
+                  'cpu_mach_units_per_s': round((b['cpu_ns_mach'] - a['cpu_ns_mach']) / w, 1)}))
