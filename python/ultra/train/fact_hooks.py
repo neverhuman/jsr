@@ -32,22 +32,34 @@ def fact_aug_from_cfg(cfg) -> FactAugConfig | None:
 
 def load_init_state(model, ckpt_state: dict, src_cfg, dst_cfg) -> None:
     """Warm-start `model` from `--init-from`, handling `pred_ctx` widening, zero-init `text_tables`,
-    and newly attached removable `arpax_head`."""
+    newly attached removable `arpax_head`, and `qat=w4`/`w4_pre` step initialization."""
     check_init_compatible(src_cfg, dst_cfg)
     widened = widen_state(ckpt_state, src_cfg, dst_cfg)
     allowed_prefixes: list[str] = []
+    allowed_suffixes: list[str] = []
     if getattr(src_cfg, "text_tables_dim", 0) == 0 and getattr(dst_cfg, "text_tables_dim", 0) > 0:
         allowed_prefixes.append("predictor.text.")
     if not getattr(src_cfg, "arpax_vocab", ()) and bool(getattr(dst_cfg, "arpax_vocab", ())):
         allowed_prefixes.append("arpax_head.")
-    if allowed_prefixes:
+    is_new_w4 = getattr(src_cfg, "qat", "none") == "none" and getattr(dst_cfg, "qat", "none") in ("w4", "w4_pre")
+    if is_new_w4:
+        allowed_suffixes.append(".w4_step")
+    if allowed_prefixes or allowed_suffixes:
         missing, unexpected = model.load_state_dict(widened, strict=False)
-        bad_missing = [k for k in missing if not any(k.startswith(p) for p in allowed_prefixes)]
+        bad_missing = [
+            k for k in missing
+            if not any(k.startswith(p) for p in allowed_prefixes)
+            and not any(k.endswith(s) for s in allowed_suffixes)
+        ]
         if unexpected or bad_missing:
             raise CheckpointError(
                 f"--init-from had unexpected/non-allowed keys: "
                 f"missing={bad_missing}, unexpected={unexpected}"
             )
+        if is_new_w4:
+            from train.qat_w4 import reinit_w4_steps
+
+            reinit_w4_steps(model)
         return
     model.load_state_dict(widened, strict=True)
 

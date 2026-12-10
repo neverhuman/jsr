@@ -200,6 +200,14 @@ class ASRModel(nn.Module):
             from train.qat import apply_ternary
 
             self.ternary_layers = apply_ternary(self)
+        elif cfg.qat == "w4":
+            from train.qat_w4 import apply_w4
+
+            self.w4_layers = apply_w4(self)
+        elif cfg.qat == "w4_pre":
+            from train.qat_w4 import POST_NONLINEAR_TAILS, apply_w4
+
+            self.w4_layers = apply_w4(self, keep_int8=POST_NONLINEAR_TAILS)
         elif cfg.qat != "none":
             raise ValueError(f"unknown qat mode {cfg.qat}")
         if cfg.qat_stem == "int8":

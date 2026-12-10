@@ -125,6 +125,7 @@ class TrainConfig:
     arpax_d_hid: int = 256
     dual_view_weight: float = 0.0  # v6 clean-teacher consistency KL(P_clean.detach() || P_stress)
     dual_view_enc_weight: float = 0.1
+    qat: str = ""  # v6 QAT override ("" = preset default; "w4" | "w4_pre")
     loss_trunc_q: float = 0.0
     loss_trunc_warmup: int = 0
     loss_trunc_mode: str = "drop"

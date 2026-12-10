@@ -155,3 +155,37 @@ def test_smooth_ln_linear_preserves_function_and_reduces_w4a8_error():
     assert torch.max(torch.abs(y_ref - y_after)).item() < 1e-4
     assert alpha > 0.0
     assert err_after < err_before
+
+
+def test_engine_matched_w4linear_warmstart_and_export():
+    import dataclasses
+
+    from train.fact_hooks import load_init_state
+    from train.qat_w4 import UMAX, W4Linear, export_w4_layer
+
+    torch.manual_seed(31)
+    src_cfg = PRESETS["TINY"]
+    src = ASRModel(src_cfg).eval()
+    dst_cfg = dataclasses.replace(src_cfg, qat="w4")
+    dst = ASRModel(dst_cfg).eval()
+    assert len(dst.w4_layers) > 0
+
+    load_init_state(dst, src.state_dict(), src_cfg, dst_cfg)
+    for name in dst.w4_layers:
+        mod = dst.get_submodule(name)
+        assert isinstance(mod, W4Linear)
+        expected_step = mod.weight.detach().float().abs().amax(dim=1, keepdim=True) / UMAX
+        assert torch.allclose(mod.w4_step.detach().float(), expected_step.clamp(min=1e-8), atol=1e-7)
+        exp = export_w4_layer(mod)
+        assert exp["codes"].dtype == torch.int8
+        assert int(exp["codes"].min()) >= -15 and int(exp["codes"].max()) <= 15
+        assert torch.all((exp["codes"].abs() % 2) == 1)  # strictly odd mid-rise codes
+
+    # Verify forward + backward flow cleanly through W4Linear
+    x = torch.randn(2, 24, 80)
+    lens = torch.tensor([24, 20])
+    dst.train()
+    enc, _ = dst.encode(x, lens)
+    enc.pow(2).mean().backward()
+    m0 = dst.get_submodule(dst.w4_layers[0])
+    assert m0.w4_step.grad is not None and torch.isfinite(m0.w4_step.grad).all()

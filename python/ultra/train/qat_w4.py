@@ -21,11 +21,100 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from train.qat import fake_quant_rows
+
+UMAX = 15.0
+EPS = 1e-8
+# Post-nonlinearity GEMMs (largest W4 error in H51 A-R2) that a mixed plan may keep int8.
+POST_NONLINEAR_TAILS = ("ff1.w2", "ff2.w2", "conv.pw2")
+
+
+def w4_codes(w: torch.Tensor, step: torch.Tensor) -> torch.Tensor:
+    """Odd integer codes q in [-15, 15] (as float) of a (n, k) weight under per-row step (n, 1)."""
+    u = torch.clamp(torch.round(w / (2.0 * step) + 7.5), 0.0, UMAX)
+    return 2.0 * u - UMAX
+
 
 def _grad_scale(x: torch.Tensor, scale: float) -> torch.Tensor:
     y = x
     y_grad = x * scale
     return (y - y_grad).detach() + y_grad
+
+
+def w4_weight_lsq(w: torch.Tensor, step: torch.Tensor) -> torch.Tensor:
+    """w' = q * s with an STE for w and the LSQ gradient (q, scaled) for s."""
+    wf = w.float()
+    s = _grad_scale(step.float().clamp(min=EPS), 1.0 / math.sqrt(wf.shape[1] * UMAX))
+    q = w4_codes(wf.detach(), s.detach())
+    return (wf - wf.detach()) + q * s
+
+
+class W4Linear(nn.Linear):
+    """nn.Linear trained as the engine's exact per-row W4 GEMM (`codes: "w4"`).
+
+    Adds one parameter, `w4_step` (n, 1); weight and bias keys stay identical to `nn.Linear`,
+    so fp32 checkpoints warm-start cleanly via `load_init_state` (followed by `reinit_w4_steps`).
+    """
+
+    w4_step: nn.Parameter
+
+    def init_step(self) -> None:
+        s = self.weight.detach().float().abs().amax(dim=1, keepdim=True) / UMAX
+        self.w4_step = nn.Parameter(s.clamp(min=EPS).to(self.weight.device))
+
+    def effective_weight(self) -> torch.Tensor:
+        return w4_weight_lsq(self.weight, self.w4_step)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            b = None if self.bias is None else self.bias.float()
+            return F.linear(fake_quant_rows(x), self.effective_weight().float(), b)
+
+
+def w4_targets(model: nn.Module, keep_int8: tuple[str, ...] = ()) -> list[str]:
+    """Encoder Linears (not the stem) whose input width is a multiple of 8, minus `keep_int8`."""
+    out = []
+    for name, mod in model.named_modules():
+        if not isinstance(mod, nn.Linear) or not name.startswith("encoder."):
+            continue
+        if name.startswith("encoder.stem.") or mod.in_features % 8 != 0:
+            continue
+        if any(name.endswith(t) for t in keep_int8):
+            continue
+        out.append(name)
+    return out
+
+
+def apply_w4(model: nn.Module, keep_int8: tuple[str, ...] = ()) -> list[str]:
+    """Turn target encoder Linears into `W4Linear` in place (RTN step init matching `PackedW4`)."""
+    names = w4_targets(model, keep_int8)
+    mods = dict(model.named_modules())
+    for n in names:
+        m = mods[n]
+        m.__class__ = W4Linear
+        m.init_step()
+    return names
+
+
+def reinit_w4_steps(model: nn.Module) -> int:
+    """Re-initialize every `W4Linear.w4_step` from its loaded FP32 weights (step-0 == exact RTN)."""
+    count = 0
+    with torch.no_grad():
+        for m in model.modules():
+            if isinstance(m, W4Linear):
+                s = m.weight.detach().float().abs().amax(dim=1, keepdim=True) / UMAX
+                m.w4_step.copy_(s.clamp(min=EPS).to(m.w4_step.device, dtype=m.w4_step.dtype))
+                count += 1
+    return count
+
+
+def export_w4_layer(lin: W4Linear) -> dict[str, torch.Tensor]:
+    """Engine tensors of one W4 layer: odd int8 codes (n, k), scale (n,), wsum (n,)."""
+    with torch.no_grad():
+        s = lin.w4_step.detach().float().clamp(min=EPS)
+        q = w4_codes(lin.weight.detach().float(), s)
+        qsum = q.sum(dim=1).to(torch.float32)
+        return {"codes": q.to(torch.int8), "scale": s.squeeze(1), "wsum": qsum * s.squeeze(1)}
 
 
 def _ste_round(x: torch.Tensor) -> torch.Tensor:

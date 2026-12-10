@@ -26,6 +26,8 @@ def model_overrides(base: ModelConfig, cfg) -> ModelConfig:
         base = dataclasses.replace(base, pred_ctx=cfg.pred_ctx)
     if getattr(cfg, "text_tables_dim", 0):
         base = dataclasses.replace(base, text_tables_dim=int(cfg.text_tables_dim))
+    if getattr(cfg, "qat", ""):
+        base = dataclasses.replace(base, qat=str(cfg.qat))
     return base
 
 
@@ -47,6 +49,7 @@ def add_wave2_args(ap) -> None:
     ap.add_argument("--arpax-d-hid", type=int, default=None)
     ap.add_argument("--dual-view-weight", type=float, default=None)
     ap.add_argument("--dual-view-enc-weight", type=float, default=None)
+    ap.add_argument("--qat", default=None, choices=("none", "ternary", "w4", "w4_pre"))
     ap.add_argument("--loss-trunc-q", type=float, default=None)
     ap.add_argument("--loss-trunc-warmup", type=int, default=None)
     ap.add_argument("--loss-trunc-mode", default=None, choices=("drop", "cauchy", "tukey"))
@@ -57,7 +60,7 @@ def add_wave2_args(ap) -> None:
 
 def apply_wave2_args(cfg, args) -> None:
     for name in ("mcr_weight", "etm_kd_weight", "etm_kd_mode", "arpax_labels", "arpax_weight",
-                 "arpax_d_hid", "dual_view_weight", "dual_view_enc_weight",
+                 "arpax_d_hid", "dual_view_weight", "dual_view_enc_weight", "qat",
                  "loss_trunc_q", "loss_trunc_warmup", "loss_trunc_mode",
                  "specaug_time_warp", "bpe_dropout_p", "bpe_dropout_alpha"):
         val = getattr(args, name, None)
