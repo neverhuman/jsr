@@ -72,7 +72,9 @@ def _is_w4_prefix(prefix: str, w4_scope: str) -> bool:
         return True
     if w4_scope == "ffn":
         return ".ff1." in prefix or ".ff2." in prefix
-    raise ConvertError(f"unsupported w4_scope={w4_scope!r}; expected 'all' or 'ffn'")
+    if w4_scope == "none":
+        return False
+    raise ConvertError(f"unsupported w4_scope={w4_scope!r}; expected 'all', 'ffn', or 'none'")
 
 
 def export_w4_checkpoint(
@@ -213,18 +215,23 @@ def export_w4_checkpoint(
         "layout": INT8_LAYOUT,
         "source_weights_sha256": wsha,
         "fp32_kinds": list(FP32_KINDS_W4),
-        "codes": "w4",
         "self_contained": False,
         "weights": (
-            "mid-rise 4-bit odd codes {-15,-13,...,+15} x learned LSQ w4_step (v6 W4-QAT)"
-            if not int8_engine_names
-            else "w4_layers: mid-rise 4-bit odd codes x LSQ w4_step; other encoder layers: symmetric int8"
+            "per-output-channel symmetric int8 (|q| <= 127), scale = max|w| / 127"
+            if not w4_engine_names
+            else (
+                "mid-rise 4-bit odd codes {-15,-13,...,+15} x learned LSQ w4_step (v6 W4-QAT)"
+                if not int8_engine_names
+                else "w4_layers: mid-rise 4-bit odd codes x LSQ w4_step; other encoder layers: symmetric int8"
+            )
         ),
         "activations": "per-row centred dynamic int8 at inference time",
         "producer": "r1_w4_export.py",
     }
-    if int8_engine_names:
-        int8_meta["w4_layers"] = sorted(w4_engine_names)
+    if w4_engine_names:
+        int8_meta["codes"] = "w4"
+        if int8_engine_names:
+            int8_meta["w4_layers"] = sorted(w4_engine_names)
     arch["int8"] = int8_meta
     arch["converter"] = {"tool": "python/ultra/tools/r1_w4_export.py", **source_identity()}
     with open(os.path.join(out_dir, "arch.json"), "w") as fh:
@@ -246,9 +253,9 @@ def main() -> None:
     ap.add_argument("--use-model", action="store_true", help="Export raw model weights instead of EMA")
     ap.add_argument(
         "--w4-scope",
-        choices=("all", "ffn"),
+        choices=("all", "ffn", "none"),
         default="all",
-        help="Which encoder layers use 4-bit W4 ('all' = all 8 GEMMs/block; 'ffn' = FFNs W4 + att/conv INT8)",
+        help="Which encoder layers use 4-bit W4 ('all' = all 8 GEMMs/block; 'ffn' = FFNs W4 + att/conv INT8; 'none' = all INT8)",
     )
     a = ap.parse_args()
     res = export_w4_checkpoint(a.checkpoint, a.assets, a.out, use_ema=not a.use_model, w4_scope=a.w4_scope)

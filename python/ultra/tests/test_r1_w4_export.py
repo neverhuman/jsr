@@ -135,3 +135,11 @@ def test_export_w4_ffn_scope_mixed_int8(tmp_path):
     w4_layers = arch["int8"]["w4_layers"]
     assert len(w4_layers) == res["w4_layers"]
     assert all(("ff1" in nm or "ff2" in nm) for nm in w4_layers)
+
+    out_none = tmp_path / "out_int8"
+    res_none = export_w4_checkpoint(str(ckpt_path), str(assets), str(out_none), w4_scope="none")
+    assert res_none["w4_layers"] == 0
+    assert res_none["int8_encoder_layers"] == len(model.w4_layers)
+    arch_none = json.loads((out_none / "arch.json").read_text())
+    assert "codes" not in arch_none["int8"]
+    assert "w4_layers" not in arch_none["int8"]
