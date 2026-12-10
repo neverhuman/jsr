@@ -4,6 +4,16 @@ Workspace crates and published speech-recognition packages track their own
 versions. Model bundles carry content hashes. Qualification and signed asset
 details are in the [release records](docs/ultra/releases/).
 
+## v5.3.0 · 2026-12-10
+
+- Runtime release on the unchanged signed v4.2.0 model bundle; complete signed asset set restored (installer,
+  model archive, SBOM, per-file signatures). Final `transcribe` runs a commit-only pass: byte-identical text at
+  ~0.56× CPU/energy (x86-64 and M3 Ultra) and 447 vs 647 MB peak footprint on macOS. Native W4 and mixed
+  W4/INT8 engine (AVX2, NEON, i8mm; bit-exact to the INT8 oracle) for the coming v6 models; slim oracles and a
+  glibc mmap-threshold pin lower RSS. 44.1/48 kHz input uses an exact rational-polyphase Kaiser resampler (equal
+  WER, −19% live CPU at 48 kHz). 16 kHz text is 730/730 identical to v5.2.0 in final and live mode.
+  Record: [`v5.3.0.md`](docs/ultra/releases/v5.3.0.md).
+
 ## v5.2.0 · 2026-12-04
 
 - `isosyll tui` defaults to `--phonemes off` (lowest power); `Shift+P` toggles phoneme compute and display. The
