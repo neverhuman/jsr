@@ -35,3 +35,4 @@ tests/test_vram_pack.py
 tests/test_wer.py
 tests/test_word_timing.py
 tests/test_research_record.py
+tests/test_release_versions.py
