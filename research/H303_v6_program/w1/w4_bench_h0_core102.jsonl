@@ -1,0 +1,26 @@
+{"kind":"meta","isa":"Avx2Fma","reps":200}
+{"shape":"ff_w1 384->1536","m":1,"exact":true,"i8_ns":13741,"w4_ns":7724,"i8_gmacs":42.9,"w4_gmacs":76.4,"speedup":1.779}
+{"shape":"ff_w1 384->1536","m":2,"exact":true,"i8_ns":20843,"w4_ns":12389,"i8_gmacs":56.6,"w4_gmacs":95.2,"speedup":1.682}
+{"shape":"ff_w1 384->1536","m":4,"exact":true,"i8_ns":40145,"w4_ns":26820,"i8_gmacs":58.8,"w4_gmacs":88.0,"speedup":1.497}
+{"shape":"ff_w2 1536->384","m":1,"exact":true,"i8_ns":11100,"w4_ns":7568,"i8_gmacs":53.1,"w4_gmacs":77.9,"speedup":1.467}
+{"shape":"ff_w2 1536->384","m":2,"exact":true,"i8_ns":20302,"w4_ns":11563,"i8_gmacs":58.1,"w4_gmacs":102.0,"speedup":1.756}
+{"shape":"ff_w2 1536->384","m":4,"exact":true,"i8_ns":39149,"w4_ns":24200,"i8_gmacs":60.3,"w4_gmacs":97.5,"speedup":1.618}
+{"shape":"qkv 384->1152","m":1,"exact":true,"i8_ns":9364,"w4_ns":5882,"i8_gmacs":47.2,"w4_gmacs":75.2,"speedup":1.592}
+{"shape":"qkv 384->1152","m":2,"exact":true,"i8_ns":15264,"w4_ns":9168,"i8_gmacs":58.0,"w4_gmacs":96.5,"speedup":1.665}
+{"shape":"qkv 384->1152","m":4,"exact":true,"i8_ns":29906,"w4_ns":19830,"i8_gmacs":59.2,"w4_gmacs":89.2,"speedup":1.508}
+{"shape":"att_out 384->384","m":1,"exact":true,"i8_ns":2633,"w4_ns":1936,"i8_gmacs":56.0,"w4_gmacs":76.2,"speedup":1.360}
+{"shape":"att_out 384->384","m":2,"exact":true,"i8_ns":5012,"w4_ns":3055,"i8_gmacs":58.8,"w4_gmacs":96.5,"speedup":1.641}
+{"shape":"att_out 384->384","m":4,"exact":true,"i8_ns":9900,"w4_ns":6623,"i8_gmacs":59.6,"w4_gmacs":89.1,"speedup":1.495}
+{"shape":"pw1 384->768","m":1,"exact":true,"i8_ns":5388,"w4_ns":3869,"i8_gmacs":54.7,"w4_gmacs":76.2,"speedup":1.392}
+{"shape":"pw1 384->768","m":2,"exact":true,"i8_ns":10137,"w4_ns":6106,"i8_gmacs":58.2,"w4_gmacs":96.6,"speedup":1.660}
+{"shape":"pw1 384->768","m":4,"exact":true,"i8_ns":19714,"w4_ns":12955,"i8_gmacs":59.8,"w4_gmacs":91.1,"speedup":1.522}
+{"shape":"pw2 384->384","m":1,"exact":true,"i8_ns":2662,"w4_ns":1895,"i8_gmacs":55.4,"w4_gmacs":77.8,"speedup":1.405}
+{"shape":"pw2 384->384","m":2,"exact":true,"i8_ns":5016,"w4_ns":3065,"i8_gmacs":58.8,"w4_gmacs":96.2,"speedup":1.636}
+{"shape":"pw2 384->384","m":4,"exact":true,"i8_ns":9822,"w4_ns":6592,"i8_gmacs":60.1,"w4_gmacs":89.5,"speedup":1.490}
+{"shape":"stem_out 2432->384","m":1,"exact":true,"i8_ns":24554,"w4_ns":12181,"i8_gmacs":38.0,"w4_gmacs":76.7,"speedup":2.016}
+{"shape":"stem_out 2432->384","m":2,"exact":true,"i8_ns":31628,"w4_ns":18336,"i8_gmacs":59.1,"w4_gmacs":101.9,"speedup":1.725}
+{"shape":"stem_out 2432->384","m":4,"exact":true,"i8_ns":61694,"w4_ns":38169,"i8_gmacs":60.5,"w4_gmacs":97.9,"speedup":1.616}
+{"kind":"sweep","matrices":129,"int8_mb":55.20,"w4_mb":28.86}
+{"kind":"sweep_step","m":1,"i8_ms":65.627,"w4_ms":35.184,"speedup":1.865}
+{"kind":"sweep_step","m":2,"i8_ms":55.848,"w4_ms":29.907,"speedup":1.867}
+{"kind":"sweep_step","m":4,"i8_ms":61.832,"w4_ms":32.190,"speedup":1.921}
