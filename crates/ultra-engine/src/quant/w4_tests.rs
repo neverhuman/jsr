@@ -50,7 +50,7 @@ fn w4_matches_scalar_and_int8_oracle_bit_for_bit() {
     ] {
         let w = random_layer(n, k, &mut seed);
         let oracle = w.to_packed_i8();
-        for rows in [1usize, 2, 3, 4, 5, 6, 7, 8, 9] {
+        for rows in [1usize, 2, 3, 4, 5, 6, 7, 8, 9, 13, 16, 17] {
             let (a, sa, ca) = acts(rows, k, &mut seed);
             let mut o_ref = vec![0f32; rows * n];
             let mut o_w4 = vec![0f32; rows * n];

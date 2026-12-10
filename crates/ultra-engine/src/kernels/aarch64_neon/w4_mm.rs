@@ -66,7 +66,13 @@ pub(super) fn gemm_w4_mm(
     assert!(ca.len() >= rows);
     let mut r = 0;
     while r < rows {
-        let m = if rows - r == 1 { 1 } else { (rows - r).min(4) };
+        let left = rows - r;
+        let m = match left {
+            1 => 1,
+            2..=4 => left,
+            5..=7 => 4,
+            _ => 8,
+        };
         let (ar, sr, cr) = (&a[r * kp..], &sa[r..], &ca[r..]);
         let o = &mut out[r * w.n..];
         // SAFETY: i8mm checked by the caller; all reads stay inside `mm4` (asserted size),
@@ -74,9 +80,9 @@ pub(super) fn gemm_w4_mm(
         unsafe {
             match m {
                 1 => tile_m1(w, ar, sr[0], cr[0], o),
-                2 => tile_mm::<1>(w, ar, 2, sr, cr, o),
-                3 => tile_mm::<2>(w, ar, 3, sr, cr, o),
-                _ => tile_mm::<2>(w, ar, 4, sr, cr, o),
+                2 => tile_mm::<1, 8>(w, ar, 2, sr, cr, o),
+                3 | 4 => tile_mm::<2, 8>(w, ar, m, sr, cr, o),
+                _ => tile_mm::<4, 4>(w, ar, 8, sr, cr, o),
             }
         }
         r += m;
@@ -144,9 +150,11 @@ unsafe fn tile_m1(w: &PackedW4, a: &[i8], sa: f32, ca: f32, out: &mut [f32]) {
     }
 }
 
-/// `m` rows (`2 P - 1 <= m <= 2 P`) through `P` row pairs of `usmmla`.
+/// `m` rows (`2 P - 1 <= m <= 2 P`) through `P` row pairs of `usmmla`, `C` channel pairs
+/// per pass over K (`P * C <= 16` accumulators, so `P = 4` sweeps the panel in two halves and
+/// each unpacked weight vector feeds 8 `usmmla`).
 #[target_feature(enable = "neon,i8mm")]
-unsafe fn tile_mm<const P: usize>(
+unsafe fn tile_mm<const P: usize, const C: usize>(
     w: &PackedW4,
     a: &[i8],
     m: usize,
@@ -160,61 +168,67 @@ unsafe fn tile_mm<const P: usize>(
         let nh = kp / 16;
         let low = vdupq_n_u8(0x0F);
         let zero8 = vdup_n_s8(0);
-        let mut asum = [0i32; 4];
+        let mut asum = [0i32; 8];
         for (r, s) in asum.iter_mut().enumerate().take(m) {
             *s = 15 * row_sum(&a[r * kp..(r + 1) * kp]);
         }
         for p in 0..w.panels() {
             let base = w.mm4.as_ptr().add(p * nh * 128);
-            let mut acc = [[vdupq_n_s32(0); 8]; P];
-            for h in 0..nh {
-                let mut alo = [vdupq_n_s8(0); P];
-                let mut ahi = [vdupq_n_s8(0); P];
-                for rp in 0..P {
-                    let (r0, r1) = (2 * rp, 2 * rp + 1);
-                    let p0 = a.as_ptr().add(r0 * kp + 16 * h);
-                    let (l1, h1) = if r1 < m {
-                        let p1 = a.as_ptr().add(r1 * kp + 16 * h);
-                        (vld1_s8(p1), vld1_s8(p1.add(8)))
-                    } else {
-                        (zero8, zero8)
-                    };
-                    alo[rp] = vcombine_s8(vld1_s8(p0), l1);
-                    ahi[rp] = vcombine_s8(vld1_s8(p0.add(8)), h1);
-                }
-                let blk = base.add(h * 128);
-                for cp in 0..8 {
-                    let v = vld1q_u8(blk.add(16 * cp));
-                    let (vl, vh) = (vandq_u8(v, low), vshrq_n_u8::<4>(v));
-                    for rp in 0..P {
-                        usmmla(&mut acc[rp][cp], vl, alo[rp]);
-                        usmmla(&mut acc[rp][cp], vh, ahi[rp]);
-                    }
-                }
-            }
             let col = p * NR;
             let ncols = NR.min(n - col);
-            for rp in 0..P {
-                for half in 0..2 {
-                    let r = 2 * rp + half;
-                    if r >= m {
-                        break;
-                    }
-                    let sub = vdupq_n_s32(asum[r]);
-                    let mut tmp = [0f32; 16];
-                    for cb in 0..4 {
-                        let (x, y) = (acc[rp][2 * cb], acc[rp][2 * cb + 1]);
-                        // Lanes (c0,r0),(c0,r1),(c1,r0),(c1,r1): even lanes are row r0.
-                        let u = if half == 0 {
-                            vuzp1q_s32(x, y)
+            for c0 in (0..8).step_by(C) {
+                let mut acc = [[vdupq_n_s32(0); C]; P];
+                for h in 0..nh {
+                    let mut alo = [vdupq_n_s8(0); P];
+                    let mut ahi = [vdupq_n_s8(0); P];
+                    for rp in 0..P {
+                        let (r0, r1) = (2 * rp, 2 * rp + 1);
+                        let p0 = a.as_ptr().add(r0 * kp + 16 * h);
+                        let (l1, h1) = if r1 < m {
+                            let p1 = a.as_ptr().add(r1 * kp + 16 * h);
+                            (vld1_s8(p1), vld1_s8(p1.add(8)))
                         } else {
-                            vuzp2q_s32(x, y)
+                            (zero8, zero8)
                         };
-                        let q = vsubq_s32(vshlq_n_s32::<1>(u), sub);
-                        let y = epilogue4(w, col + 4 * cb, q, sa[r], ca[r]);
-                        vst1q_f32(tmp.as_mut_ptr().add(4 * cb), y);
+                        alo[rp] = vcombine_s8(vld1_s8(p0), l1);
+                        ahi[rp] = vcombine_s8(vld1_s8(p0.add(8)), h1);
                     }
-                    out[r * n + col..r * n + col + ncols].copy_from_slice(&tmp[..ncols]);
+                    let blk = base.add(h * 128 + 16 * c0);
+                    for c in 0..C {
+                        let v = vld1q_u8(blk.add(16 * c));
+                        let (vl, vh) = (vandq_u8(v, low), vshrq_n_u8::<4>(v));
+                        for rp in 0..P {
+                            usmmla(&mut acc[rp][c], vl, alo[rp]);
+                            usmmla(&mut acc[rp][c], vh, ahi[rp]);
+                        }
+                    }
+                }
+                // Channel pairs c0 .. c0 + C cover channels 2 c0 .. 2 (c0 + C): C / 2 blocks of 4.
+                for rp in 0..P {
+                    for half in 0..2 {
+                        let r = 2 * rp + half;
+                        if r >= m {
+                            break;
+                        }
+                        let sub = vdupq_n_s32(asum[r]);
+                        for cb in 0..C / 2 {
+                            let (x, y) = (acc[rp][2 * cb], acc[rp][2 * cb + 1]);
+                            // Lanes (c0,r0),(c0,r1),(c1,r0),(c1,r1): even lanes are row r0.
+                            let u = if half == 0 {
+                                vuzp1q_s32(x, y)
+                            } else {
+                                vuzp2q_s32(x, y)
+                            };
+                            let q = vsubq_s32(vshlq_n_s32::<1>(u), sub);
+                            let ch = 2 * c0 + 4 * cb;
+                            let yv = epilogue4(w, col + ch, q, sa[r], ca[r]);
+                            let mut t = [0f32; 4];
+                            vst1q_f32(t.as_mut_ptr(), yv);
+                            let take = ncols.saturating_sub(ch).min(4);
+                            out[r * n + col + ch..r * n + col + ch + take]
+                                .copy_from_slice(&t[..take]);
+                        }
+                    }
                 }
             }
         }
