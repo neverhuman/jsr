@@ -67,12 +67,7 @@ pub(super) fn gemm_w4_mm(
     let mut r = 0;
     while r < rows {
         let left = rows - r;
-        let m = match left {
-            1 => 1,
-            2..=4 => left,
-            5..=7 => 4,
-            _ => 8,
-        };
+        let m = left.min(4);
         let (ar, sr, cr) = (&a[r * kp..], &sa[r..], &ca[r..]);
         let o = &mut out[r * w.n..];
         // SAFETY: i8mm checked by the caller; all reads stay inside `mm4` (asserted size),
@@ -81,8 +76,7 @@ pub(super) fn gemm_w4_mm(
             match m {
                 1 => tile_m1(w, ar, sr[0], cr[0], o),
                 2 => tile_mm::<1, 8>(w, ar, 2, sr, cr, o),
-                3 | 4 => tile_mm::<2, 8>(w, ar, m, sr, cr, o),
-                _ => tile_mm::<4, 4>(w, ar, 8, sr, cr, o),
+                _ => tile_mm::<2, 8>(w, ar, m, sr, cr, o),
             }
         }
         r += m;
@@ -151,8 +145,9 @@ unsafe fn tile_m1(w: &PackedW4, a: &[i8], sa: f32, ca: f32, out: &mut [f32]) {
 }
 
 /// `m` rows (`2 P - 1 <= m <= 2 P`) through `P` row pairs of `usmmla`, `C` channel pairs
-/// per pass over K (`P * C <= 16` accumulators, so `P = 4` sweeps the panel in two halves and
-/// each unpacked weight vector feeds 8 `usmmla`).
+/// per pass over K (`P * C <= 16` accumulators). An 8-row `P = 4, C = 4` tile measured no
+/// better on M3 Ultra (0.75-0.80x of int8 `smmla` at M = 8, 16): at M >= 4 the W4 path is
+/// ALU-bound by its 2 unpack ops per weight vector, so routing sends M >= 3 to int8.
 #[target_feature(enable = "neon,i8mm")]
 unsafe fn tile_mm<const P: usize, const C: usize>(
     w: &PackedW4,
@@ -168,7 +163,7 @@ unsafe fn tile_mm<const P: usize, const C: usize>(
         let nh = kp / 16;
         let low = vdupq_n_u8(0x0F);
         let zero8 = vdup_n_s8(0);
-        let mut asum = [0i32; 8];
+        let mut asum = [0i32; 4];
         for (r, s) in asum.iter_mut().enumerate().take(m) {
             *s = 15 * row_sum(&a[r * kp..(r + 1) * kp]);
         }

@@ -65,7 +65,7 @@ fn main() {
     println!("{{\"kind\":\"meta\",\"isa\":\"{isa:?}\",\"reps\":{reps}}}");
     for &(name, n, k, _) in &shapes {
         let (w4, w8) = layer(n, k, &mut seed);
-        for m in [1usize, 2, 4, 8, 16] {
+        for m in [1usize, 2, 4] {
             let x = acts(m, k, &mut seed, isa);
             let mut o4 = vec![0f32; m * n];
             let mut o8 = vec![0f32; m * n];
@@ -111,7 +111,7 @@ fn main() {
         b8 as f64 / 1e6,
         b4 as f64 / 1e6
     );
-    for m in [1usize, 2, 4, 8, 16] {
+    for m in [1usize, 2, 4] {
         let xs: Vec<Acts> = mats
             .iter()
             .map(|(w, _)| acts(m, w.kp(), &mut seed, isa))

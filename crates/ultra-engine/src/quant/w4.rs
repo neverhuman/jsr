@@ -242,14 +242,15 @@ impl PackedW4 {
 
 /// Whether the W4 kernel beats the int8 tile on its (bit-identical) oracle for `rows` rows.
 /// Measured (v6 W1 `w4_bench`, whole-encoder sweep): Zen 2 AVX2 1.87-1.92x at M = 1..4;
-/// Apple M-series NEON `sdot` 2.08x at M = 1, 1.00x at M = 2, 0.67x at M = 4 (the int8 tile
-/// is compute-rich there and the nibble unpack costs more than the halved bytes save).
+/// Apple M3 Ultra NEON, i8mm `usmmla`/`usdot` on `mm4`: 2.5-3.2x at M = 1, 1.2-1.5x at M = 2,
+/// 0.74-0.81x at M = 4 (int8 `smmla` is ALU-rich there; W4 pays 2 unpack ops per weight
+/// vector). Without i8mm, `sdot`: 2.08x at M = 1, 1.00x at M = 2, 0.67x at M = 4.
 pub fn w4_kernel_wins(isa: Isa, rows: usize) -> bool {
     match isa {
         Isa::Avx2Fma | Isa::Avx512Vnni => true,
         // i8mm `usmmla` on `mm4` (v6 W1.2b); without it only the M = 1 `sdot` path wins.
         #[cfg(target_arch = "aarch64")]
-        Isa::Neon => rows == 1 || crate::kernels::aarch64_neon::has_i8mm(),
+        Isa::Neon => rows == 1 || (rows == 2 && crate::kernels::aarch64_neon::has_i8mm()),
         #[cfg(not(target_arch = "aarch64"))]
         Isa::Neon => rows == 1,
         _ => false,
