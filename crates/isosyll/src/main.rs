@@ -358,7 +358,35 @@ fn run(cmd: Command) -> Result<bool, Failure> {
     }
 }
 
+/// macOS keeps freed large malloc blocks resident in a per-process cache; the model and LM
+/// loaders free ~200 MB of such buffers, which then stay in RSS for the whole session
+/// (measured on M3 Ultra, final mode: 656 -> 454 MB, CPU unchanged). libmalloc reads
+/// `MallocLargeCache` only at process start, so set it and re-exec once. A value the user
+/// set is respected; if the exec fails the process simply continues.
+#[cfg(target_os = "macos")]
+fn macos_disable_large_cache() {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os("MallocLargeCache").is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    // SAFETY: single-threaded at this point (first statement of main); no other thread
+    // reads the environment concurrently.
+    unsafe { std::env::set_var("MallocLargeCache", "0") };
+    let mut argv = std::env::args_os();
+    let arg0 = argv.next().unwrap_or_else(|| exe.clone().into_os_string());
+    let err = std::process::Command::new(&exe)
+        .arg0(arg0)
+        .args(argv)
+        .exec();
+    eprintln!("note: re-exec without the macOS large malloc cache failed ({err}); continuing");
+}
+
 fn main() -> ExitCode {
+    #[cfg(target_os = "macos")]
+    macos_disable_large_cache();
     let cmd = match args::parse(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
