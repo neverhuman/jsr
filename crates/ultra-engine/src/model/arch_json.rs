@@ -30,6 +30,9 @@ pub(super) struct RawInt8 {
     /// `"w4"`: every code is odd in -15..=15 (v6 W4 mid-rise weights, loaded as `PackedW4`).
     #[serde(default)]
     pub(super) codes: Option<String>,
+    /// With `codes: "w4"`: the layers stored as W4 codes (all layers when empty).
+    #[serde(default)]
+    pub(super) w4_layers: Vec<String>,
     /// `true`: `weights.int8.safetensors` also embeds the small non-quantised FP32 tensors
     /// (norms, biases, stem c1, conv dw, RoPE, predictor, optional CTC head, declared fp32_kinds),
     /// so INT8 loading never opens `weights.safetensors`.

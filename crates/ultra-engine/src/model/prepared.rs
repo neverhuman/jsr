@@ -9,11 +9,11 @@ use std::path::Path;
 
 use ultra_core::receipt::sha256_hex;
 
-use super::arch_json::RawInt8;
 use super::Model;
+use super::arch_json::RawInt8;
+use crate::EngineError;
 use crate::quant::PackedI8;
 use crate::safetensors::{LazyTensors, SafeTensors, Tensor, TensorI8};
-use crate::EngineError;
 
 /// Packing identity written into and required from every prepared artifact.
 pub const INT8_LAYOUT: &str =
@@ -89,11 +89,12 @@ impl Model {
             let packed = PackedI8::from_parts_owned(n, k, q, scale, wsum, &lin.f.bias[..n])?;
             match raw.codes.as_deref() {
                 Some("ternary") => lin.t = crate::quant::PackedT::from_ternary_codes(&packed)?,
-                Some("w4") => lin.w4 = Some(crate::quant::PackedW4::from_int8_codes(&packed)?),
-                None => {}
-                Some(other) => {
-                    return Err(EngineError::Unsupported(format!("int8 codes {other}")))
+                Some("w4") if raw.w4_layers.is_empty() || raw.w4_layers.contains(&nm) => {
+                    lin.w4 = Some(crate::quant::PackedW4::from_int8_codes(&packed)?)
                 }
+                Some("w4") => {}
+                None => {}
+                Some(other) => return Err(EngineError::Unsupported(format!("int8 codes {other}"))),
             }
             lin.q = Some(packed);
             used += 3;
@@ -190,7 +191,7 @@ impl Model {
                 _ => {
                     return Err(EngineError::Unsupported(format!(
                         "{nm}: int8 packing does not match the declared fp32 kinds"
-                    )))
+                    )));
                 }
             }
         }
@@ -224,7 +225,20 @@ impl Model {
             "activations": "per-row centred dynamic int8 at inference time (not stored)",
             "producer": "ultra-engine-prepare",
         });
-        if let Some(codes) = self
+        let w4_layers: Vec<String> = self
+            .linears_named()
+            .into_iter()
+            .filter(|(_, _, l)| l.w4.is_some())
+            .map(|(kind, blk, _)| name(kind, blk))
+            .collect();
+        if !w4_layers.is_empty() {
+            arch["int8"]["codes"] = serde_json::json!("w4");
+            arch["int8"]["w4_layers"] = serde_json::json!(w4_layers);
+            arch["int8"]["weights"] = serde_json::json!(
+                "w4_layers: odd codes 2u - 15 in -15..=15 x per-channel step (v6 W4 QAT, exact); \
+                 other layers per-output-channel symmetric int8"
+            );
+        } else if let Some(codes) = self
             .int8_prepared
             .as_ref()
             .and_then(|pre| pre.codes.as_deref())

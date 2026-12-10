@@ -1,8 +1,8 @@
 //! The model's quantisable linear layers: enumeration, ids and int8 quantisation.
 
 use super::{Linear, Model};
-use crate::quant::{PackedI8, WeightRule};
 use crate::EngineError;
+use crate::quant::{PackedI8, WeightRule};
 
 /// The stem layers `train.qat.apply_int8_stem` trains as int8 GEMMs.
 pub const QAT_STEM_KINDS: [&str; 2] = ["stem_c2", "stem_out"];
@@ -36,6 +36,21 @@ impl Model {
             l.q = keep(kind, blk).then(|| PackedI8::from_packed_f32(&l.f));
         }
         self.refresh_blank_cert_i8();
+    }
+
+    /// Per-channel int8-pack only the layers of `kinds` that have fp32 weights and no packing
+    /// yet (e.g. the stem / joiner `fp32_kinds` of a W4-QAT export); every existing packing,
+    /// W4 included, is left untouched. Returns the number of layers packed.
+    pub fn quantize_int8_missing(&mut self, kinds: &[String]) -> usize {
+        let mut n = 0;
+        for (kind, _, l) in self.linears_mut() {
+            if l.q.is_none() && l.has_fp32() && kinds.iter().any(|k| k == kind) {
+                l.q = Some(PackedI8::from_packed_f32(&l.f));
+                n += 1;
+            }
+        }
+        self.refresh_blank_cert_i8();
+        n
     }
 
     /// Build or refresh the exact Cauchy-Schwarz blank certificate for the int8 joiner layer.
