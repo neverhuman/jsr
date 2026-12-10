@@ -160,9 +160,12 @@ impl Model {
     /// - aarch64 with i8mm and both `mm` packings: W4 (`mm4`) serves M <= 2 and int8 (`mm`)
     ///   M >= 3, so the int8 `data` and the W4 K2 nibbles are released.
     ///
+    /// - `all_rows` (aarch64): W4 serves every row count and the int8 `mm` goes too (for a
+    ///   model with CPU headroom, e.g. the final pass: M >= 4 W4 is ~0.77x of int8 there).
+    ///
     /// Results are unchanged (every path is bit-identical). Call after every load-time
     /// transform, and never for an act7 engine. Returns the bytes released.
-    pub fn slim_w4_oracles(&mut self, isa: crate::kernels::Isa) -> usize {
+    pub fn slim_w4_oracles(&mut self, isa: crate::kernels::Isa, all_rows: bool) -> usize {
         use crate::kernels::Isa;
         let mut freed = 0;
         for (_, _, l) in self.linears_mut() {
@@ -172,6 +175,10 @@ impl Model {
             let before = q.data.len() + q.mm.len() + 4 * q.qsum.len() + w4.data.len();
             match isa {
                 Isa::Avx2Fma | Isa::Avx512Vnni => q.release_codes(false),
+                Isa::Neon if all_rows => {
+                    q.release_codes(false);
+                    w4.release_k2();
+                }
                 Isa::Neon if !q.mm.is_empty() && !w4.mm4.is_empty() => {
                     q.release_codes(true);
                     w4.release_k2();

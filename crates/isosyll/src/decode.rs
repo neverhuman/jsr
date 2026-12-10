@@ -66,10 +66,12 @@ pub(crate) fn e2s(e: EngineError) -> String {
 }
 
 pub(crate) fn load_model(dir: &ModelDir, live_only: bool) -> Result<Arc<Model>, String> {
-    load_bundle(&dir.root, live_only)
+    load_bundle(&dir.root, live_only, false)
 }
 
-fn load_bundle(root: &Path, live_only: bool) -> Result<Arc<Model>, String> {
+/// `w4_all_rows`: let W4 layers run W4 at every row count on aarch64 and release their
+/// int8 packings (the final pass, which has CPU headroom; see `Model::slim_w4_oracles`).
+fn load_bundle(root: &Path, live_only: bool, w4_all_rows: bool) -> Result<Arc<Model>, String> {
     let model = if live_only {
         Model::load_live(root, true)
     } else {
@@ -81,7 +83,7 @@ fn load_bundle(root: &Path, live_only: bool) -> Result<Arc<Model>, String> {
     // W4 layers: release int8 bytes that no routed kernel reads (bit-identical; isosyll
     // engines never use act7). ISOSYLL_W4_KEEP_ORACLE=1 keeps them (RSS A/B control).
     if std::env::var_os("ISOSYLL_W4_KEEP_ORACLE").is_none() {
-        model.slim_w4_oracles(Isa::detect());
+        model.slim_w4_oracles(Isa::detect(), w4_all_rows);
     }
     // Loading reads each weight file into a buffer and packs it (and slimming frees the
     // int8 codes of W4 layers); glibc keeps those freed pages mapped. Return them.
@@ -278,7 +280,7 @@ pub struct FinalDecoder {
 
 impl FinalDecoder {
     pub fn new(dir: &ModelDir, threads: usize, rms_norm: bool) -> Result<Self, String> {
-        let model = load_bundle(&dir.final_acoustic(), false)?;
+        let model = load_bundle(&dir.final_acoustic(), false, true)?;
         let eng = Engine::new(model, Isa::detect(), Precision::Int8)
             .map_err(e2s)?
             .with_gemm_threads(threads);
