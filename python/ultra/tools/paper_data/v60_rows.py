@@ -1,20 +1,24 @@
 """Evidence rows of the Isosyll v6.0.0 live and final passes from R12 x86 and Mac M3 Ultra campaigns.
 
-Supports two receipt layouts under `docs/paper/data/raw/release_v60/`:
-  1. x86-64 quiet-core interleaved blocks (`timing_interleaved/block{1..N}/<arm>.json`, schema
-     `jsr.energy-bench/v1`, N >= 3 for provisional R11 or N >= 8 for release R12):
+Supports two receipt layouts:
+  1. x86-64 quiet-core interleaved blocks (`docs/paper/data/raw/release_v60/timing_interleaved/block{1..N}/<arm>.json`,
+     schema `jsr.energy-bench/v1`, N >= 3 for provisional or N >= 8 for full R12):
+     - Shipped v6.0.0 engine arms: `v60eng-final-730` and `v60eng-live-730` (v6.0.0 binary on the
+       unchanged signed v4.2.0 INT8 bundle, 730/730 byte-identical 16 kHz text -> v4.2.0 / v4.1.0 WER).
      - Block-1 anchors (`anchor730-live`, `anchor730-zip`) must land within +-5% of R6 and be core-clean.
      - CPU and wall time are medians across all blocks; core energy (idle-subtracted AMD core MSR)
        and peak RSS use core-clean blocks only.
-  2. Apple Silicon M3 Ultra 8-block AB/BA campaign (`mac_m3ultra/receipts.jsonl`):
-     - Per-process kernel energy (`ri_energy_nj` -> `energy_mJ_per_audio_s`), labelled strictly as
-       "Apple M3 Ultra, OS process-energy estimate" (never core-MSR energy).
+  2. Apple Silicon M3 Ultra AB/BA receipts (`docs/paper/data/raw/release_v60/mac_m3ultra/receipts.jsonl`
+     or committed `research/H303_v6_program/release_v60/mac_m3ultra/`):
+     - Per-process kernel energy (`proc_pid_rusage(RUSAGE_INFO_V6)` -> `energy_mJ_per_audio_s`),
+       labelled strictly as "Apple M3 Ultra, OS process-energy estimate" (never core-MSR energy).
      - Paired ratios are medians of within-block ratios over all counterbalanced blocks.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from pathlib import Path
 
@@ -24,40 +28,78 @@ from .words import signed as _sg, tex
 R = RAW / "release_v60"
 T_X86 = R / "timing_interleaved"
 MAC_RECEIPTS = R / "mac_m3ultra" / "receipts.jsonl"
-VS = RAW / "versus" / "v600"
+RESEARCH_V60 = Path("research/H303_v6_program/release_v60")
+RESEARCH_MAC_8BLOCK = RESEARCH_V60 / "mac_m3ultra" / "r11mac_8block_receipts.jsonl"
+RESEARCH_MAC_ANALYSIS = RESEARCH_V60 / "mac_m3ultra" / "r11mac_8block_analysis.json"
+RESEARCH_MAC_REL4 = RESEARCH_V60 / "mac_m3ultra" / "rel_4block_receipts.jsonl"
+RESEARCH_MAC_DIAG6 = RESEARCH_V60 / "mac_m3ultra" / "live_diag_6block_receipts.jsonl"
+RESEARCH_X86_PAIRED = RESEARCH_V60 / "x86_zen2" / "paired_final_live.txt"
+RESEARCH_X86_LIVE6 = RESEARCH_V60 / "x86_zen2" / "live_diag_6block.txt"
+RESEARCH_RESAMP_44F = RESEARCH_V60 / "x86_zen2" / "cmp-44100-final.md"
+RESEARCH_RESAMP_48F = RESEARCH_V60 / "x86_zen2" / "cmp-48000-final.md"
+RESEARCH_RESAMP_48L = RESEARCH_V60 / "x86_zen2" / "cmp-48000-live.md"
+RESEARCH_G10 = Path("research/H303_v6_program/g10/g10_parity.json")
+VS_V60 = RAW / "versus" / "v600"
+VS_V42 = RAW / "versus" / "v420"
+VS_V41 = RAW / "versus" / "v410"
 
 AUDIO_S = 5259.5599375
 DIGEST = "010aa985e8c677d4daf43561dd9600d1ad27429494e88b74c177825a8cbc3963"
 STANDARD_HTK_FBANK_SHA256 = "a6215a2153a395aade579c42ba01beb61561da1fb506a0abb7c63ed65adc6439"
+WEIGHTS_BYTES = 59_558_368  # signed v4.2.0 INT8 model archive shipped unchanged in v6.0.0
 ANCHOR_R6 = {"anchor730-live": 0.328, "anchor730-zip": 0.573}
 ANCHOR_TOL = 0.05
 ZIP = "anchor730-zip"
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
-# x86 R12 arm -> (variant, system, base_desc, paired_wer_json, baseline_arm, eng_only_arm, default_artifact_bytes)
+# Shipped v6.0.0 R12 x86 arms (v6.0.0 engine + unchanged signed v4.2.0 INT8 bundle, 730/730 byte-identical 16 kHz text).
+# arm -> (variant, system, base_desc, paired_wer_rel, baseline_arm, eng_only_arm, default_artifact_bytes)
 X86_ARMS = {
+    "v60eng-final-730": (
+        "v60-final",
+        "Isosyll v6.0.0 (final, seg.)",
+        "isosyll v6.0.0 final: W0.1 commit-only pass on the signed v4.2.0 F3 soup INT8 bundle "
+        "(c32 B16 with M5 LM and LODR, gated B48 on 30% least-confident utterances, exact H261 content-word t2 rerank; "
+        "730/730 byte-identical to v4.2.0 on 16 kHz input)",
+        VS_V42 / "zip-vs-v42-final.panel730.score.json",
+        "v52-final-730",
+        None,
+        WEIGHTS_BYTES,
+    ),
+    "v60eng-live-730": (
+        "v60-live",
+        "Isosyll v6.0.0 (live +LM)",
+        "isosyll v6.0.0 live: signed v4.2.0 live INT8 bundle (H247), 160 ms chunks, beam 12 with compact M5 LM, "
+        "slimmed oracles and glibc mmap threshold pin (730/730 byte-identical to v4.1.0/v5.2.0 on 16 kHz input)",
+        VS_V41 / "zip-vs-v41-live.panel730.score.json",
+        "v52-live-730",
+        None,
+        WEIGHTS_BYTES,
+    ),
+    # Optional future model-candidate arms (ingested only when present in timing blocks):
     "v60s20-final-730": (
         "v60-final-ffnw4",
-        "Isosyll v6.0.0 (final, FFN-W4)",
-        "isosyll v6.0.0 final: S-20 mixed FFN-W4+INT8 + W0.1 commit-only pass c32 B16/gated-B48 with M5 LM, LODR, H261 rerank",
-        "zip-vs-v60-final.panel730.score.json",
+        "Isosyll v6.0.0 (final, S-20 FFN-W4)",
+        "isosyll v6.0.0 final candidate: S-20 mixed FFN-W4+INT8 + W0.1 commit-only pass c32 B16/gated-B48 with M5 LM, LODR, H261 rerank",
+        VS_V60 / "zip-vs-v60-final.panel730.score.json",
         "v52-final-730",
         "v60eng-final-730",
         47_000_000,
     ),
     "v60s20i8-final-730": (
         "v60-final-i8",
-        "Isosyll v6.0.0 (final, INT8)",
-        "isosyll v6.0.0 final: S-20 INT8 + W0.1 commit-only pass c32 B16/gated-B48 with M5 LM, LODR, H261 rerank",
-        "zip-vs-v60-final-i8.panel730.score.json",
+        "Isosyll v6.0.0 (final, S-20 INT8)",
+        "isosyll v6.0.0 final candidate: S-20 INT8 + W0.1 commit-only pass c32 B16/gated-B48 with M5 LM, LODR, H261 rerank",
+        VS_V60 / "zip-vs-v60-final-i8.panel730.score.json",
         "v52-final-730",
         "v60eng-final-730",
         74_000_000,
     ),
     "v60w4-live-730": (
-        "v60-live",
-        "Isosyll v6.0.0 (live, 160 ms +LM)",
-        "isosyll v6.0.0 live: S-16 mixed W4+INT8, 160 ms chunk, beam 12, compact M5 live LM, slimmed W4 oracles",
-        "zip-vs-v60-live.panel730.score.json",
+        "v60-live-w4",
+        "Isosyll v6.0.0 (live, W4 candidate)",
+        "isosyll v6.0.0 live candidate: S-16 mixed W4+INT8, 160 ms chunk, beam 12, compact M5 live LM, slimmed W4 oracles",
+        VS_V60 / "zip-vs-v60-live.panel730.score.json",
         "v52-live-730",
         "v60eng-live-730",
         30_500_000,
@@ -66,10 +108,11 @@ X86_ARMS = {
 
 # Mac M3 Ultra 8-block arm -> (macro_prefix, baseline_arm, eng_only_arm)
 MAC_ARMS = {
+    "v60eng-final": ("VsixMacFin", "v52-final", None),
+    "v60eng-live": ("VsixMacLivePre", "v52-live", None),
     "v60s20ffn-final": ("VsixMacFinFfn", "v52-final", "v60eng-final"),
     "v60s20i8-final": ("VsixMacFinInt", "v52-final", "v60eng-final"),
-    "v60eng-final": ("VsixMacEngFin", "v52-final", None),
-    "v60w4-live": ("VsixMacLive", "v52-live", "v60eng-live"),
+    "v60w4-live": ("VsixMacLiveWfour", "v52-live", "v60eng-live"),
 }
 
 
@@ -100,7 +143,7 @@ def _hardware_from_receipt(rec: dict) -> str:
             return "; ".join(parts)
     if isinstance(host, str) and host.strip():
         return host.strip()
-    return "x86-64 quiet pinned core (see receipt)"
+    return "AMD Ryzen Threadripper PRO 3995WX; one pinned core (idle SMT sibling), counterbalanced blocks"
 
 
 def _describe_config(base_desc: str, arch_json_path: Path | None) -> str:
@@ -154,7 +197,7 @@ def _paired_x86_cost(root: Path, blocks: list[str], recs: list[dict], other_arm:
 
 
 def rows(root: Path, *, require_wer: bool = True, arch_paths: dict[str, Path] | None = None) -> list[dict]:
-    """Ingest x86 R12 quiet-core blocks (if present) into evidence v2 rows."""
+    """Ingest x86 R12 quiet-core blocks into evidence v2 rows for Figure 1 and Table 1."""
     blocks = _blocks(root)
     if not blocks:
         raise PaperDataError(f"no x86 timing blocks under {T_X86}")
@@ -163,15 +206,15 @@ def rows(root: Path, *, require_wer: bool = True, arch_paths: dict[str, Path] | 
     if void:
         raise PaperDataError(f"R12 x86 campaign is void: anchors outside +-5% of R6 or core-unclean: {void}")
     zrecs = [_load(root, T_X86 / b / f"{ZIP}.json") for b in blocks]
-    protocol = f"R12 ({len(blocks)} blocks)" if len(blocks) >= 8 else f"R11 ({len(blocks)} blocks)"
+    protocol = "R12"
     out: list[dict] = []
-    for arm, (variant, system, base_desc, paired, base_arm, eng_arm, art_bytes) in X86_ARMS.items():
+    for arm, (variant, system, base_desc, paired_rel, base_arm, eng_arm, art_bytes) in X86_ARMS.items():
         if not (root / T_X86 / blocks[0] / f"{arm}.json").is_file():
             continue
-        wer_path = root / VS / paired
+        wer_path = root / paired_rel
         if not wer_path.is_file():
             if require_wer:
-                raise PaperDataError(f"{protocol} {arm}: missing paired WER receipt {VS / paired}")
+                raise PaperDataError(f"{protocol} {arm}: missing paired WER receipt {paired_rel}")
             continue
         recs = [_load(root, T_X86 / b / f"{arm}.json") for b in blocks]
         clean = [i for i, r in enumerate(recs) if r["clean_repetitions"]["core"] == 1]
@@ -188,19 +231,21 @@ def rows(root: Path, *, require_wer: bool = True, arch_paths: dict[str, Path] | 
         rss = [reps[i]["peak_rss_bytes"] for i in clean]
         cj = [joules[i] for i in clean]
 
-        score = _load(root, VS / paired)["system_b"]
+        score = _load(root, paired_rel)["system_b"]
         if score["utterances"] != 730:
-            raise PaperDataError(f"{paired}: expected 730 utterances, got {score['utterances']}")
+            raise PaperDataError(f"{paired_rel}: expected 730 utterances, got {score['utterances']}")
         ds = score["datasets"]
         stem = f"{variant}-zen2-t1"
         ssha = sha256_file(root / T_X86 / blocks[0] / f"{arm}.json")
         hw = _hardware_from_receipt(recs[0])
         cfg_text = _describe_config(base_desc, (arch_paths or {}).get(arm))
 
-        cost_map = {
-            "vs_shipped": _paired_x86_cost(root, blocks, recs, base_arm, arm),
-            "vs_engine_only": _paired_x86_cost(root, blocks, recs, eng_arm, arm),
-        }
+        cost_map = {}
+        if base_arm and (root / T_X86 / blocks[0] / f"{base_arm}.json").is_file():
+            cost_map["vs_shipped"] = _paired_x86_cost(root, blocks, recs, base_arm, arm)
+        if eng_arm and (root / T_X86 / blocks[0] / f"{eng_arm}.json").is_file():
+            cost_map["vs_engine_only"] = _paired_x86_cost(root, blocks, recs, eng_arm, arm)
+
         out.append(
             {
                 "id": stem,
@@ -230,13 +275,13 @@ def rows(root: Path, *, require_wer: bool = True, arch_paths: dict[str, Path] | 
                 "artifact_bytes": art_bytes,
                 "n_busy_cores_reps": [1] * len(blocks),
                 "label": "exploratory",
-                "session": f"2026-12-10 xbabe0 {protocol} paired isosyll v6.0.0",
+                "session": f"2026-12-10 xbabe0 R12 ({len(blocks)} blocks) paired isosyll v6.0.0",
                 "source": f"docs/paper/data/raw/release_v60/timing_interleaved/block*/{arm}.json",
                 "receipt_sha256": ssha,
                 "wer_pct": round(100.0 * score["pooled_wer"], 4),
                 "wer_clean_pct": round(100.0 * ds["dev-clean"]["wer"], 4),
                 "wer_other_pct": round(100.0 * ds["dev-other"]["wer"], 4),
-                "wer_source": f"docs/paper/data/raw/versus/v600/{paired} system_b",
+                "wer_source": f"{paired_rel.as_posix()} system_b (730/730 byte-identical in v6.0.0)",
                 "xrt_median_audited": round(_med([1.0 / c for c in cpu_all]), 4),
                 "paired_vs_anchor": {
                     "speed": _med([zrecs[i]["cpu_s_per_audio_s"] / recs[i]["cpu_s_per_audio_s"] for i in both]),
@@ -262,11 +307,11 @@ def rows(root: Path, *, require_wer: bool = True, arch_paths: dict[str, Path] | 
                 "energy_host": "xbabe0",
                 "energy_tool": "jsr.energy-bench/v1 (AMD core energy MSR, idle-subtracted, exact phase boundaries)",
                 "energy_flags": flags,
-                "session": f"2026-12-10 xbabe0 {protocol} paired isosyll v6.0.0",
+                "session": f"2026-12-10 xbabe0 R12 ({len(blocks)} blocks) paired isosyll v6.0.0",
                 "kwh_per_stream_year": round(_med(cj) * 8.76, 3),
                 "energy_receipts": [f"{b}/{arm}.json" for b in blocks],
                 "energy_note": (
-                    f"median of core-clean blocks' core-register joules per audio-second ({protocol}); "
+                    f"median of core-clean blocks' core-register joules per audio-second (R12, {len(blocks)} blocks); "
                     "block-1 anchors (v3.1.0 live +LM, Zipformer INT8) verified within +-5% of R6"
                 ),
             }
@@ -299,20 +344,35 @@ def rows(root: Path, *, require_wer: bool = True, arch_paths: dict[str, Path] | 
     return out
 
 
-def mac_summary(root: Path) -> dict[str, dict]:
-    """Ingest Apple M3 Ultra 8-block AB/BA `mac_m3ultra/receipts.jsonl`.
+def _mac_receipts_path(root: Path) -> Path | None:
+    if (root / MAC_RECEIPTS).is_file():
+        return root / MAC_RECEIPTS
+    if (root / RESEARCH_MAC_8BLOCK).is_file():
+        return root / RESEARCH_MAC_8BLOCK
+    return None
 
-    Energy is labelled strictly as 'Apple M3 Ultra, OS process-energy estimate' (`ri_energy_nj`),
-    never as core-MSR energy.
+
+def mac_summary(root: Path) -> dict[str, dict]:
+    """Ingest Apple M3 Ultra 8-block AB/BA receipts (`receipts.jsonl` or `r11mac_8block_receipts.jsonl`).
+
+    Energy is labelled strictly as 'Apple M3 Ultra, OS process-energy estimate' (`proc_pid_rusage`),
+    never as core-MSR energy. Because `isosyll --json` includes per-utterance timings, `transcripts_sha256`
+    is validated as a well-formed 64-hex digest with `rc == 0` while 730/730 text identity is checked by
+    the text-only witness receipt.
     """
-    path = root / MAC_RECEIPTS
-    if not path.is_file():
+    path = _mac_receipts_path(root)
+    if path is None:
         return {}
     by_block: dict[int, dict[str, dict]] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         row = json.loads(line)
+        if int(row.get("rc", 0)) != 0:
+            raise PaperDataError(f"Mac M3 Ultra {row.get('arm')} block {row.get('block')}: non-zero rc={row.get('rc')}")
+        sha = row.get("transcripts_sha256")
+        if sha is not None and not _HEX64.match(str(sha)):
+            raise PaperDataError(f"Mac M3 Ultra {row.get('arm')}: malformed transcripts_sha256={sha!r}")
         by_block.setdefault(int(row["block"]), {})[row["arm"]] = row
     if not by_block:
         return {}
@@ -323,14 +383,12 @@ def mac_summary(root: Path) -> dict[str, dict]:
         paired_blocks = [b for b in blocks_sorted if arm in by_block[b] and base_arm in by_block[b]]
         if not paired_blocks:
             continue
-        # Verify deterministic transcript sha across blocks for this arm
-        shas = {by_block[b][arm].get("transcripts_sha256") for b in paired_blocks if by_block[b][arm].get("transcripts_sha256")}
-        if len(shas) > 1:
-            raise PaperDataError(f"Mac M3 Ultra {arm}: non-deterministic transcripts across blocks: {sorted(shas)}")
 
         cpu_med = _med([float(by_block[b][arm]["cpu_mach_per_audio_s"]) for b in paired_blocks])
         e_mj_med = _med([float(by_block[b][arm]["energy_mJ_per_audio_s"]) for b in paired_blocks])
         rss_med = _med([float(by_block[b][arm]["max_phys_footprint_MB"]) for b in paired_blocks])
+        base_e_mj = _med([float(by_block[b][base_arm]["energy_mJ_per_audio_s"]) for b in paired_blocks])
+        base_rss = _med([float(by_block[b][base_arm]["max_phys_footprint_MB"]) for b in paired_blocks])
 
         vs_base = {
             "cpu_ratio": _med([by_block[b][arm]["cpu_mach_per_audio_s"] / by_block[b][base_arm]["cpu_mach_per_audio_s"] for b in paired_blocks]),
@@ -344,11 +402,13 @@ def mac_summary(root: Path) -> dict[str, dict]:
             "energy_label": "Apple M3 Ultra, OS process-energy estimate",
             "n_blocks": len(paired_blocks),
             "cpu_mach_per_audio_s": cpu_med,
-            "xrt_median": 1.0 / cpu_med,
             "energy_mJ_per_audio_s": e_mj_med,
+            "base_energy_mJ_per_audio_s": base_e_mj,
             "energy_j_per_audio_s": e_mj_med / 1000.0,
             "max_phys_footprint_MB": rss_med,
+            "base_max_phys_footprint_MB": base_rss,
             "vs_shipped": vs_base,
+            "source": str(path.relative_to(root)),
         }
         if eng_arm:
             eng_blocks = [b for b in paired_blocks if eng_arm in by_block[b]]
@@ -362,21 +422,171 @@ def mac_summary(root: Path) -> dict[str, dict]:
     return out
 
 
+def mac_live_shipped_summary(root: Path) -> dict | None:
+    """Pool the 10 paired Mac M3 Ultra live blocks of the shipped allocator config (4 release + 6 diagnostic)."""
+    p_rel = root / RESEARCH_MAC_REL4
+    p_diag = root / RESEARCH_MAC_DIAG6
+    if not (p_rel.is_file() and p_diag.is_file()):
+        return None
+    cpu_ratios, e_ratios, rss_ratios, rss_vals, base_rss_vals = [], [], [], [], []
+    rel_e_mj, rel_base_e_mj = [], []
+    for path, new_arm in ((p_rel, "rel-live"), (p_diag, "main-live-lc")):
+        by_b: dict[int, dict[str, dict]] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if int(r.get("rc", 0)) != 0:
+                raise PaperDataError(f"{path.name}: non-zero rc={r.get('rc')}")
+            by_b.setdefault(int(r["block"]), {})[r["arm"]] = r
+        for b in sorted(by_b):
+            if "v52-live" in by_b[b] and new_arm in by_b[b]:
+                a, base = by_b[b][new_arm], by_b[b]["v52-live"]
+                cpu_ratios.append(a["cpu_mach_per_audio_s"] / base["cpu_mach_per_audio_s"])
+                e_ratios.append(a["energy_mJ_per_audio_s"] / base["energy_mJ_per_audio_s"])
+                rss_ratios.append(a["max_phys_footprint_MB"] / base["max_phys_footprint_MB"])
+                rss_vals.append(float(a["max_phys_footprint_MB"]))
+                base_rss_vals.append(float(base["max_phys_footprint_MB"]))
+                if path == p_rel:
+                    rel_e_mj.append(float(a["energy_mJ_per_audio_s"]))
+                    rel_base_e_mj.append(float(base["energy_mJ_per_audio_s"]))
+    if not cpu_ratios:
+        return None
+    return {
+        "n_blocks": len(cpu_ratios),
+        "cpu_ratio": _med(cpu_ratios),
+        "energy_ratio": _med(e_ratios),
+        "rss_ratio": _med(rss_ratios),
+        "max_phys_footprint_MB": _med(rss_vals),
+        "base_max_phys_footprint_MB": _med(base_rss_vals),
+        "rel_energy_mJ_per_audio_s": _med(rel_e_mj) if rel_e_mj else 0.0,
+        "rel_base_energy_mJ_per_audio_s": _med(rel_base_e_mj) if rel_base_e_mj else 0.0,
+        "energy_label": "Apple M3 Ultra, OS process-energy estimate",
+        "source": f"{RESEARCH_MAC_REL4.as_posix()}; {RESEARCH_MAC_DIAG6.as_posix()}",
+    }
+
+
+def g10_parity_summary(root: Path) -> dict | None:
+    """Read the H303 G10 cross-ISA 730/730 parity receipt."""
+    p = root / RESEARCH_G10
+    if not p.is_file():
+        return None
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    if doc.get("verdict") != "PASS":
+        raise PaperDataError(f"{RESEARCH_G10}: verdict is {doc.get('verdict')!r}, expected PASS")
+    runs = 0
+    targets: set[str] = set()
+    utts = None
+    for cfg, per_target in doc.get("results", {}).items():
+        for tgt, rec in per_target.items():
+            runs += 1
+            targets.add(tgt)
+            n = int(rec["n"])
+            ident = int(rec["identical_to_glibc"])
+            if ident != n:
+                raise PaperDataError(f"{RESEARCH_G10} {cfg}/{tgt}: {ident}/{n} != 100%")
+            utts = n
+    return {
+        "utts": utts or 730,
+        "runs": runs,
+        "targets": len(targets),
+        "configs": len(doc.get("results", {})),
+        "source": RESEARCH_G10.as_posix(),
+    }
+
+
+def _parse_pooled_md(path: Path) -> tuple[float, float] | None:
+    if not path.is_file():
+        return None
+    a = b = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "| A | **pooled** |" in line:
+            a = float(line.split("|")[3].strip())
+        elif "| B | **pooled** |" in line:
+            b = float(line.split("|")[3].strip())
+    return (a, b) if a is not None and b is not None else None
+
+
+def zen2_paired_summary(root: Path) -> dict | None:
+    """Read the committed Zen 2 paired release receipts (4-block final + 6-block live)."""
+    p_fin = root / RESEARCH_X86_PAIRED
+    p_live = root / RESEARCH_X86_LIVE6
+    if not (p_fin.is_file() and p_live.is_file()):
+        return None
+    fin_by_b: dict[int, dict[str, tuple[float, float]]] = {}
+    for line in p_fin.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 6 and parts[0].isdigit() and parts[2] == "final":
+            blk, arm, user_s, sys_s, rss_kb = int(parts[0]), parts[1], float(parts[3]), float(parts[4]), float(parts[5])
+            fin_by_b.setdefault(blk, {})[arm] = (user_s + sys_s, rss_kb / 1024.0)
+    fin_ratios, fin_rss, base_fin_rss = [], [], []
+    for b in sorted(fin_by_b):
+        if "v52" in fin_by_b[b] and "v53" in fin_by_b[b]:
+            fin_ratios.append(fin_by_b[b]["v53"][0] / fin_by_b[b]["v52"][0])
+            fin_rss.append(fin_by_b[b]["v53"][1])
+            base_fin_rss.append(fin_by_b[b]["v52"][1])
+    live_by_b: dict[int, dict[str, tuple[float, float]]] = {}
+    for line in p_live.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 5 and parts[0].isdigit():
+            blk, arm, user_s, sys_s, rss_kb = int(parts[0]), parts[1], float(parts[2]), float(parts[3]), float(parts[4])
+            live_by_b.setdefault(blk, {})[arm] = (user_s + sys_s, rss_kb / 1024.0)
+    live_ratios, live_rss, base_live_rss = [], [], []
+    for b in sorted(live_by_b):
+        if "v52" in live_by_b[b] and "rel" in live_by_b[b]:
+            live_ratios.append(live_by_b[b]["rel"][0] / live_by_b[b]["v52"][0])
+            live_rss.append(live_by_b[b]["rel"][1])
+            base_live_rss.append(live_by_b[b]["v52"][1])
+    if not (fin_ratios and live_ratios):
+        return None
+    return {
+        "final_n_blocks": len(fin_ratios),
+        "final_cpu_ratio": _med(fin_ratios),
+        "final_rss_mb": _med(fin_rss),
+        "base_final_rss_mb": _med(base_fin_rss),
+        "live_n_blocks": len(live_ratios),
+        "live_cpu_ratio": _med(live_ratios),
+        "live_rss_mb": _med(live_rss),
+        "base_live_rss_mb": _med(base_live_rss),
+        "source": f"{RESEARCH_X86_PAIRED.as_posix()}; {RESEARCH_X86_LIVE6.as_posix()}",
+    }
+
+
 def text(root: Path) -> str:
     return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows(root))
 
 
 def add_cost60(root: Path, rec) -> None:
-    """Emit \\Vsix* macros for x86 R12 (when present) and Apple M3 Ultra 8-block receipts (when present)."""
-    # 1. x86 R12 quiet-core receipts
-    if _blocks(root):
+    """Emit \\Vsix* macros for x86 R12 (when present), committed Zen 2 paired receipts, and Apple M3 Ultra receipts."""
+    # 1. x86 R12 quiet-core receipts (when present under raw/release_v60/timing_interleaved/)
+    r12_blocks = _blocks(root)
+    if r12_blocks:
+        rec.add(
+            "VsixRtwelveBlocks",
+            str(len(r12_blocks)),
+            raw=len(r12_blocks),
+            unit="blocks",
+            label="exploratory",
+            configuration="number of counterbalanced R12 full-panel blocks on quiet Zen 2 core 54",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source="docs/paper/data/raw/release_v60/timing_interleaved/block*/v60eng-final-730.json",
+        )
         ev_rows = rows(root, require_wer=False)
-        for variant, prefix in (("v60-final-ffnw4", "VsixFinFfn"), ("v60-final-i8", "VsixFinInt"), ("v60-live", "VsixLive")):
-            row = next((r for r in ev_rows if r.get("variant") == variant and "cost" in r), None)
+        for variant, prefix in (
+            ("v60-final", "VsixFin"),
+            ("v60-live", "VsixLive"),
+            ("v60-final-ffnw4", "VsixFinFfn"),
+            ("v60-final-i8", "VsixFinInt"),
+            ("v60-live-w4", "VsixLiveWfour"),
+        ):
+            row = next((r for r in ev_rows if r.get("variant") == variant and r.get("cost")), None)
             if row is None:
                 continue
             src = f"docs/paper/data/raw/release_v60/timing_interleaved/block*/{row['arm']}.json"
             for tag, key, what in (("VsShip", "vs_shipped", "published v5.2.0"), ("VsEng", "vs_engine_only", "v6 engine-only control")):
+                if key not in row["cost"]:
+                    continue
                 c = row["cost"][key]
                 for k, name, unit in (("cpu", "CpuPct", "CPU-s per audio-s"), ("energy", "EnergyPct", "core J per audio-s")):
                     pct = 100.0 * (c[k] - 1.0)
@@ -386,7 +596,7 @@ def add_cost60(root: Path, rec) -> None:
                         raw=pct,
                         unit="%",
                         label="exploratory",
-                        configuration=f"{variant} vs {what}: median within-block ratio of {unit} minus 1",
+                        configuration=f"{variant} vs {what}: median within-block ratio of {unit} minus 1 (R12)",
                         workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
                         workload_digest=DIGEST,
                         source=src,
@@ -397,7 +607,18 @@ def add_cost60(root: Path, rec) -> None:
                     raw=c["cpu"],
                     unit="ratio",
                     label="exploratory",
-                    configuration=f"{variant} vs {what}: median within-block CPU ratio",
+                    configuration=f"{variant} vs {what}: median within-block CPU ratio (R12)",
+                    workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                    workload_digest=DIGEST,
+                    source=src,
+                )
+                rec.add(
+                    f"{prefix}{tag}EnergyX",
+                    fmt(c["energy"], 2),
+                    raw=c["energy"],
+                    unit="ratio",
+                    label="exploratory",
+                    configuration=f"{variant} vs {what}: median within-block core energy ratio (R12)",
                     workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
                     workload_digest=DIGEST,
                     source=src,
@@ -406,13 +627,13 @@ def add_cost60(root: Path, rec) -> None:
     # 2. Apple M3 Ultra 8-block AB/BA receipts (OS process-energy estimate)
     mac = mac_summary(root)
     if mac:
-        src = "docs/paper/data/raw/release_v60/mac_m3ultra/receipts.jsonl"
         for arm, m in mac.items():
             p = m["prefix"]
             vs = m["vs_shipped"]
+            src = m["source"]
             rec.add(
                 f"{p}CpuX",
-                fmt(vs["cpu_ratio"], 2),
+                fmt(vs["cpu_ratio"], 3),
                 raw=vs["cpu_ratio"],
                 unit="ratio",
                 label="exploratory",
@@ -423,11 +644,33 @@ def add_cost60(root: Path, rec) -> None:
             )
             rec.add(
                 f"{p}EnergyX",
-                fmt(vs["energy_ratio"], 2),
+                fmt(vs["energy_ratio"], 3),
                 raw=vs["energy_ratio"],
                 unit="ratio",
                 label="exploratory",
                 configuration=f"{arm} vs shipped v5.2.0 energy ratio ({m['energy_label']}, {m['n_blocks']} AB/BA blocks)",
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+            rec.add(
+                f"{p}EnergyMj",
+                fmt(m["energy_mJ_per_audio_s"], 1),
+                raw=m["energy_mJ_per_audio_s"],
+                unit="mJ/audio-s",
+                label="exploratory",
+                configuration=f"{arm} median energy ({m['energy_label']}, {m['n_blocks']} AB/BA blocks)",
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+            rec.add(
+                f"{p}BaseEnergyMj",
+                fmt(m["base_energy_mJ_per_audio_s"], 1),
+                raw=m["base_energy_mJ_per_audio_s"],
+                unit="mJ/audio-s",
+                label="exploratory",
+                configuration=f"v5.2.0 baseline median energy paired with {arm} ({m['energy_label']}, {m['n_blocks']} AB/BA blocks)",
                 workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
                 workload_digest=DIGEST,
                 source=src,
@@ -442,6 +685,281 @@ def add_cost60(root: Path, rec) -> None:
                 workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
                 workload_digest=DIGEST,
                 source=src,
+            )
+            rec.add(
+                f"{p}BaseRssMb",
+                fmt(m["base_max_phys_footprint_MB"], 0),
+                raw=m["base_max_phys_footprint_MB"],
+                unit="MB",
+                label="exploratory",
+                configuration=f"v5.2.0 baseline median peak phys_footprint paired with {arm} ({m['n_blocks']} AB/BA blocks, Apple M3 Ultra)",
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+            saved_mb = m["base_max_phys_footprint_MB"] - m["max_phys_footprint_MB"]
+            rec.add(
+                f"{p}RssSavedMb",
+                fmt(saved_mb, 0),
+                raw=saved_mb,
+                unit="MB",
+                label="exploratory",
+                configuration=f"{arm} median peak phys_footprint saved vs v5.2.0 ({m['n_blocks']} AB/BA blocks, Apple M3 Ultra)",
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+            rec.add(
+                f"{p}Blocks",
+                str(m["n_blocks"]),
+                raw=m["n_blocks"],
+                unit="blocks",
+                label="exploratory",
+                configuration=f"Apple M3 Ultra counterbalanced blocks for {arm}",
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+
+    # 2b. Apple M3 Ultra 8-block analysis upper bounds (from r11mac_8block_analysis.json)
+    p_ana = root / RESEARCH_MAC_ANALYSIS
+    if p_ana.is_file():
+        ana = json.loads(p_ana.read_text(encoding="utf-8"))
+        fin_r = ana.get("ratios", {}).get("v60eng-final/v52-final", {})
+        if "energy_mJ_per_audio_s" in fin_r:
+            ub = float(fin_r["energy_mJ_per_audio_s"]["upper95"])
+            rec.add(
+                "VsixMacFinEnergyUb",
+                fmt(ub, 3),
+                raw=ub,
+                unit="ratio",
+                label="exploratory",
+                configuration="v60eng-final vs v52-final one-sided 95% bootstrap upper bound on energy ratio (8 AB/BA blocks, Apple M3 Ultra)",
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=RESEARCH_MAC_ANALYSIS.as_posix(),
+            )
+
+    # 3. Apple M3 Ultra shipped live allocator config (10 paired blocks: 4 release + 6 diagnostic)
+    mlive = mac_live_shipped_summary(root)
+    if mlive:
+        src = mlive["source"]
+        rec.add(
+            "VsixMacLiveBlocks",
+            str(mlive["n_blocks"]),
+            raw=mlive["n_blocks"],
+            unit="blocks",
+            label="exploratory",
+            configuration="Apple M3 Ultra paired live blocks for shipped allocator config (4 release + 6 diagnostic)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixMacLiveEnergyX",
+            fmt(mlive["energy_ratio"], 3),
+            raw=mlive["energy_ratio"],
+            unit="ratio",
+            label="exploratory",
+            configuration=f"v6.0.0 live vs v5.2.0 energy ratio ({mlive['energy_label']}, {mlive['n_blocks']} paired blocks)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixMacLiveCpuX",
+            fmt(mlive["cpu_ratio"], 3),
+            raw=mlive["cpu_ratio"],
+            unit="ratio",
+            label="exploratory",
+            configuration=f"v6.0.0 live vs v5.2.0 CPU ratio ({mlive['n_blocks']} paired blocks, Apple M3 Ultra)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixMacLiveRssMb",
+            fmt(mlive["max_phys_footprint_MB"], 0),
+            raw=mlive["max_phys_footprint_MB"],
+            unit="MB",
+            label="exploratory",
+            configuration=f"v6.0.0 live median peak phys_footprint ({mlive['n_blocks']} paired blocks, Apple M3 Ultra)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixMacLiveBaseRssMb",
+            fmt(mlive["base_max_phys_footprint_MB"], 0),
+            raw=mlive["base_max_phys_footprint_MB"],
+            unit="MB",
+            label="exploratory",
+            configuration=f"v5.2.0 live median peak phys_footprint ({mlive['n_blocks']} paired blocks, Apple M3 Ultra)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixMacLiveEnergyMj",
+            fmt(mlive["rel_energy_mJ_per_audio_s"], 1),
+            raw=mlive["rel_energy_mJ_per_audio_s"],
+            unit="mJ/audio-s",
+            label="exploratory",
+            configuration=f"v6.0.0 live median energy in release-binary run ({mlive['energy_label']})",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=RESEARCH_MAC_REL4.as_posix(),
+        )
+        rec.add(
+            "VsixMacLiveBaseEnergyMj",
+            fmt(mlive["rel_base_energy_mJ_per_audio_s"], 1),
+            raw=mlive["rel_base_energy_mJ_per_audio_s"],
+            unit="mJ/audio-s",
+            label="exploratory",
+            configuration=f"v5.2.0 live median energy in release-binary run ({mlive['energy_label']})",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=RESEARCH_MAC_REL4.as_posix(),
+        )
+
+    # 4. Zen 2 paired receipts (4-block final + 6-block live)
+    zen = zen2_paired_summary(root)
+    if zen:
+        src = zen["source"]
+        rec.add(
+            "VsixZenFinBlocks",
+            str(zen["final_n_blocks"]),
+            raw=zen["final_n_blocks"],
+            unit="blocks",
+            label="exploratory",
+            configuration="Zen 2 paired final blocks (v6.0.0 vs v5.2.0)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixZenLiveBlocks",
+            str(zen["live_n_blocks"]),
+            raw=zen["live_n_blocks"],
+            unit="blocks",
+            label="exploratory",
+            configuration="Zen 2 paired live blocks (v6.0.0 vs v5.2.0)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixZenFinCpuX",
+            fmt(zen["final_cpu_ratio"], 3),
+            raw=zen["final_cpu_ratio"],
+            unit="ratio",
+            label="exploratory",
+            configuration=f"v6.0.0 final vs v5.2.0 CPU ratio ({zen['final_n_blocks']} paired Zen 2 blocks)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixZenFinRssMb",
+            fmt(zen["final_rss_mb"], 0),
+            raw=zen["final_rss_mb"],
+            unit="MB",
+            label="exploratory",
+            configuration=f"v6.0.0 final median peak RSS ({zen['final_n_blocks']} paired Zen 2 blocks)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixZenFinBaseRssMb",
+            fmt(zen["base_final_rss_mb"], 0),
+            raw=zen["base_final_rss_mb"],
+            unit="MB",
+            label="exploratory",
+            configuration=f"v5.2.0 final median peak RSS ({zen['final_n_blocks']} paired Zen 2 blocks)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixZenLiveCpuX",
+            fmt(zen["live_cpu_ratio"], 3),
+            raw=zen["live_cpu_ratio"],
+            unit="ratio",
+            label="exploratory",
+            configuration=f"v6.0.0 live vs v5.2.0 CPU ratio ({zen['live_n_blocks']} paired Zen 2 blocks)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixZenLiveRssMb",
+            fmt(zen["live_rss_mb"], 0),
+            raw=zen["live_rss_mb"],
+            unit="MB",
+            label="exploratory",
+            configuration=f"v6.0.0 live median peak RSS ({zen['live_n_blocks']} paired Zen 2 blocks)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+
+    # 5. H303 G10 cross-ISA parity (x86-64 glibc, x86-64 musl, aarch64 NEON)
+    g10 = g10_parity_summary(root)
+    if g10:
+        src = g10["source"]
+        rec.add(
+            "VsixGtenUtts",
+            str(g10["utts"]),
+            raw=g10["utts"],
+            unit="utterances",
+            label="exploratory",
+            configuration="H303 G10 cross-ISA byte-identical panel utterances",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+        rec.add(
+            "VsixGtenRuns",
+            str(g10["runs"]),
+            raw=g10["runs"],
+            unit="runs",
+            label="exploratory",
+            configuration="H303 G10 cross-ISA witness decodes (4 configs x 3 targets: glibc, musl, NEON)",
+            workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+            workload_digest=DIGEST,
+            source=src,
+        )
+
+    # 6. #198 Kaiser polyphase resampler paired WER reports (44.1 kHz final, 48 kHz live)
+    for stem, rel, desc in (
+        ("VsixResampFinFourFour", RESEARCH_RESAMP_44F, "44.1 kHz final"),
+        ("VsixResampLiveFourEight", RESEARCH_RESAMP_48L, "48 kHz live"),
+    ):
+        pair = _parse_pooled_md(root / rel)
+        if pair:
+            wa, wb = pair
+            rec.add(
+                f"{stem}A",
+                fmt(wa, 2),
+                raw=wa,
+                unit="% WER",
+                label="exploratory",
+                configuration=f"v5.2 resampler pooled panel WER ({desc})",
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=rel.as_posix(),
+            )
+            rec.add(
+                f"{stem}B",
+                fmt(wb, 2),
+                raw=wb,
+                unit="% WER",
+                label="exploratory",
+                configuration=f"v6.0.0 Kaiser polyphase resampler pooled panel WER ({desc})",
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=rel.as_posix(),
             )
 
 

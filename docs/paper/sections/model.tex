@@ -1,10 +1,9 @@
 \section{Model}\label{sec:model}
 
-\para{Artifacts.} We evaluate the v4.2.0 release. Two prepared INT8 artifacts of the same architecture
-(below) serve the two operating points. \emph{\ultra{} live} uses the v4.1.0 weights unchanged: a 450-step
-minimum-word-error-rate (beam 12) fine-tune of a weight average of three research checkpoints.
-\emph{\ultra{} final} uses a second weight average (\FinSoupWeights) of three further fine-tuned research
-checkpoints, chosen for the final pass only. Both are quantised and prepared the same way.
+\para{Artifacts.} Release v6.0.0 ships the v6 engine on the unchanged signed v4.2.0 INT8
+bundle (\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text). Two prepared INT8 artifacts of the same architecture
+serve the two operating points: \emph{\ultra{} live} keeps v4.1.0 weights (450-step MWER beam-12 fine-tune of a three-checkpoint average), and
+\emph{\ultra{} final} uses a second average (\FinSoupWeights) chosen for the final pass. Both are quantised identically.
 
 \para{Streaming Conformer transducer.} \ultra{} is a dense 16-block streaming
 Conformer~\cite{gulati2020conformer} RNN-T~\cite{graves2012rnnt} with a stateless

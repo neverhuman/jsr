@@ -1,11 +1,9 @@
-An always-on speech recogniser must keep its CPU cost low while audio arrives.
-\ultra{} runs a pure-Rust streaming transducer with \ColdHeadModel\,MB INT8 artifacts for live and utterance-end
-final text. On one pinned quiet Zen~2 core, \ultra{} live (160\,ms, +LM) reaches
-\ColdLiveSpeed$\times$ real time, \ColdLiveWer\% word error rate (WER), and
-\ColdLiveWatts\,J per audio-second: \VsSpeedXOne$\times$ the throughput of Zipformer INT8 at \VsEnergyPctOne\% of
-its idle-subtracted core energy.
-\ultra{} final reaches \ColdHeadWer\% WER (\FinPanelClean\% dev-clean) at \ColdHeadSpeed$\times$ real time,
-the lowest measured dev-clean WER among timed CPU recognisers at $\geq 14\times$.
-On the unselected DEV half, final WER is \FinCZipDelta\pp from Zipformer's (lower) and live WER is
-\LookLiveCZipDelta\pp (not significant). Final meets its registered edit gates; live
-(\LookLivePanelEdits{} vs.\ \CandGateLivePanel) shipped by owner decision. All results are exploratory and use LibriSpeech DEV.
+An always-on speech recogniser must keep CPU cost low while audio arrives.
+\ultra{} runs a pure-Rust streaming transducer with \ColdHeadModel\,MB INT8 artifacts. On one pinned quiet Zen~2 core,
+\ultra{} live (160\,ms, +LM) reaches \ColdLiveSpeed$\times$ real time, \ColdLiveWer\% WER, and
+\ColdLiveWatts\,J/audio-s: \VsSpeedXOne$\times$ Zipformer INT8's throughput at \VsEnergyPctOne\% of its idle-subtracted core energy.
+In v6.0.0, a commit-only final pass on unchanged signed v4.2.0 weights (\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text)
+cuts final cost to \VsixMacFinEnergyX$\times$ process energy on Apple \mbox{M3 Ultra} (\VsixZenFinCpuX$\times$ CPU on Zen~2) with live at parity (\VsixMacLiveEnergyX$\times$).
+\ultra{} final reaches \ColdHeadWer\% WER (\FinPanelClean\% dev-clean) at \ColdHeadSpeed$\times$,
+lowest dev-clean WER at $\geq 14\times$ (\FinCZipDelta\pp vs.\ Zipformer on unselected DEV; live \LookLiveCZipDelta\pp, n.s.).
+Final meets its edit gates; live (\LookLivePanelEdits{} vs.\ \CandGateLivePanel) shipped by owner decision. LibriSpeech DEV only.

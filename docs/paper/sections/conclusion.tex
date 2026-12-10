@@ -5,9 +5,11 @@ presented \ultra{}, a compact streaming Conformer transducer and pure-Rust integ
 evaluated directly against all \ColdComparatorCount{} timed public open-weights CPU
 comparators on the same 730-utterance LibriSpeech DEV panel. On one pinned quiet Zen~2 core, \ultra{} live
 streams at \ColdLiveSpeed$\times$ real time and \ColdLiveWatts\,J/audio-s (\ColdLiveWer\% panel / \LookLiveFullWer\% full DEV,
-\ColdLiveRss\,MB RAM); the v4.2.0 utterance-end final pass on a second \ColdHeadModel\,MB INT8 artifact reaches
-\ColdHeadWer\% panel WER (\FinFullClean\% dev-clean on full DEV) at \ColdHeadSpeed$\times$ real time and \ColdHeadWatts\,J/audio-s. Transcripts reproduce bit-identically across \CandIsaRuns{} x86 and ARM
-witness decodes. On unselected DEV, \ultra{} final is lower than Zipformer INT8 (\FinCZipDelta\pp) and live is not significantly
+\ColdLiveRss\,MB RAM); the commit-only v6.0.0 final pass on unchanged signed v4.2.0 weights (\ColdHeadModel\,MB INT8,
+\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text) cuts final cost to \VsixMacFinEnergyX$\times$ process energy on Apple \mbox{M3 Ultra}
+(\VsixZenFinCpuX$\times$ CPU on Zen~2) while keeping \ColdHeadWer\% panel WER (\FinFullClean\% full-DEV clean) at \ColdHeadSpeed$\times$ and
+\ColdHeadWatts\,J/audio-s. Transcripts match across \CandIsaRuns{} x86/ARM witness decodes plus \VsixGtenRuns{} cross-ISA G10 INT8/W4 runs.
+On unselected DEV, \ultra{} final is lower than Zipformer INT8 (\FinCZipDelta\pp) and live is not significantly
 different (\LookLiveCZipDelta\pp). The final pass has the lowest measured dev-clean WER among timed CPU recognisers at $\geq 14\times$ real time.
 All results are exploratory and use development data only.
 

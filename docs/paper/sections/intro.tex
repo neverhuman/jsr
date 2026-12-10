@@ -8,16 +8,15 @@ the same hardware, the same audio, and the same scorer.
 
 \input{sections/tab_measured.tex}%
 \para{What we built.} We call the system \ultra{}, from \emph{iso-} (the same) and \emph{syllable}:
-live transcripts match across the tested SIMD kernels and batch sizes. \ultra{} co-designs a compact
+live transcripts match across tested SIMD kernels and batch sizes. \ultra{} co-designs a compact
 streaming Conformer transducer and an integer-exact pure-Rust CPU engine around
-\ColdHeadModel\,MB prepared INT8 artifacts. \ultra{} live (160\,ms chunks, compact live LM, no endpoint
-detector) reaches \ColdLiveSpeed$\times$ real time at \ColdLiveWatts\,J per audio-second and
-\ColdLiveRss\,MB peak RAM (\ColdLiveWer\% panel WER, \ColdVFourLiveLmWerClean\% dev-clean, \LookLiveFullWer\% full DEV). A second artifact of the
-same architecture powers \ultra{} final, an utterance-end second pass (\cref{sec:model}) at \ColdHeadWer\% panel WER
-(\FinFullClean\% dev-clean on full DEV), \ColdHeadSpeed$\times$ real time and \ColdHeadWatts\,J per audio-second.
+\ColdHeadModel\,MB prepared INT8 artifacts (with native mid-rise 4-bit and mixed W4/INT8 support in v6.0.0). \ultra{} live (160\,ms chunks, compact live LM, no endpoint
+detector) reaches \ColdLiveSpeed$\times$ real time at \ColdLiveWatts\,J/audio-s and
+\ColdLiveRss\,MB RAM (\ColdLiveWer\% panel WER, \ColdVFourLiveLmWerClean\% clean, \LookLiveFullWer\% full DEV). A second artifact powers
+\ultra{} final (\cref{sec:model}) at \ColdHeadWer\% panel WER (\FinFullClean\% full-DEV clean), \ColdHeadSpeed$\times$, and \ColdHeadWatts\,J/audio-s; in v6.0.0, commit-only final cuts Zen~2 CPU to \VsixZenFinCpuX$\times$ and \mbox{M3 Ultra} process energy to \VsixMacFinEnergyX$\times$ (\VsixMacFinRssSavedMb\,MB lower footprint, \VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text).
 Every quantised GEMM accumulates exactly in int32, every activation row is quantised from its own
-range, and the log-mel front end uses portable unfused IEEE double arithmetic, so outputs are a
-deterministic function of the input audio and weights, independent of batch composition.
+range, and the log-mel front end uses portable unfused IEEE doubles, so outputs are a
+deterministic function of audio and weights, independent of batch composition.
 
 \para{Contributions.} We compare \ultra{} directly against all
 \ColdComparatorCount{} timed public open-weights CPU comparators on the 730-utterance LibriSpeech

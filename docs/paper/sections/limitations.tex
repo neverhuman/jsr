@@ -1,11 +1,12 @@
 \section{Limitations}\label{sec:limitations}
 
-\para{Release gates and cost budget.} The v4.2.0 final pass meets its registered edit gates (panel \FinPanelEdits{} vs.\
-\CandGateFinalPanel, full DEV \FinFullEdits{} vs.\ \CandGateFinalFull). Live is unchanged from v4.1.0, which shipped
-by owner decision after missing its panel gate (\LookLivePanelEdits{} edits vs.\ \CandGateLivePanel). The final pass's confidence gate
-was locked by owner choice when research timing put it just over its +\FinGateBudgetPct\% CPU budget; in R9 it sits at that
-budget (\FinGateCpuPct\%, median of within-block ratios), so on this host it neither clearly meets nor exceeds it. Both passes were selected on
-the DEV selection half and checked once on the unselected half; the gate margin and reranker were fitted on training audio.
+\para{Release gates, model deferral, and cost budget.} Release v6.0.0 keeps the signed v4.2.0 INT8 weights unchanged
+(no unshipped WER lift claimed): final meets its registered edit gates (panel \FinPanelEdits{} vs.\ \CandGateFinalPanel,
+full DEV \FinFullEdits{} vs.\ \CandGateFinalFull); live is unchanged from v4.1.0, shipped by owner decision after missing
+its panel gate (\LookLivePanelEdits{} vs.\ \CandGateLivePanel). Research W4 and depth-grown candidates did not clear
+registered gates through the v4.2.0-fitted reranker, so model swaps wait for reranker refitting, full DEV, and sealed test.
+The confidence gate was locked by owner choice and sits at its +\FinGateBudgetPct\% CPU budget in R9 (\FinGateCpuPct\%).
+Both passes were selected on DEV S and checked once on C; gate margin and reranker were fitted on training audio.
 
 \para{Utterance-segmented final mode and memory.} \ultra{} live streams continuously without an endpoint
 detector. \ultra{} final needs utterance endpoints (capped at 40\,s) and raises peak RSS to \ColdHeadRss\,MB because of the

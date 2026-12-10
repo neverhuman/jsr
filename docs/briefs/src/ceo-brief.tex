@@ -1,4 +1,4 @@
-% Isosyll v4.0.0 — Executive Brief (CEOs, product leaders & operations executives)
+% Isosyll v6.0.0 — Executive Brief (CEOs, product leaders & operations executives)
 % Strict 2-page US Letter PDF. Every measured number is a macro from the paper's generated
 % docs/paper/data/metrics.tex; heatmap cell colours come from docs/paper/data/cold_dev.csv.
 \documentclass[letterpaper]{article}
@@ -9,7 +9,7 @@
 
 \renewcommand{\briefrunningtitle}{Executive Brief}
 \hypersetup{
-  pdftitle={Isosyll v4.0.0 — Executive Brief},
+  pdftitle={Isosyll v6.0.0 — Executive Brief},
   pdfauthor={NEVERHUMAN Research},
   pdfsubject={An always-listening speech recognizer on one CPU core},
   pdfkeywords={Isosyll, speech recognition, streaming ASR, on-device, energy, CPU}
@@ -20,25 +20,25 @@
 
 \briefmasthead{Executive Brief \;\textbar\; For CEOs, Product Leaders \& Operations Executives}%
   {Always Listening, Barely Computing: Speech Recognition on One CPU Core}%
-  {Isosyll turns live speech into text on \textbf{\ColdRcTwoLiveLmCorePct\% of one ordinary CPU core}, with no cloud round trip, no GPU and no Python stack --- \textbf{\VsSpeedXOne\x{} the single-core throughput of the fastest open streaming rival we measured, at \VsEnergyPctOne\% of its CPU-core energy}.}
+  {Isosyll \releasever{} turns live speech into text on \textbf{\ColdHeadCorePct\% of one CPU core} (\textbf{\VsSpeedXOne\x{} Zipformer INT8's throughput at \VsEnergyPctOne\% of its core energy}), with a commit-only final pass cutting Apple \mbox{M3 Ultra} process energy to \textbf{\VsixMacFinEnergyX\x} (\textbf{\VsixZenFinCpuX\x{} CPU} on paired Zen~2).}
 
 % ---- 4-Column Hero KPI Strip ------------------------------------------------
 \noindent
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{emerald}{\VsSpeedXOne\x}{Throughput vs.\ Fastest Open Rival}{Paired against Zipformer INT8 on the same core in the same timing blocks: \textbf{\ColdRcTwoLiveLmSpeed\x} vs.\ \ColdZipRsixSpeed\x{} real time.}
+  \kpicard{emerald}{\VsSpeedXOne\x}{Throughput vs.\ Fastest Open Rival}{Paired against Zipformer INT8 on one core: \textbf{\ColdLiveSpeed\x} vs.\ \ColdZipRsixSpeed\x{} real time live (at \VsEnergyPctOne\% of its core energy).}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{navy}{\VsEnergyPctOne\%}{Of the Rival's Core Energy}{\textbf{\ColdRcTwoLiveLmWatts\,J} vs.\ \ColdZipRsixWatts\,J of idle-subtracted CPU-core energy per audio-second (paired R6 run; not wall power).}
+  \kpicard{navy}{\VsixMacFinEnergyX\x}{v6.0.0 Final Energy vs.\ v5.2.0}{Commit-only final cuts Apple \mbox{M3 Ultra} OS process energy to \VsixMacFinEnergyX\x{} (\VsixMacFinRssMb{} vs.\ \VsixMacFinBaseRssMb\,MB); Zen~2 final CPU \VsixZenFinCpuX\x.}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{teal}{\ColdRcTwoLiveLmCorePct\%}{Of One Core per Live Stream}{\ColdRcTwoLiveLmWer\% word error rate live in \ColdRcTwoLiveLmRss\,MB RAM (optional end-of-sentence pass reaches \ColdRcTwoFinalWer\%).}
+  \kpicard{teal}{\ColdHeadWer\%}{Final Panel WER (\FinFullClean\% Clean)}{Lowest dev-clean WER at $\geq 14\times$ (\FinPanelClean\% vs.\ Zipformer \FinPanelZipClean\%); \VsixGtenUtts/\VsixGtenUtts{} identical to v4.2.0 weights.}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{blue}{1 Command}{One Signed Binary}{\textasciitilde 1.6\,MB pure-Rust program for Linux (x86-64, arm64) and Apple-silicon Macs. Audio stays on-device.}
+  \kpicard{blue}{1 Command}{One Signed Binary}{Pure-Rust binary for Linux (x86-64, arm64) and Apple-silicon Macs; native W4-ready. Audio stays on-device.}
 \end{minipage}
 
 \vspace{4.5pt}
@@ -57,12 +57,12 @@
 \end{minipage}\hfill
 \begin{minipage}[t]{0.486\textwidth}
   \vspace{0pt}
-  \colheading{What Isosyll Changes: Listening Becomes Cheap}
+  \colheading{What Isosyll v6.0.0 Changes: Fast Live, Half-Cost Final}
   {\fontsize{8.25}{10.2}\selectfont
-  \textbf{Isosyll} is a compact streaming recognizer that writes words as a person talks at \textbf{\ColdRcTwoLiveLmSpeed\x{} real time} --- an hour of speech in under two minutes --- using \ColdRcTwoLiveLmCorePct\% of one CPU core and \ColdRcTwoLiveLmRss\,MB of memory.
+  \textbf{Isosyll} writes words as a person talks at \textbf{\ColdLiveSpeed\x{} real time} --- an hour of speech in under two minutes --- using \ColdHeadCorePct\% of one CPU core and \ColdLiveRss\,MB RAM (\textbf{\VsSpeedXOne\x{} Zipformer INT8's speed at \VsEnergyPctOne\% of its core energy}).
 
   \vspace{2pt}
-  Against Zipformer INT8, the fastest open streaming rival we measured, Isosyll delivers \textbf{\VsSpeedXOne\x{} the single-core throughput at \VsEnergyPctOne\% of its CPU-core energy}: the same core transcribes \VsSpeedXOne\x{} as much audio for under 60\% of the energy. An optional end-of-sentence commit pass on the same \ColdRcTwoLiveLmModel\,MB weights reaches \ColdRcTwoFinalWer\% errors at \ColdRcTwoFinalSpeed\x{} when final polish is needed.
+  Release \textbf{\releasever{}} keeps the signed v4.2.0 INT8 weights unchanged (\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text) while upgrading the engine: file-mode final drops the discarded provisional pass, cutting cost to \textbf{\VsixMacFinEnergyX\x{} process energy} and \textbf{\VsixMacFinRssSavedMb\,MB less RAM} on Apple \mbox{M3 Ultra} (\textbf{\VsixZenFinCpuX\x{} CPU} on Zen~2) while reaching \textbf{\ColdHeadWer\%} panel WER (\FinFullClean\% full-DEV dev-clean) and keeping live at parity (\VsixMacLiveEnergyX\x).
   }
 \end{minipage}
 
@@ -72,22 +72,22 @@
 \begin{tcolorbox}[enhanced,colback=white,colframe=hair,boxrule=0.5pt,arc=2.5pt,
   left=6pt,right=6pt,top=5.5pt,bottom=4.5pt,before skip=0pt,after skip=0pt]
   \centering
-  \briefherographic{0.94\linewidth}{4.62in}\par
+  \briefherographic{0.90\linewidth}{4.00in}\par
   \vspace{2.5pt}
   \raggedright
-  \noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}\textbf{\color{ink}Executive takeaway:} Every recognizer decoded the same 730 LibriSpeech DEV recordings (\ColdAudioMinutes\,min) on one pinned AMD Zen~2 core. Isosyll leads the streaming field on throughput, and on energy among the metered systems; on the unselected half of DEV its live text trails Zipformer by \CandLiveLmCDelta\,pp WER (bounds \CandLiveLmCLo{} to \CandLiveLmCHi).}
+  \noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}\textbf{\color{ink}Executive takeaway:} Every recognizer decoded the same 730 LibriSpeech DEV recordings (\ColdAudioMinutes\,min) on one pinned AMD Zen~2 core. Isosyll live leads the streaming field on throughput and core energy; final achieves the lowest dev-clean WER at $\geq 14\times$ (\FinCZipDelta\,pp vs.\ Zipformer on unselected DEV; live \LookLiveCZipDelta\,pp, not significant).}
 \end{tcolorbox}
 
 % ==================== PAGE 2 =================================================
 \clearpage
 \thispagestyle{briefpage2}
 
-\briefsection{01}{Where Isosyll Creates Immediate Advantage}
+\briefsection{01}{Where Isosyll v6.0.0 Creates Immediate Advantage}
 
 \noindent
 \begin{minipage}[t]{0.324\textwidth}
   \vspace{0pt}%
-  \playcard{Play 01}{emerald}{Cheaper Listening Fleets}{With \VsSpeedXOne\x{} the single-core throughput of the fastest open streaming rival, each CPU core handles \VsSpeedXOne\x{} as much call and meeting audio for under 60\% of the core energy.}
+  \playcard{Play 01}{emerald}{Cheaper Listening Fleets}{With \VsSpeedXOne\x{} the single-core live throughput of Zipformer INT8 at \VsEnergyPctOne\% of its core energy, plus a commit-only final pass at \VsixZenFinCpuX\x{} CPU vs.\ v5.2.0, ordinary CPUs handle far more audio.}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.324\textwidth}
   \vspace{0pt}%
@@ -95,22 +95,23 @@
 \end{minipage}\hfill
 \begin{minipage}[t]{0.324\textwidth}
   \vspace{0pt}%
-  \playcard{Play 03}{teal}{Zero-GPU Power Profile}{At \ColdRcTwoLiveLmWatts\,J of CPU-core energy per audio-second (about \ColdRcTwoLiveLmWatts\,W for one real-time stream) and \ColdRcTwoLiveLmRss\,MB RAM, always-on captions run on ordinary CPUs, no GPU accelerator needed.}
+  \playcard{Play 03}{teal}{Zero-GPU Power Profile}{At \ColdLiveWatts\,J of CPU-core energy per audio-second live and \VsixMacFinEnergyX\x{} process energy final on Apple \mbox{M3 Ultra} (\VsixMacFinRssMb\,MB), always-on captions run without a GPU.}
 \end{minipage}
 
 \vspace{2.5pt}
 \briefsection{02}{Measured Scoreboard at a Glance (Directional Heat Map)}
 
-\noindent{\fontsize{7.8}{9.6}\selectfont\color{sub}Same 730 LibriSpeech DEV recordings, one pinned Zen~2 CPU core, one scorer, median of three cold runs. \textbf{\color{ink}Cell heat map:} \hmlegend{} emerald = best in column, coral = worst (log-scaled for speed, memory and energy). Showing our single fastest streaming model vs.\ public rivals.}
+\noindent{\fontsize{7.8}{9.6}\selectfont\color{sub}Same 730 LibriSpeech DEV recordings, one pinned Zen~2 CPU core, one scorer, median of cold runs. \textbf{\color{ink}Cell heat map:} \hmlegend{} emerald = best in column, coral = worst (log-scaled for speed, memory and energy). Showing Isosyll live and final vs.\ public rivals.}
 
 \vspace{2.5pt}
 \noindent
-{\fontsize{7.4}{9.2}\selectfont\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.20}%
+{\fontsize{7.3}{9.0}\selectfont\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.15}%
 \begin{tabularx}{\textwidth}{@{}L{4.55cm}R{1.55cm}R{1.95cm}R{1.75cm}R{1.50cm}Y@{}}
 \toprule
 \thd{Recognizer (mode)} & \thd{Speed $\uparrow$} & \thd{Word errors $\downarrow$} & \thd{Core J / s$^\ast$ $\downarrow$} & \thd{Peak RAM $\downarrow$} & \thd{What it means} \\
 \midrule
-\textbf{Isosyll} (streaming, 160\,ms) & \hmcell{\HmSpeedIsoLive}{\textbf{\ColdRcTwoLiveLmSpeed\x}} & \hmcell{\HmWerIsoLive}{\textbf{\ColdRcTwoLiveLmWer\%}} & \hmcell{\HmEnergyIsoLive}{\textbf{\ColdRcTwoLiveLmEnergyRseven\,J}} & \hmcell{\HmRssIsoLive}{\textbf{\ColdRcTwoLiveLmRss\,MB}} & \textbf{\VsSpeedXOne\x{} Zipformer's speed, \VsEnergyPctOne\% of its energy} \\
+\textbf{Isosyll live} (streaming, 160\,ms) & \hmcell{\HmSpeedIsoLive}{\textbf{\ColdLiveSpeed\x}} & \hmcell{\HmWerIsoLive}{\textbf{\ColdLiveWer\%}} & \hmcell{\HmEnergyIsoLive}{\textbf{\ColdLiveWatts\,J}} & \hmcell{\HmRssIsoLive}{\textbf{\ColdLiveRss\,MB}} & \textbf{\VsSpeedXOne\x{} Zipformer's speed, \VsEnergyPctOne\% of its energy} \\
+\textbf{Isosyll final} (utterance-end) & \hmcell{\HmSpeedIsoFinal}{\textbf{\ColdHeadSpeed\x}} & \hmcell{\HmWerIsoFinal}{\textbf{\ColdHeadWer\%}} & \hmcell{\HmEnergyIsoFinal}{\textbf{\ColdHeadWatts\,J}} & \hmcell{\HmRssIsoFinal}{\textbf{\ColdHeadRss\,MB}} & \textbf{Lowest dev-clean WER at $\geq 14\times$ (\FinPanelClean\%)} \\
 Zipformer INT8 (streaming) & \hmcell{\HmSpeedZip}{\ColdZipRsixSpeed\x} & \hmcell{\HmWerZip}{\ColdZipRsixWer\%} & \hmcell{\HmEnergyZip}{\ColdZipRsixEnergyRseven\,J} & \hmcell{\HmRssZip}{\ColdZipRsixRss\,MB} & Fastest open streaming rival \\
 Moonshine Tiny (streaming) & \hmcell{\HmSpeedMoonTiny}{\rone{\ColdMoonTinySpeed}\x} & \hmcell{\HmWerMoonTiny}{\ColdMoonTinyWer\%} & \hmcell{\HmEnergyMoonTiny}{\ColdMoonTinyEnergyRseven\,J} & \hmcell{\HmRssMoonTiny}{\ColdMoonTinyRss\,MB} & Slower, with more errors \\
 Vosk Small (streaming) & \hmcell{\HmSpeedVoskSmall}{\rone{\ColdVoskSmallSpeed}\x} & \hmcell{\HmWerVoskSmall}{\ColdVoskSmallWer\%} & \hmcell{\HmEnergyVoskSmall}{\ColdVoskSmallEnergyRseven\,J} & \hmcell{\HmRssVoskSmall}{\ColdVoskSmallRss\,MB} & Slower and less accurate \\
@@ -121,10 +122,10 @@ Whisper.cpp Tiny\S{} (streaming) & \hmcell{\HmSpeedWhisperTiny}{\rone{\ColdWhisp
 Whisper.cpp Base\S{} (streaming) & \hmcell{\HmSpeedWhisperBase}{\rone{\ColdWhisperCppBaseSpeed}\x} & \hmcell{\HmWerWhisperBase}{\ColdWhisperCppBaseWer\%} & \hmcell{\HmEnergyWhisperBase}{\ColdWhisperCppBaseEnergyRseven\,J} & \hmcell{\HmRssWhisperBase}{\ColdWhisperCppBaseRss\,MB} & Cannot keep up with live audio \\
 \bottomrule
 \end{tabularx}}
-\vspace{3pt}
-\noindent{\sffamily\fontsize{6.15}{7.6}\selectfont\color{sub}$^\ast$\,R7 matched campaign: idle-subtracted core J per audio-second, \RsevenClips-clip subset, median of \RsevenCleanMin--\RsevenCleanMax{} core-clean blocks (not wall power); the \VsEnergyPctOne\% headline is the paired R6 full-panel run. \S\,Speed timed on a 73-clip subset; WER on all 730. Optional utterance-end commit pass on the same \ColdRcTwoLiveLmModel\,MB weights: \ColdRcTwoFinalWer\% WER at \ColdRcTwoFinalSpeed\x{} (\ColdRcTwoFinalWatts\,J, \ColdRcTwoFinalRss\,MB). Receipts: \texttt{docs/paper/data/}.}
+\vspace{2.5pt}
+\noindent{\sffamily\fontsize{6.1}{7.5}\selectfont\color{sub}$^\ast$\,R7 matched campaign: idle-subtracted core J per audio-second, \RsevenClips-clip subset, median of \RsevenCleanMin--\RsevenCleanMax{} core-clean blocks (not wall power); Isosyll rows from paired full-panel blocks under the same protocol. \S\,Speed timed on 73 clips; WER on all 730. Apple \mbox{M3 Ultra} \releasever{} figures use \texttt{proc\_pid\_rusage} OS process-energy estimates and are never mixed with Zen~2 core MSR energy. Receipts: \texttt{docs/paper/data/}.}
 
-\vspace{3.5pt}
+\vspace{3pt}
 \briefsection{03}{How to Pilot in 30 Days --- and What Leadership Should Know}
 
 \noindent
@@ -132,7 +133,7 @@ Whisper.cpp Base\S{} (streaming) & \hmcell{\HmSpeedWhisperBase}{\rone{\ColdWhisp
   \vspace{0pt}
   \colheading{3-Step Low-Risk Pilot}
   \vspace{1pt}
-  {\fontsize{7.75}{9.7}\selectfont\raggedright
+  {\fontsize{7.7}{9.5}\selectfont\raggedright
   \noindent\stepbadge{1}\;\textbf{Install and try it today (Day 1).}\\
   One command installs a signed, checksummed binary; a second transcribes a recording.
   }
@@ -141,39 +142,39 @@ curl -fsSL https://github.com/neverhuman/jsr/releases/\textbackslash\\
 \hspace*{1.2em}latest/download/install.sh | sh\\
 isosyll transcribe meeting.wav
   \end{codecard}
-  {\fontsize{7.75}{9.7}\selectfont\raggedright
+  {\fontsize{7.7}{9.5}\selectfont\raggedright
 
-  \vspace{2.5pt}
+  \vspace{2pt}
   \noindent\stepbadge{2}\;\textbf{Measure on your own audio and hardware (Weeks 1--2).}\\
-  Run it on a sample of your calls, meetings or field recordings on machines you already own. Compare word errors and CPU load with your current vendor.
+  Run it on a sample of calls, meetings or field recordings on machines you own. Compare word errors and CPU load with your current vendor.
 
-  \vspace{2.5pt}
+  \vspace{2pt}
   \noindent\stepbadge{3}\;\textbf{Size the business case (Week 3).}\\
-  Convert measured streams per core into fleet size, cloud spend avoided and battery hours. Decide where on-device listening replaces a cloud API call.
+  Convert measured streams per core into fleet size, cloud spend avoided and battery hours.
   }
 
-  \vspace{3pt}
+  \vspace{2.5pt}
   \begin{execbox}[emerald]{Why Leaders Can Trust the Numbers}
-    Every figure comes from published measurement records. Isosyll produces \textbf{byte-identical transcripts} to the signed reference decoders on all \ScalarUtts{} panel recordings, on both Intel/AMD and Apple-silicon processors. Releases are SSH-signed and checksummed.
+    Every figure comes from committed measurement receipts. Isosyll \releasever{} produces \textbf{byte-identical transcripts} on all \VsixGtenUtts{} panel recordings across x86-64 glibc, x86-64 musl, and Apple-silicon NEON. Releases are SSH-signed and checksummed.
   \end{execbox}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.495\textwidth}
   \vspace{0pt}
   \begin{govbox}{What This Is Not --- Honest Limits}
     \textbf{Release \releasever{} is strong evidence, not a guarantee. Six limits to keep in view:}
-    \begin{itemize}[leftmargin=1.10em,itemsep=1.5pt,topsep=2pt]
-      \item \textbf{Exploratory, released by decision:} Isosyll \releasever{} \textbf{missed its pre-registered full-DEV edit gates} and was released by owner decision; all results are exploratory.
-      \item \textbf{One benchmark, read English:} All accuracy is LibriSpeech development data (audiobooks). No test-set results are claimed; conversational, accented or noisy speech may rank differently.
-      \item \textbf{Live text trails slightly:} On the unselected half of DEV, live Isosyll makes \CandLiveLmCDelta\,pp more word errors than Zipformer (bounds \CandLiveLmCLo{} to \CandLiveLmCHi). The optional end-of-sentence pass closes the gap (\ColdRcTwoFinalWer\% WER).
-      \item \textbf{Energy edge is live mode:} the optional commit pass uses \VsEnergyPctTwo\% of Zipformer's CPU-core energy and \ColdRcTwoFinalRss\,MB RAM.
+    \begin{itemize}[leftmargin=1.10em,itemsep=1.3pt,topsep=1.8pt]
+      \item \textbf{Unchanged model weights:} \releasever{} is an engine major on the signed v4.2.0 INT8 weights; no unshipped WER lift is claimed. Final meets its edit gates; live shipped by owner decision.
+      \item \textbf{One benchmark, read English:} Accuracy is LibriSpeech DEV (audiobooks). No test-set results are claimed; conversational, accented or noisy speech may rank differently.
+      \item \textbf{Live vs.\ final accuracy:} On unselected DEV, live is \LookLiveCZipDelta\,pp vs.\ Zipformer (not significant); final beats Zipformer by \FinCZipDelta\,pp (\ColdHeadWer\% panel WER).
+      \item \textbf{Separate energy meters:} Zen~2 core-MSR J/s and Apple \mbox{M3 Ultra} OS process-energy estimates are never mixed; neither is wall power.
       \item \textbf{Bigger models are more accurate:} 0.6B-parameter models (Nemotron, Parakeet) make fewer errors at far higher compute.
-      \item \textbf{Power scope:} Measured energy is CPU-core joules only (not wall or battery power). No latency claim is made here.
+      \item \textbf{No latency claim here:} Benchmark receipts measure throughput, accuracy, memory, and energy scope only.
     \end{itemize}
   \end{govbox}
 \end{minipage}
 
-\brieffooterstrip{Ready to Try Isosyll or Share It With Your Engineering Team?}%
-  {\textbf{Next reads:} CTO Technical \& Architecture Brief (\texttt{docs/briefs/isosyll-v4-cto-brief.pdf}) \;\textbar\; Full Paper (\texttt{docs/paper/paper.pdf}) \;\textbar\; Install Guide (\texttt{docs/install.md}) \;\textbar\; Release Records (\texttt{docs/ultra/releases/})}%
+\brieffooterstrip{Ready to Try Isosyll \releasever{} or Share It With Your Engineering Team?}%
+  {\textbf{Next reads:} CTO Technical \& Architecture Brief (\texttt{docs/briefs/isosyll-v4-cto-brief.pdf}) \;\textbar\; Full Paper (\texttt{docs/paper/paper.pdf}) \;\textbar\; Release Record (\texttt{docs/ultra/releases/v6.0.0.md}) \;\textbar\; Install Guide (\texttt{docs/install.md})}%
   {https://github.com/neverhuman/jsr}
 
 \end{document}

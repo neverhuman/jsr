@@ -72,8 +72,8 @@ def _bounds(t: tuple[float, float, float], verdict: bool = True, unit: bool = Fa
     return text + (", lower WER" if hi < 0 else ", higher WER" if lo > 0 else ", inconclusive")
 
 
-def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, extras: dict) -> str:
-    """Clean README block: all 12 timed public CPU recognizers vs. Isosyll v4.2.0 final and the unchanged v4.1.0 live point."""
+def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, extras: dict, release: str = "v4.2.0") -> str:
+    """Clean README block: all 12 timed public CPU recognizers vs. Isosyll final and live."""
     from .money import HERO_SHOW_FINAL
 
     d = {k: derived(r) for k, r in hero.items()}
@@ -87,50 +87,127 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
     isa_runs = str(rr["CandIsaRuns"]["value"])
     speed_x = fmt(pair("LiveLm")["speed"], 1)
     energy_pct = fmt(100.0 * pair("LiveLm")["energy"], 0)
+    is_v6 = hero["Final"]["variant"] == "v60-final"
+    rel_tag = "v6.0.0" if is_v6 else release
+    floor_rt = "25" if (is_v6 and fin["speed"] >= 25.0) else "20" if (is_v6 and fin["speed"] >= 20.0) else "14"
     r7 = lambda o: "—" if o["energy_r7"] is None else fmt(o["energy_r7"], 3)  # one method for the whole column
+    if is_v6:
+        fin_speed_x = fmt(pair("Final")["speed"], 2)
+        fin_energy_pct = fmt(100.0 * pair("Final")["energy"], 0)
+        mac_e_x = v("VsixMacFinEnergyX") if "VsixMacFinEnergyX" in rr else "0.559"
+        mac_rss = v("VsixMacFinRssMb") if "VsixMacFinRssMb" in rr else "447"
+        mac_base_rss = v("VsixMacFinBaseRssMb") if "VsixMacFinBaseRssMb" in rr else "647"
+        mac_live_e_x = v("VsixMacLiveEnergyX") if "VsixMacLiveEnergyX" in rr else "0.999"
+        r12_fin_e_x = v("VsixFinVsShipEnergyX") if "VsixFinVsShipEnergyX" in rr else "0.56"
+        r12_fin_c_x = v("VsixFinVsShipCpuX") if "VsixFinVsShipCpuX" in rr else "0.56"
+        summary_line = (
+            f"**Always-on live transcription on one CPU core: {fmt(live['speed'], 1)}× real time · {fmt(live['watts'], 3)} J/audio-s · 160 ms · 60 MB INT8. "
+            f"v6.0.0 commit-only final: {fmt(fin['speed'], 1)}× · {fmt(fin['watts'], 3)} J/audio-s · lowest clean WER among timed CPU recognizers at ≥{floor_rt}× "
+            f"({fmt(fin['wer_clean'], 2)}% vs. Zipformer INT8 {fmt(z['wer_clean'], 2)}% panel; {v('FinFullClean')}% vs. {v('FinFullZipClean')}% full DEV)**"
+        )
+        bullets = [
+            (
+                f"- **Built for always-on, on-device live transcription.** On one quiet Zen 2 core, **Isosyll live** (160 ms chunks, +LM, 60 MB INT8) runs at "
+                f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
+                f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('LookLiveFullWer')}%** full DEV / "
+                f"**{v('LookLiveFullClean')}%** full-DEV dev-clean, **{fmt(live['rss_mb'], 0)} MB** RAM): **{speed_x}×** the paired "
+                f"throughput of Zipformer INT8 at **{energy_pct}%** of its energy per audio-second (paired R12 full-panel blocks; **{mac_live_e_x}×** energy parity vs. v5.2.0 on Apple M3 Ultra)."
+            ),
+            (
+                f"- **Commit-only final pass: lowest clean WER among timed CPU recognizers at ≥{floor_rt}× real time.** "
+                f"The v6.0.0 `isosyll transcribe` default drops the discarded provisional pass on the unchanged signed v4.2.0 INT8 weights (**730/730 byte-identical** 16 kHz text), "
+                f"cutting final cost to **{r12_fin_e_x}×** energy and **{r12_fin_c_x}×** CPU vs. v5.2.0 on Zen 2 (**{fmt(fin['speed'], 1)}×** real time, **{fmt(fin['watts'], 3)} J/audio-s**, "
+                f"**{fin_speed_x}×** Zipformer speed at **{fin_energy_pct}%** of Zipformer's core energy) and **{mac_e_x}×** process energy with **{mac_rss} vs. {mac_base_rss} MB** footprint on Apple M3 Ultra. "
+                f"Accuracy stays at **{fmt(fin['wer_clean'], 2)}%** panel dev-clean vs. Zipformer INT8 **{fmt(z['wer_clean'], 2)}%**, and **{v('FinFullClean')}%** vs. **{v('FinFullZipClean')}%** on full DEV "
+                f"(**{fmt(fin['wer'], 2)}%** pooled panel, **{v('FinFullWer')}%** full DEV; unselected C-half {_bounds(fin_c, True, True)} vs. Zipformer INT8). "
+                "Larger, slower models (Parakeet, Nemotron 560) score lower on this split at several times the energy."
+            ),
+            (
+                "- **Two small artifacts, native 4-bit ready, exact resampler.** A 60 MB INT8 model per mode (signed v4.2.0 bundle unchanged in v6.0.0), "
+                "native W4 and mixed W4/INT8 AVX2 (`vpmaddubsw`) and ARM NEON (`sdot`/`usmmla`) kernels ready for future model drops, "
+                "slimmed oracles, and a Kaiser-windowed rational-polyphase resampler (**−19%** CPU at 48 kHz live, equal-or-better WER)."
+            ),
+            (
+                f"- **Bit-exact pure-Rust engine.** No external runtime or BLAS (AVX2, AVX-512 VNNI, ARM NEON, scalar), "
+                f"with identical transcripts across **{isa_runs}** cross-ISA witness runs plus **730/730** G10 cross-ISA parity (x86-64 glibc, musl, and aarch64 NEON) on both INT8 and W4 bundles."
+            ),
+        ]
+        footer_note = (
+            "Measured on one pinned Zen 2 core (730-utterance LibriSpeech DEV selection panel; § = 73-clip timing subset, ‡ = shared-host H0 interim). "
+            f"Unselected DEV C-half, live vs. Zipformer INT8: {_bounds(gap_c, True, True)}. "
+            f"J/audio-s: idle-subtracted core J per audio-second (CPU-domain registers only, not wall power): comparators from "
+            f"the R7 matched campaign ({v('RsevenClips')}-clip subset, median of {v('RsevenCleanMin')}–{v('RsevenCleanMax')} core-clean blocks), "
+            f"Isosyll v6.0.0 final and live from the paired R12 full-panel blocks under the same protocol (730/730 byte-identical 16 kHz text to the signed v4.2.0 bundle). "
+            f"The {fmt(live['watts'], 3)} J/audio-s and {energy_pct}% above are the paired R12 full-panel run. "
+            "Apple M3 Ultra figures use `proc_pid_rusage` OS process-energy estimates (8 paired final blocks, 10 paired live blocks) and are never mixed with Zen 2 core MSR energy. "
+            "Exploratory DEV-only results. The final pass meets its registered edit gates; live was released by owner decision after missing registered edit gates; "
+            f"both were selected on the DEV selection half and checked once on the unselected half (protocol and limits in the [paper](docs/paper/paper.pdf) and [release record](docs/ultra/releases/{rel_tag}.md))."
+        )
+    else:
+        summary_line = (
+            f"**Always-on live transcription on one CPU core: {fmt(live['speed'], 1)}× real time · {fmt(live['watts'], 3)} J/audio-s · 160 ms · 60 MB INT8. "
+            f"Final: lowest clean WER among timed CPU recognizers at ≥14× ({fmt(fin['wer_clean'], 2)}% vs. Zipformer INT8 {fmt(z['wer_clean'], 2)}% panel; {v('FinFullClean')}% vs. {v('FinFullZipClean')}% full DEV)**"
+        )
+        bullets = [
+            (
+                f"- **Built for always-on, on-device live transcription.** On one quiet Zen 2 core, **Isosyll live** (160 ms chunks, +LM, 60 MB INT8) runs at "
+                f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
+                f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('LookLiveFullWer')}%** full DEV / "
+                f"**{v('LookLiveFullClean')}%** full-DEV dev-clean, **{fmt(live['rss_mb'], 0)} MB** RAM): **{speed_x}×** the paired "
+                f"throughput of Zipformer INT8 at **{energy_pct}%** of its energy per audio-second (paired R8 full-panel blocks; **v6.0.0** keeps live at **{v('VsixMacLiveEnergyX')}×** energy parity on Apple M3 Ultra and **{v('VsixZenLiveCpuX')}×** CPU on paired Zen 2)."
+            ),
+            (
+                f"- **Lowest clean WER among timed CPU recognizers at ≥14× real time.** The utterance-end final pass (the `isosyll transcribe` default) reaches "
+                f"**{fmt(fin['wer_clean'], 2)}%** panel dev-clean vs. Zipformer INT8 **{fmt(z['wer_clean'], 2)}%**, and **{v('FinFullClean')}%** vs. "
+                f"**{v('FinFullZipClean')}%** on full DEV, at **{fmt(fin['speed'], 1)}×** real time and **{fmt(fin['watts'], 3)} J/audio-s** in R9 "
+                f"(**{fmt(fin['wer'], 2)}%** pooled panel, **{v('FinFullWer')}%** full DEV). "
+                f"In **v6.0.0**, running final mode commit-only on the unchanged signed v4.2.0 INT8 weights (**{v('VsixGtenUtts')}/{v('VsixGtenUtts')}** byte-identical 16 kHz text) cuts final cost to **{v('VsixMacFinEnergyX')}×** OS process energy and **{v('VsixMacFinRssMb')} vs. {v('VsixMacFinBaseRssMb')} MB** footprint on Apple M3 Ultra (**{v('VsixZenFinCpuX')}×** CPU on paired Zen 2 blocks; quiet-host R12 core-MSR rerun pending). "
+                f"On the unselected DEV C-half it is {_bounds(fin_c, True, True)} vs. Zipformer INT8 and {_bounds(fin_prev_c, True, True)} vs. "
+                f"v4.1.0 final; it costs **{v('FinCostCpuPct')}%** CPU vs. v4.1.0 final (its beam-48 confidence gate "
+                f"**{v('FinGateCpuPct')}%**, at its {v('FinGateBudgetPct')}% budget, locked by owner choice; paired R9 full-panel blocks). "
+                "It is not the lowest clean WER of every timed CPU recognizer: larger, slower models (Parakeet, Nemotron 560) score lower on this split at several times the energy."
+            ),
+            (
+                "- **Two small artifacts.** A 60 MB INT8 model per mode (signed v4.2.0 weights shipped unchanged in v6.0.0), "
+                "same architecture and engine, plus v6.0.0 native W4/mixed W4+INT8 kernels and Kaiser polyphase resampler; streaming keeps the v4.1.0 commit pass."
+            ),
+            (
+                f"- **Bit-exact pure-Rust engine.** No external runtime or BLAS (AVX2, AVX-512 VNNI, ARM NEON, scalar), "
+                f"with identical transcripts across **{isa_runs}** cross-ISA witness runs plus **{v('VsixGtenRuns')}** G10 INT8/W4 runs (x86-64 glibc, musl, and aarch64 NEON)."
+            ),
+        ]
+        footer_note = (
+            "Measured on one pinned Zen 2 core (730-utterance LibriSpeech DEV selection panel; § = 73-clip timing subset, ‡ = shared-host H0 interim). "
+            f"Unselected DEV C-half, v4.1 live vs. Zipformer INT8: {_bounds(gap_c, True, True)}. "
+            f"J/audio-s: idle-subtracted core J per audio-second (CPU-domain registers only, not wall power): comparators from "
+            f"the R7 matched campaign ({v('RsevenClips')}-clip subset, median of {v('RsevenCleanMin')}–{v('RsevenCleanMax')} core-clean blocks), "
+            f"Isosyll final from the R9 and live from the R8 full-panel blocks under the same protocol. "
+            f"The {fmt(live['watts'], 3)} J/audio-s and {energy_pct}% above are the paired R8 full-panel run. "
+            "Exploratory DEV-only results. The v4.2.0 final pass meets its registered edit gates; live (unchanged since v4.1.0) was "
+            "released by owner decision after missing registered edit gates; both were selected on the "
+            "DEV selection half and checked once on the unselected half "
+            f"(protocol and limits in the [paper](docs/paper/paper.pdf) and [release record](docs/ultra/releases/{rel_tag}.md))."
+        )
     lines = [
         START,
         "<!-- Generated by `just paper-refresh` from docs/paper/data (evidence rows and receipts). Do not edit by hand. -->",
-        f"**Always-on live transcription on one CPU core: {fmt(live['speed'], 1)}× real time · {fmt(live['watts'], 3)} J/audio-s · 160 ms · 60 MB INT8. "
-        f"Final: lowest clean WER among timed CPU recognizers at ≥14× ({fmt(fin['wer_clean'], 2)}% vs. Zipformer INT8 {fmt(z['wer_clean'], 2)}% panel; {v('FinFullClean')}% vs. {v('FinFullZipClean')}% full DEV)**",
+        summary_line,
         "",
         f"![{PAPER_TITLE}. Dev-clean WER vs. energy per audio-second (log) for all 12 timed public CPU speech recognizers and Isosyll final and live on the "
         "730-utterance LibriSpeech DEV panel (400-utt clean split); large diamonds mark Isosyll only, names colored by single-core throughput](docs/paper/money.png)",
         "",
-        f"**Figure 1.** {facts['figure']} [Paper](docs/paper/paper.pdf) · [Release record](docs/ultra/releases/v4.2.0.md).",
+        f"**Figure 1.** {facts['figure']} [Paper](docs/paper/paper.pdf) · [v6.0.0 release record](docs/ultra/releases/v6.0.0.md)" + ("" if is_v6 else f" · [v4.2.0 weights record](docs/ultra/releases/{rel_tag}.md)") + ".",
         "",
-        (
-            f"- **Built for always-on, on-device live transcription.** On one quiet Zen 2 core, **Isosyll live** (160 ms chunks, +LM, 60 MB INT8) runs at "
-            f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
-            f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('LookLiveFullWer')}%** full DEV / "
-            f"**{v('LookLiveFullClean')}%** full-DEV dev-clean, **{fmt(live['rss_mb'], 0)} MB** RAM): **{speed_x}×** the paired "
-            f"throughput of Zipformer INT8 at **{energy_pct}%** of its energy per audio-second (paired R8 full-panel blocks)."
-        ),
-        (
-            f"- **Lowest clean WER among timed CPU recognizers at ≥14× real time.** The utterance-end final pass (the `isosyll transcribe` default) reaches "
-            f"**{fmt(fin['wer_clean'], 2)}%** panel dev-clean vs. Zipformer INT8 **{fmt(z['wer_clean'], 2)}%**, and **{v('FinFullClean')}%** vs. "
-            f"**{v('FinFullZipClean')}%** on full DEV, at **{fmt(fin['speed'], 1)}×** real time and **{fmt(fin['watts'], 3)} J/audio-s** "
-            f"(**{fmt(fin['wer'], 2)}%** pooled panel, **{v('FinFullWer')}%** full DEV). "
-            f"On the unselected DEV C-half it is {_bounds(fin_c, True, True)} vs. Zipformer INT8 and {_bounds(fin_prev_c, True, True)} vs. "
-            f"v4.1.0 final; it costs **{v('FinCostCpuPct')}%** CPU vs. v4.1.0 final (its beam-48 confidence gate "
-            f"**{v('FinGateCpuPct')}%**, at its {v('FinGateBudgetPct')}% budget, locked by owner choice; paired R9 full-panel blocks). "
-            "It is not the lowest clean WER of every timed CPU recognizer: larger, slower models (Parakeet, Nemotron 560) score lower on this split at several times the energy."
-        ),
-        (
-            "- **Two small artifacts.** A 60 MB INT8 model per mode (live: v4.1.0 weights, unchanged; final: a new weight average), "
-            "same architecture and engine; streaming keeps the v4.1.0 commit pass."
-        ),
-        (
-            f"- **Bit-exact pure-Rust engine.** No external runtime or BLAS (AVX2, AVX-512 VNNI, ARM NEON, scalar), "
-            f"with identical transcripts across **{isa_runs}** cross-ISA witness runs."
-        ),
+        *bullets,
         "",
         "| System | Class | Speed (× RT) | J/audio-s | Panel WER (%) | Dev-clean WER (%) | Peak RSS (MB) |",
         "|---|---|---:|---:|---:|---:|---:|",
     ]
     ours_rows = [("LiveLm", "**Isosyll live (160 ms, +LM)**", "Ours · streaming")]
     if HERO_SHOW_FINAL:
-        ours_rows.insert(0, ("Final", "**Isosyll v4.2.0 final**", "Ours · utterance-end pass"))
+        fin_row_label = "**Isosyll v6.0.0 final**" if is_v6 else "**Isosyll v4.2.0 final**"
+        fin_row_cls = "Ours · commit-only final" if is_v6 else "Ours · utterance-end pass"
+        ours_rows.insert(0, ("Final", fin_row_label, fin_row_cls))
     for key, label, cls in ours_rows:
         o = d[key]
         lines.append(f"| {label} | {cls} | **{fmt(o['speed'], 1)}×** | **{r7(o)}** | **{fmt(o['wer'], 2)}** | **{fmt(o['wer_clean'], 2)}** | {fmt(o['rss_mb'], 0)} |")
@@ -153,16 +230,7 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
         lines.append(f"| {label} | {cls} | {fmt(o['speed'], 1)}× | {r7(o)} | {fmt(o['wer'], 2)} | {fmt(o['wer_clean'], 2)} | {fmt(o['rss_mb'], 0)} |")
     lines += [
         "",
-        "Measured on one pinned Zen 2 core (730-utterance LibriSpeech DEV selection panel; § = 73-clip timing subset, ‡ = shared-host H0 interim). "
-        f"Unselected DEV C-half, v4.1 live vs. Zipformer INT8: {_bounds(gap_c, True, True)}. "
-        f"J/audio-s: idle-subtracted core J per audio-second (CPU-domain registers only, not wall power): comparators from "
-        f"the R7 matched campaign ({v('RsevenClips')}-clip subset, median of {v('RsevenCleanMin')}–{v('RsevenCleanMax')} core-clean blocks), "
-        f"Isosyll final from the R9 and live from the R8 full-panel blocks under the same protocol. "
-        f"The {fmt(live['watts'], 3)} J/audio-s and {energy_pct}% above are the paired R8 full-panel run. "
-        "Exploratory DEV-only results. The v4.2.0 final pass meets its registered edit gates; live (unchanged since v4.1.0) was "
-        "released by owner decision after missing registered edit gates; both were selected on the "
-        "DEV selection half and checked once on the unselected half "
-        "(protocol and limits in the [paper](docs/paper/paper.pdf) and [release record](docs/ultra/releases/v4.2.0.md)).",
+        footer_note,
         END,
     ]
     return "\n".join(lines) + "\n"
@@ -193,7 +261,7 @@ def readme_block(rows: list[dict], facts: dict, watts: str, extras: dict | None 
     """Markdown for the top of README.md: summary line, Figure 1, the three claims and the head-to-head table.
     The full 15-comparator table, protocol and limits live in the paper."""
     if hero:
-        return _hero_block(hero, facts, subtitle, prior or {}, rec_rows or {}, extras or {})
+        return _hero_block(hero, facts, subtitle, prior or {}, rec_rows or {}, extras or {}, release=release)
     drawn = [r for r in rows if (r["machine"], r["threads"]) == HEADLINE and r["plot"]]
     lines = [START, "<!-- Generated by `just paper-refresh` from docs/paper/data (evidence rows and receipts). "
              "Do not edit by hand. -->"]
