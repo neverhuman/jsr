@@ -19,6 +19,8 @@ use crate::kernels::{Isa, PackedF32, NR};
 
 mod ternary;
 pub use ternary::{linear_t, PackedT};
+pub mod w4;
+pub use w4::{gemm_w4, PackedW4};
 
 #[cfg(target_os = "linux")]
 fn advise_hugepage<T>(buf: &[T]) {
@@ -394,6 +396,37 @@ fn quantize_rows(
             ar[k..].fill(0);
         }
     }
+}
+
+/// [`linear_i8`] for W4 weights (v6 W1): same activation quantisation and epilogue, so the
+/// output equals `linear_i8` on [`PackedW4::to_packed_i8`] bit for bit.
+pub fn linear_w4(
+    isa: Isa,
+    p: &PackedW4,
+    x: &[f32],
+    rows: usize,
+    out: &mut [f32],
+    q: &mut QuantScratch,
+) {
+    assert!(
+        x.len() >= rows * p.k && out.len() >= rows * p.n,
+        "linear_w4 lengths"
+    );
+    use crate::prof::Phase;
+    let t = q.prof.start();
+    quantize_rows(isa, x, rows, p.k, p.kp, q, false);
+    q.prof.stop(Phase::Quant, t);
+    let t = q.prof.start();
+    gemm_w4(
+        isa,
+        p,
+        &q.a[..rows * p.kp],
+        &q.scale[..rows],
+        &q.center[..rows],
+        rows,
+        out,
+    );
+    q.prof.stop(Phase::GemmI8, t);
 }
 
 /// `out[r][n] = (sum_k x_q[r][k] w_q[n][k]) * s_a[r] * s_w[n] + c[r] * wsum[n] + b[n]`.

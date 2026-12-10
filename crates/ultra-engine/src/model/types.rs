@@ -47,6 +47,9 @@ pub struct Linear {
     pub q: Option<PackedI8>,
     /// Ternary layers on x86: the same codes as 2-bit T-LUT2 weights (4x smaller stream).
     pub t: Option<crate::quant::PackedT>,
+    /// v6 W4 weights (mid-rise nibbles). When set, `q` holds the same codes as int8 (the
+    /// oracle), so every int8 path computes bit-identical outputs.
+    pub w4: Option<crate::quant::PackedW4>,
     /// Trained as an int8 GEMM (QAT): runs int8 even in the fp32 engine.
     pub qat_i8: bool,
 }
@@ -61,6 +64,7 @@ impl Linear {
             f: PackedF32::pack(w, n, k, b),
             q: None,
             t: None,
+            w4: None,
             qat_i8: false,
         }
     }
@@ -72,6 +76,7 @@ impl Linear {
             f: PackedF32::bias_only(n, k, b),
             q: None,
             t: None,
+            w4: None,
             qat_i8: false,
         }
     }

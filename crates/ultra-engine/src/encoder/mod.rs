@@ -116,7 +116,12 @@ pub fn linear(
             Some(t) if rows <= TLUT2_MAX_ROWS && !q.act7 => {
                 quant::linear_t(isa, p, t, x, rows, out, q)
             }
-            _ => quant::linear_i8(isa, p, x, rows, out, q),
+            // W4 is bit-identical to its int8 oracle `p`; act7 and the panel-split pool keep
+            // the int8 tile (same results, different arithmetic paths).
+            _ => match &lin.w4 {
+                Some(w4) if !q.act7 && q.split.is_none() => quant::linear_w4(isa, w4, x, rows, out, q),
+                _ => quant::linear_i8(isa, p, x, rows, out, q),
+            },
         },
         _ => {
             let t = q.prof.start();

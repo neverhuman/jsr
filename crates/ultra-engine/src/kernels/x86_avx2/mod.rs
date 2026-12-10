@@ -388,6 +388,7 @@ mod int8_fast_u128_quad;
 mod int8_u7;
 mod ops_fast;
 mod quant_fast;
+mod w4;
 
 pub(crate) use attention::attention_scores;
 pub(crate) use attention_val::attention_values;
@@ -397,3 +398,4 @@ pub(crate) use int8_fast_prep::compute_qsum;
 pub(crate) use int8_u7::gemm_i8_u7;
 pub(crate) use ops_fast::{depthwise_conv_frame, rope_pair, stem_c1_pos};
 pub(crate) use quant_fast::quantize_row_with_abs;
+pub(crate) use w4::gemm_w4;

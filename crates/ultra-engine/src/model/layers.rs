@@ -114,6 +114,38 @@ impl Model {
         n
     }
 
+    /// v6 W1 PTQ screen: round-to-nearest W4 from the resident int8 codes (`w = q8 * s`) for
+    /// every int8 layer whose kind passes `keep`, skipping layers whose K is not a multiple of
+    /// 8 and int8-trained (`qat_i8`) or ternary layers. The int8 packing is replaced by the
+    /// W4 oracle so all paths agree. A NEW numerical candidate, off by default; returns the
+    /// number of layers converted.
+    pub fn quantize_int8_to_w4_rtn(&mut self, keep: &dyn Fn(&str) -> bool) -> usize {
+        let mut n = 0;
+        for (kind, _, l) in self.linears_mut() {
+            let Some(q) = l.q.as_ref() else { continue };
+            if !keep(kind) || l.qat_i8 || l.t.is_some() || !q.k().is_multiple_of(8) {
+                continue;
+            }
+            let (rows, k) = (q.n(), q.k());
+            let w: Vec<f32> = (0..rows * k).map(|i| q.dequant(i / k, i % k)).collect();
+            let bias = q.bias[..rows].to_vec();
+            if let Ok(w4) = crate::quant::PackedW4::quantize_rtn(&w, rows, k, Some(&bias)) {
+                l.q = Some(w4.to_packed_i8());
+                l.w4 = Some(w4);
+                n += 1;
+            }
+        }
+        self.refresh_blank_cert_i8();
+        n
+    }
+
+    /// Drop the W4 kernel packings, keeping their int8 oracles (bit-exactness control).
+    pub fn drop_w4_kernels(&mut self) {
+        for (_, _, l) in self.linears_mut() {
+            l.w4 = None;
+        }
+    }
+
     /// Read-only view of the quantisable layers with kind and block, in `linears_mut` order.
     pub fn linears_named(&self) -> Vec<(&'static str, Option<usize>, &Linear)> {
         let mut v = vec![

@@ -24,7 +24,7 @@ pub const INT8_LAYOUT: &str =
 pub struct PreparedInt8 {
     pub sha256: String,
     pub fp32_kinds: Vec<String>,
-    /// Codes are ternary (R4): `"ternary"`, else `None`.
+    /// Codes are ternary (R4): `"ternary"`; v6 W4 mid-rise odd codes: `"w4"`; else `None`.
     pub codes: Option<String>,
     /// `true` when loaded from a self-contained INT8-only bundle (no `weights.safetensors`).
     pub self_contained: bool,
@@ -87,8 +87,13 @@ impl Model {
             let scale = st.f32(&format!("{nm}.scale"), &[panels * crate::kernels::NR])?;
             let wsum = st.f32(&format!("{nm}.wsum"), &[panels * crate::kernels::NR])?;
             let packed = PackedI8::from_parts_owned(n, k, q, scale, wsum, &lin.f.bias[..n])?;
-            if raw.codes.as_deref() == Some("ternary") {
-                lin.t = crate::quant::PackedT::from_ternary_codes(&packed)?;
+            match raw.codes.as_deref() {
+                Some("ternary") => lin.t = crate::quant::PackedT::from_ternary_codes(&packed)?,
+                Some("w4") => lin.w4 = Some(crate::quant::PackedW4::from_int8_codes(&packed)?),
+                None => {}
+                Some(other) => {
+                    return Err(EngineError::Unsupported(format!("int8 codes {other}")))
+                }
             }
             lin.q = Some(packed);
             used += 3;

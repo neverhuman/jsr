@@ -27,6 +27,7 @@ pub(super) struct RawInt8 {
     pub(super) source_weights_sha256: String,
     pub(super) fp32_kinds: Vec<String>,
     /// `"ternary"`: every code is in {-1, 0, 1} (R4 ternary weights).
+    /// `"w4"`: every code is odd in -15..=15 (v6 W4 mid-rise weights, loaded as `PackedW4`).
     #[serde(default)]
     pub(super) codes: Option<String>,
     /// `true`: `weights.int8.safetensors` also embeds the small non-quantised FP32 tensors

@@ -76,6 +76,8 @@ fn load_bundle(root: &Path, live_only: bool) -> Result<Arc<Model>, String> {
         Model::load(root, true)
     }
     .map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut model = model;
+    w4_ptq_screen(&mut model);
     if model.int8_prepared.is_none() {
         return Err(format!(
             "{}: bundle has no weights.int8.safetensors (INT8 bundle required)",
@@ -83,6 +85,28 @@ fn load_bundle(root: &Path, live_only: bool) -> Result<Arc<Model>, String> {
         ));
     }
     Ok(Arc::new(model))
+}
+
+/// v6 W1 research hook (not a product option): `ISOSYLL_W4_PTQ=all` converts every
+/// eligible int8 layer to round-to-nearest W4; `ISOSYLL_W4_PTQ=pre` skips the 48
+/// post-nonlinearity GEMMs (`ff1_w2`, `ff2_w2`, `pw2`) and the joiner. A `-oracle` suffix
+/// runs the same codes through the int8 kernel. Unset: unchanged.
+fn w4_ptq_screen(model: &mut Model) {
+    let Ok(mode) = std::env::var("ISOSYLL_W4_PTQ") else {
+        return;
+    };
+    let pre = |k: &str| !matches!(k, "ff1_w2" | "ff2_w2" | "pw2" | "enc_proj" | "joiner_out");
+    let keep: Box<dyn Fn(&str) -> bool> = match mode.trim_end_matches("-oracle") {
+        "all" => Box::new(|_| true),
+        "pre" => Box::new(pre),
+        _ => return,
+    };
+    let n = model.quantize_int8_to_w4_rtn(&*keep);
+    if mode.ends_with("-oracle") {
+        // Same W4 codes through the int8 tile: the end-to-end bit-exactness control.
+        model.drop_w4_kernels();
+    }
+    eprintln!("ISOSYLL_W4_PTQ={mode}: {n} layers converted to W4");
 }
 
 pub(crate) fn live_engine(
