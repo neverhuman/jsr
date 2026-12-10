@@ -95,3 +95,43 @@ def test_w4_weight_lsq_exact_esser_gradients():
         + q_exp[0, 3] * (-0.5)
     )
     assert torch.allclose(s.grad, torch.tensor([[ds_raw * gscale]]), atol=1e-5)
+
+
+def test_export_w4_ffn_scope_mixed_int8(tmp_path):
+    """Verify --w4-scope ffn emits FFN layers as W4 (listed in w4_layers) and att/conv as symmetric INT8."""
+    torch.manual_seed(11)
+    cfg = dataclasses.replace(PRESETS["TINY"], qat="w4")
+    model = ASRModel(cfg).eval()
+    sd = dict(model.state_dict())
+
+    ckpt_path = tmp_path / "w4_ckpt.pt"
+    torch.save({"step": 50, "ema": sd, "model": sd, "model_config": cfg.to_dict()}, ckpt_path)
+
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    for fname in ("tokens.txt", "bpe.model", "mel_fbank.f32"):
+        (assets / fname).write_bytes(b"stub-" + fname.encode())
+    assets_arch = {
+        "schema": "ultra.r1-weights/v1",
+        "files": {
+            "tokens": {"path": "tokens.txt", "sha256": sha256_file(str(assets / "tokens.txt"))},
+            "bpe": {"path": "bpe.model", "sha256": sha256_file(str(assets / "bpe.model"))},
+            "mel_fbank": {"path": "mel_fbank.f32", "sha256": sha256_file(str(assets / "mel_fbank.f32"))},
+        },
+        "features": {"sample_rate": 16000},
+        "streaming": {},
+        "decoder": {},
+    }
+    (assets / "arch.json").write_text(json.dumps(assets_arch))
+
+    out = tmp_path / "out_ffn"
+    res = export_w4_checkpoint(str(ckpt_path), str(assets), str(out), w4_scope="ffn")
+    assert res["w4_layers"] > 0
+    assert res["int8_encoder_layers"] > 0
+    assert res["w4_layers"] + res["int8_encoder_layers"] == len(model.w4_layers)
+
+    arch = json.loads((out / "arch.json").read_text())
+    assert arch["int8"]["codes"] == "w4"
+    w4_layers = arch["int8"]["w4_layers"]
+    assert len(w4_layers) == res["w4_layers"]
+    assert all(("ff1" in nm or "ff2" in nm) for nm in w4_layers)
