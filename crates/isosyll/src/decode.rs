@@ -90,6 +90,21 @@ fn load_bundle(root: &Path, live_only: bool) -> Result<Arc<Model>, String> {
     unsafe {
         libc::malloc_trim(0);
     }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            /// libSystem: return free pages of `zone` (all zones when null) to the OS.
+            fn malloc_zone_pressure_relief(
+                zone: *mut libc::c_void,
+                goal: libc::size_t,
+            ) -> libc::size_t;
+        }
+        // SAFETY: releases only free pages of the default malloc zones; no live allocation
+        // is touched. A goal of 0 means "as much as possible".
+        unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
     if model.int8_prepared.is_none() {
         return Err(format!(
             "{}: bundle has no weights.int8.safetensors (INT8 bundle required)",
