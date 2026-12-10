@@ -16,11 +16,11 @@
 mod block;
 mod stem;
 
-use crate::EngineError;
 use crate::kernels::{self, Isa};
 use crate::model::{Linear, Model, Norm};
 use crate::prof::Phase;
 use crate::quant::{self, QuantScratch};
+use crate::EngineError;
 
 mod state;
 pub use state::{EncState, GroupCache, Precision};

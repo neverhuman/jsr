@@ -18,9 +18,9 @@
 use crate::kernels::{Isa, PackedF32, NR};
 
 mod ternary;
-pub use ternary::{PackedT, linear_t};
+pub use ternary::{linear_t, PackedT};
 pub mod w4;
-pub use w4::{PackedW4, gemm_w4, w4_kernel_wins};
+pub use w4::{gemm_w4, w4_kernel_wins, PackedW4};
 
 #[cfg(target_os = "linux")]
 fn advise_hugepage<T>(buf: &[T]) {

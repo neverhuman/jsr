@@ -1,8 +1,8 @@
 //! The model's quantisable linear layers: enumeration, ids and int8 quantisation.
 
 use super::{Linear, Model};
-use crate::EngineError;
 use crate::quant::{PackedI8, WeightRule};
+use crate::EngineError;
 
 /// The stem layers `train.qat.apply_int8_stem` trains as int8 GEMMs.
 pub const QAT_STEM_KINDS: [&str; 2] = ["stem_c2", "stem_out"];

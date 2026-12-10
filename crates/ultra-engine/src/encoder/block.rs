@@ -2,7 +2,7 @@
 //! causal depthwise convolution with a state ring, FFN, optional post-norm), batched over
 //! the rows of several streams that share a rate group.
 
-use super::{EncWorkspace, Precision, View, grow, linear, norm};
+use super::{grow, linear, norm, EncWorkspace, Precision, View};
 use crate::kernels::{self, Isa};
 use crate::model::{Block, Linear, Model, Norm};
 use crate::prof::Phase;

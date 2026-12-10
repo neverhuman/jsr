@@ -1,7 +1,7 @@
 //! Causal stem: two 3x3 stride-2 convolutions (layer 2 as an im2col GEMM) and the
 //! projection to `d`, for the feature slice `4 t0 - 6 ..= 4 (t0 + n) - 4` of each job.
 
-use super::{ChunkJob, EncWorkspace, Precision, grow, linear};
+use super::{grow, linear, ChunkJob, EncWorkspace, Precision};
 use crate::kernels::{self, Isa};
 use crate::model::Model;
 use crate::prof::Phase;

@@ -15,7 +15,7 @@
 //!   sum is at most `2 * 15 * 128 = 3 840`, so eight of them (30 720) fit i16 and the
 //!   widening to i32 is deferred over 8 column groups.
 
-use super::{KG, PackedI8};
+use super::{PackedI8, KG};
 use crate::kernels::{Isa, NR};
 
 /// Columns per packed block (two `KG` groups, one per nibble).

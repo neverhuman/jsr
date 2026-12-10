@@ -9,11 +9,11 @@ use std::path::Path;
 
 use ultra_core::receipt::sha256_hex;
 
-use super::Model;
 use super::arch_json::RawInt8;
-use crate::EngineError;
+use super::Model;
 use crate::quant::PackedI8;
 use crate::safetensors::{LazyTensors, SafeTensors, Tensor, TensorI8};
+use crate::EngineError;
 
 /// Packing identity written into and required from every prepared artifact.
 pub const INT8_LAYOUT: &str =

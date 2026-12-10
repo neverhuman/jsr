@@ -103,7 +103,10 @@ fn main() {
             mats.push(layer(n, k, &mut seed));
         }
     }
-    let b8: usize = mats.iter().map(|(_, w)| w.n().div_ceil(16) * 16 * w.kp()).sum();
+    let b8: usize = mats
+        .iter()
+        .map(|(_, w)| w.n().div_ceil(16) * 16 * w.kp())
+        .sum();
     let b4: usize = mats.iter().map(|(w, _)| w.bytes()).sum();
     println!(
         "{{\"kind\":\"sweep\",\"matrices\":{},\"int8_mb\":{:.2},\"w4_mb\":{:.2}}}",
