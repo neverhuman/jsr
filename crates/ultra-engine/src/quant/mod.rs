@@ -19,6 +19,8 @@ use crate::kernels::{Isa, PackedF32, NR};
 
 mod ternary;
 pub use ternary::{linear_t, PackedT};
+pub mod w4;
+pub use w4::{gemm_w4, w4_kernel_wins, PackedW4};
 
 #[cfg(target_os = "linux")]
 fn advise_hugepage<T>(buf: &[T]) {
@@ -103,6 +105,22 @@ impl PackedI8 {
 
     pub fn panels(&self) -> usize {
         self.n.div_ceil(NR)
+    }
+
+    /// True when the weight codes were released because a W4 twin serves every row count
+    /// (see `Model::slim_w4_oracles`): only scales, sums and bias remain.
+    pub fn is_hollow(&self) -> bool {
+        self.data.is_empty() && self.mm.is_empty()
+    }
+
+    /// Release the canonical int8 codes (`data`, and the VNNI `qsum`); with `keep_mm` the
+    /// aarch64 `mm` packing stays and the NEON int8 kernel runs every row count from it.
+    pub(crate) fn release_codes(&mut self, keep_mm: bool) {
+        self.data = Vec::new();
+        self.qsum = Vec::new();
+        if !keep_mm {
+            self.mm = Vec::new();
+        }
     }
 
     pub fn panel(&self, p: usize) -> &[i8] {
@@ -394,6 +412,37 @@ fn quantize_rows(
             ar[k..].fill(0);
         }
     }
+}
+
+/// [`linear_i8`] for W4 weights (v6 W1): same activation quantisation and epilogue, so the
+/// output equals `linear_i8` on [`PackedW4::to_packed_i8`] bit for bit.
+pub fn linear_w4(
+    isa: Isa,
+    p: &PackedW4,
+    x: &[f32],
+    rows: usize,
+    out: &mut [f32],
+    q: &mut QuantScratch,
+) {
+    assert!(
+        x.len() >= rows * p.k && out.len() >= rows * p.n,
+        "linear_w4 lengths"
+    );
+    use crate::prof::Phase;
+    let t = q.prof.start();
+    quantize_rows(isa, x, rows, p.k, p.kp, q, false);
+    q.prof.stop(Phase::Quant, t);
+    let t = q.prof.start();
+    gemm_w4(
+        isa,
+        p,
+        &q.a[..rows * p.kp],
+        &q.scale[..rows],
+        &q.center[..rows],
+        rows,
+        out,
+    );
+    q.prof.stop(Phase::GemmI8, t);
 }
 
 /// `out[r][n] = (sum_k x_q[r][k] w_q[n][k]) * s_a[r] * s_w[n] + c[r] * wsum[n] + b[n]`.

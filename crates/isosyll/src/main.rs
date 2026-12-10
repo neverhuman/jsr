@@ -358,7 +358,51 @@ fn run(cmd: Command) -> Result<bool, Failure> {
     }
 }
 
+/// macOS keeps freed large malloc blocks resident in a per-process cache; the model and LM
+/// loaders free ~200 MB of such buffers, which then stay in RSS for the whole session
+/// (measured on M3 Ultra, final mode: 656 -> 454 MB, CPU unchanged). libmalloc reads
+/// `MallocLargeCache` only at process start, so set it and re-exec once. A value the user
+/// set is respected; if the exec fails the process simply continues.
+#[cfg(target_os = "macos")]
+fn macos_disable_large_cache() {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os("MallocLargeCache").is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    // SAFETY: single-threaded at this point (first statement of main); no other thread
+    // reads the environment concurrently.
+    unsafe { std::env::set_var("MallocLargeCache", "0") };
+    let mut argv = std::env::args_os();
+    let arg0 = argv.next().unwrap_or_else(|| exe.clone().into_os_string());
+    let err = std::process::Command::new(&exe)
+        .arg0(arg0)
+        .args(argv)
+        .exec();
+    eprintln!("note: re-exec without the macOS large malloc cache failed ({err}); continuing");
+}
+
+/// glibc raises its mmap threshold each time a large block is freed, so later per-utterance
+/// buffers come from the heap, fragment it and stay resident. Pinning the threshold at
+/// 128 KiB (which also stops the dynamic raise) returns large buffers to the OS on free.
+/// Measured on x86-64, final mode, 40 panel files: peak RSS 413 -> 396 MB (shipped model),
+/// 417 -> 386 MB (S-20 W4), CPU unchanged; transcripts are unaffected (allocation only).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc_pin_mmap_threshold() {
+    // SAFETY: first statement of main, before any other thread exists; mallopt only
+    // changes the allocator's policy for future allocations.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(target_os = "macos")]
+    macos_disable_large_cache();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    glibc_pin_mmap_threshold();
     let cmd = match args::parse(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {

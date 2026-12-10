@@ -66,16 +66,45 @@ pub(crate) fn e2s(e: EngineError) -> String {
 }
 
 pub(crate) fn load_model(dir: &ModelDir, live_only: bool) -> Result<Arc<Model>, String> {
-    load_bundle(&dir.root, live_only)
+    load_bundle(&dir.root, live_only, false)
 }
 
-fn load_bundle(root: &Path, live_only: bool) -> Result<Arc<Model>, String> {
+/// `w4_all_rows`: let W4 layers run W4 at every row count on aarch64 and release their
+/// int8 packings (the final pass, which has CPU headroom; see `Model::slim_w4_oracles`).
+fn load_bundle(root: &Path, live_only: bool, w4_all_rows: bool) -> Result<Arc<Model>, String> {
     let model = if live_only {
         Model::load_live(root, true)
     } else {
         Model::load(root, true)
     }
     .map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut model = model;
+    w4_ptq_screen(&mut model);
+    // W4 layers: release int8 bytes that no routed kernel reads (bit-identical; isosyll
+    // engines never use act7). ISOSYLL_W4_KEEP_ORACLE=1 keeps them (RSS A/B control).
+    if std::env::var_os("ISOSYLL_W4_KEEP_ORACLE").is_none() {
+        let freed = model.slim_w4_oracles(Isa::detect(), w4_all_rows);
+        if std::env::var_os("ISOSYLL_DEBUG_MEM").is_some() {
+            let b = model.gemm_weight_bytes();
+            eprintln!(
+                "{}: slim freed {} MB; int8 data {} mm {} | w4 k2 {} mm4 {} | fp32 {} (MB)",
+                root.display(),
+                freed >> 20,
+                b[0] >> 20,
+                b[1] >> 20,
+                b[2] >> 20,
+                b[3] >> 20,
+                b[4] >> 20
+            );
+        }
+    }
+    // Loading reads each weight file into a buffer and packs it (and slimming frees the
+    // int8 codes of W4 layers); glibc keeps those freed pages mapped. Return them.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only releases free heap pages; no live allocation is touched.
+    unsafe {
+        libc::malloc_trim(0);
+    }
     if model.int8_prepared.is_none() {
         return Err(format!(
             "{}: bundle has no weights.int8.safetensors (INT8 bundle required)",
@@ -83,6 +112,28 @@ fn load_bundle(root: &Path, live_only: bool) -> Result<Arc<Model>, String> {
         ));
     }
     Ok(Arc::new(model))
+}
+
+/// v6 W1 research hook (not a product option): `ISOSYLL_W4_PTQ=all` converts every
+/// eligible int8 layer to round-to-nearest W4; `ISOSYLL_W4_PTQ=pre` skips the 48
+/// post-nonlinearity GEMMs (`ff1_w2`, `ff2_w2`, `pw2`) and the joiner. A `-oracle` suffix
+/// runs the same codes through the int8 kernel. Unset: unchanged.
+fn w4_ptq_screen(model: &mut Model) {
+    let Ok(mode) = std::env::var("ISOSYLL_W4_PTQ") else {
+        return;
+    };
+    let pre = |k: &str| !matches!(k, "ff1_w2" | "ff2_w2" | "pw2" | "enc_proj" | "joiner_out");
+    let keep: Box<dyn Fn(&str) -> bool> = match mode.trim_end_matches("-oracle") {
+        "all" => Box::new(|_| true),
+        "pre" => Box::new(pre),
+        _ => return,
+    };
+    let n = model.quantize_int8_to_w4_rtn(&*keep);
+    if mode.ends_with("-oracle") {
+        // Same W4 codes through the int8 tile: the end-to-end bit-exactness control.
+        model.drop_w4_kernels();
+    }
+    eprintln!("ISOSYLL_W4_PTQ={mode}: {n} layers converted to W4");
 }
 
 pub(crate) fn live_engine(
@@ -227,7 +278,7 @@ pub struct FinalDecoder {
 
 impl FinalDecoder {
     pub fn new(dir: &ModelDir, threads: usize, rms_norm: bool) -> Result<Self, String> {
-        let model = load_bundle(&dir.final_acoustic(), false)?;
+        let model = load_bundle(&dir.final_acoustic(), false, true)?;
         let eng = Engine::new(model, Isa::detect(), Precision::Int8)
             .map_err(e2s)?
             .with_gemm_threads(threads);

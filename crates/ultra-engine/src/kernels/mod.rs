@@ -7,11 +7,11 @@
 //! this module after [`Isa::is_available`] has been checked at construction time.
 
 #[cfg(target_arch = "aarch64")]
-mod aarch64_neon;
+pub(crate) mod aarch64_neon;
 pub mod scalar;
 pub mod small_m;
 #[cfg(target_arch = "x86_64")]
-mod x86_avx2;
+pub(crate) mod x86_avx2;
 #[cfg(target_arch = "x86_64")]
 mod x86_avx512;
 

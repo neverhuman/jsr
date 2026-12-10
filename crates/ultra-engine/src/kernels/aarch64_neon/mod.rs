@@ -24,12 +24,15 @@ mod small_m;
 mod smmla;
 #[cfg(test)]
 mod tests;
+mod w4;
+mod w4_mm;
 
 use lanes8::{exp8, V8};
 
 pub(crate) use attention::{attention_scores, attention_values};
 pub(crate) use int8::{gemm_i8_panels, has_i8mm, quantize_row};
 pub(crate) use ops_fast::{depthwise_conv_frame, rope_pair, stem_c1_pos};
+pub(crate) use w4::gemm_w4;
 
 /// Rows per fp32 GEMM register tile.
 const MR: usize = 4;
