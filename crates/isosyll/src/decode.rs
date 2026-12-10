@@ -242,11 +242,9 @@ impl FinalDecoder {
     }
 
     /// Single commit pass (byte-identical to `ultra-engine-commit` for audio within the limit).
+    /// Commit-only (v6 W0.1): the provisional `c=4` pass is skipped, since file mode discards it.
     fn commit_one(&mut self, pcm: &[i16]) -> Result<String, String> {
-        for pkt in pcm.chunks(PACKET_SAMPLES) {
-            self.sess.accept_i16(pkt).map_err(e2s)?;
-        }
-        let r = self.sess.commit_endpoint().map_err(e2s)?;
+        let r = self.sess.commit_pcm_only(pcm).map_err(e2s)?;
         self.sess.reset_all();
         Ok(r.committed)
     }

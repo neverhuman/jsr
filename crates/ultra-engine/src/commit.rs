@@ -232,6 +232,29 @@ impl CommitPassSession {
     pub fn commit_endpoint(&mut self) -> Result<CommitResult, EngineError> {
         Ok(self.commit_inner(0, None)?.0)
     }
+    /// Commit-only file path (v6 W0.1): buffer `pcm` as one segment and run only the endpoint
+    /// commit re-decode, skipping the provisional `c=4` pass whose text a file decode discards.
+    /// The committed text is the same as `accept_i16` + [`Self::commit_endpoint`]; the result's
+    /// `provisional` is empty and `revised` is false. Refuses audio past `max_pcm_samples`
+    /// (there is no provisional text to fall back on), and the session must hold no open segment.
+    pub fn commit_pcm_only(&mut self, pcm: &[i16]) -> Result<CommitResult, EngineError> {
+        if pcm.len() > self.cfg.max_pcm_samples {
+            return Err(EngineError::Lifecycle(format!(
+                "commit_pcm_only: {} samples exceeds max_pcm_samples {}",
+                pcm.len(),
+                self.cfg.max_pcm_samples
+            )));
+        }
+        if self.seg.segment_samples != 0 {
+            return Err(EngineError::Lifecycle(
+                "commit_pcm_only: segment already has live audio".into(),
+            ));
+        }
+        self.seg.pcm_buf.extend_from_slice(pcm);
+        self.seg.segment_samples += pcm.len() as u64;
+        self.seg.total_samples += pcm.len() as u64;
+        Ok(self.commit_core(0, None, false)?.0)
+    }
     /// Note: with `CommitConfig::rms_norm` on, the external CTC log-probs `lp` are taken from the
     /// caller's raw audio; only the RNNT commit re-encode sees the normalised PCM.
     pub fn commit_endpoint_with_ctc(
@@ -263,10 +286,23 @@ impl CommitPassSession {
         now_ns: u64,
         ctc: Option<(&CtcVocab, &[f32], usize)>,
     ) -> Result<(CommitResult, TranscriptEvent), EngineError> {
+        self.commit_core(now_ns, ctc, true)
+    }
+
+    fn commit_core(
+        &mut self,
+        now_ns: u64,
+        ctc: Option<(&CtcVocab, &[f32], usize)>,
+        live: bool,
+    ) -> Result<(CommitResult, TranscriptEvent), EngineError> {
         let (audio_ms, pcm_truncated) = (self.audio_ms(), self.seg.pcm_truncated);
-        self.stream.input_finished();
-        drain_stream(&self.provisional_engine, &mut self.stream, &mut self.ws)?;
-        let provisional = self.provisional_engine.text(&self.stream);
+        let provisional = if live {
+            self.stream.input_finished();
+            drain_stream(&self.provisional_engine, &mut self.stream, &mut self.ws)?;
+            self.provisional_engine.text(&self.stream)
+        } else {
+            String::new()
+        };
         let t0 = Instant::now();
         let (raw_committed, selected_hyp, width) = if pcm_truncated {
             (provisional.clone(), 0, self.cfg.beam_size)
@@ -298,7 +334,10 @@ impl CommitPassSession {
             .finalize(now_ns, &suffix, t, proc)
             .map_err(|e| EngineError::Lifecycle(e.to_string()))?;
         self.seg.segment_open = false;
-        let (revised, trimmed) = (committed.trim() != provisional.trim(), committed.trim());
+        let (revised, trimmed) = (
+            live && committed.trim() != provisional.trim(),
+            committed.trim(),
+        );
         if !trimmed.is_empty() {
             if !self.committed_prefix.is_empty() {
                 self.committed_prefix.push(' ');
