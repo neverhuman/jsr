@@ -189,3 +189,34 @@ def test_engine_matched_w4linear_warmstart_and_export():
     enc.pow(2).mean().backward()
     m0 = dst.get_submodule(dst.w4_layers[0])
     assert m0.w4_step.grad is not None and torch.isfinite(m0.w4_step.grad).all()
+
+
+def test_fake_quant_rows_ste_zero_bloat_exact_match():
+    from train.qat import QMAX, fake_quant_rows
+
+    torch.manual_seed(41)
+    x_raw = torch.randn(4, 17, 64, dtype=torch.float32)
+    x_raw[0, 0] = 3.25  # constant row edge case
+    x1 = x_raw.clone().requires_grad_(True)
+    x2 = x_raw.clone().requires_grad_(True)
+
+    # Reference formula (original autograd expression)
+    xf = x1.float()
+    hi = xf.amax(dim=-1, keepdim=True)
+    lo = xf.amin(dim=-1, keepdim=True)
+    half = 0.5 * hi - 0.5 * lo
+    c = 0.5 * hi + 0.5 * lo
+    inv = QMAX / half
+    ok = (half > 0) & torch.isfinite(inv)
+    q = torch.clamp(torch.round((xf - c) * torch.where(ok, inv, torch.zeros_like(inv))), -QMAX, QMAX)
+    xq = torch.where(ok, q * (half / QMAX) + c, c)
+    y_ref = xf + (xq - xf).detach()
+
+    y_ste = fake_quant_rows(x2)
+    assert torch.equal(y_ste, xq), "forward output must be bit-identical to engine xq"
+    assert torch.allclose(y_ste, y_ref, atol=1e-6, rtol=0.0)
+
+    grad_out = torch.randn_like(y_ref)
+    y_ref.backward(grad_out)
+    y_ste.backward(grad_out)
+    assert torch.equal(x2.grad, x1.grad), "STE gradient must be bit-identical"

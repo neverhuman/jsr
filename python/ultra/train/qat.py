@@ -38,23 +38,35 @@ def ternary_weight_ste(w: torch.Tensor) -> torch.Tensor:
     return w + (t * s - w).detach()
 
 
+class _FakeQuantRowsSTE(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
+        xf = x.float()
+        hi = xf.amax(dim=-1, keepdim=True)
+        lo = xf.amin(dim=-1, keepdim=True)
+        half = 0.5 * hi - 0.5 * lo
+        c = 0.5 * hi + 0.5 * lo
+        inv = QMAX / half
+        ok = (half > 0) & torch.isfinite(inv)
+        q = torch.clamp(
+            torch.round((xf - c) * torch.where(ok, inv, torch.zeros_like(inv))),
+            -QMAX,
+            QMAX,
+        )
+        return torch.where(ok, q * (half / QMAX) + c, c)
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
+        return grad_out
+
+
 def fake_quant_rows(x: torch.Tensor) -> torch.Tensor:
     """Per-row (last axis) centred symmetric int8 round trip, with the engine's exact float32
     arithmetic (ultra-engine kernels::scalar::row_params / quantize_row):
         half = 0.5*hi - 0.5*lo,  c = 0.5*hi + 0.5*lo,  inv = 127 / half,
         q = clamp(round_half_even((x - c) * inv), -127, 127),  x' = q * (half / 127) + c.
     A row whose half range is 0, or whose inverse step is not finite, is treated as constant."""
-    xf = x.float()
-    hi = xf.amax(dim=-1, keepdim=True)
-    lo = xf.amin(dim=-1, keepdim=True)
-    half = 0.5 * hi - 0.5 * lo
-    c = 0.5 * hi + 0.5 * lo
-    inv = QMAX / half
-    ok = (half > 0) & torch.isfinite(inv)
-    q = torch.clamp(torch.round((xf - c) * torch.where(ok, inv, torch.zeros_like(inv))),
-                    -QMAX, QMAX)
-    xq = torch.where(ok, q * (half / QMAX) + c, c)
-    return xf + (xq - xf).detach()
+    return _FakeQuantRowsSTE.apply(x)
 
 
 class TernaryLinear(nn.Linear):
