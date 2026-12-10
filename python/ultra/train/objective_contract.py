@@ -7,11 +7,15 @@ from train.errors import CheckpointError
 
 def validate(cfg, model_cfg) -> tuple | None:
     two_view = (cfg.cr_ctc_full or cfg.cr_ctc_half) and cfg.cr_ctc_weight > 0
-    if two_view and (cfg.mcr_weight or cfg.etm_kd_weight or cfg.loss_trunc_q or cfg.text_loss_weight):
-        raise CheckpointError("two-view CR-CTC bypasses the requested MCR, ETM, truncation or text objective")
+    if two_view and (cfg.mcr_weight or cfg.etm_kd_weight or cfg.loss_trunc_q or cfg.text_loss_weight
+                     or getattr(cfg, "arpax_weight", 0.0) or getattr(cfg, "dual_view_weight", 0.0)):
+        raise CheckpointError("two-view CR-CTC bypasses the requested MCR, ETM, ARPA-X, dual-view, truncation or text objective")
+    if getattr(cfg, "arpax_weight", 0.0) > 0 and not getattr(model_cfg, "arpax_vocab", ()):
+        raise CheckpointError("arpax_weight > 0 requires an ARPA-X vocabulary (set --arpax-labels)")
     if not cfg.seal_data_identity:
         return
-    if cfg.mcr_weight or cfg.etm_kd_weight or cfg.kd_weight or cfg.anchor_kappa:
+    if (cfg.mcr_weight or cfg.etm_kd_weight or cfg.kd_weight or cfg.anchor_kappa
+            or getattr(cfg, "arpax_weight", 0.0) or getattr(cfg, "dual_view_weight", 0.0)):
         raise CheckpointError("sealed label-only runs require supervision from the sealed labels")
     if cfg.bpe_dropout_p or cfg.stream_ctx_s:
         raise CheckpointError("sealed restart has no witness for SentencePiece sampling or streaming context")

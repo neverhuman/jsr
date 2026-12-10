@@ -120,6 +120,11 @@ class TrainConfig:
     mcr_weight: float = 0.0
     etm_kd_weight: float = 0.0
     etm_kd_mode: str = "exact"
+    arpax_labels: str = ""  # v6 ARPA-X `ultra.phone-labels/v2` NPZ ("" = off)
+    arpax_weight: float = 0.0
+    arpax_d_hid: int = 256
+    dual_view_weight: float = 0.0  # v6 clean-teacher consistency KL(P_clean.detach() || P_stress)
+    dual_view_enc_weight: float = 0.1
     loss_trunc_q: float = 0.0
     loss_trunc_warmup: int = 0
     loss_trunc_mode: str = "drop"

@@ -42,6 +42,9 @@ class ModelConfig:
     simple_loss_scale: float = 0.5
     lm_only_scale: float = 0.25
     am_only_scale: float = 0.0
+    # v6 ARPA-X removable parallel compositional phone head (empty = off, zero runtime cost):
+    arpax_vocab: tuple[str, ...] = ()
+    arpax_d_hid: int = 256
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -53,12 +56,16 @@ class ModelConfig:
         if "stage_left" in enc and isinstance(enc["stage_left"], list):
             enc["stage_left"] = tuple(enc["stage_left"])
         d["encoder"] = EncoderConfig(**enc)
+        if "arpax_vocab" in d and isinstance(d["arpax_vocab"], list):
+            d["arpax_vocab"] = tuple(d["arpax_vocab"])
         return ModelConfig(**d)
 
 
 PRESETS = {
     # Spec v1.0-B §17.3 S control: width 384, 16 blocks, 6 heads x 64, FFN x4, kernel 15.
     "S": ModelConfig(encoder=EncoderConfig(post_block_norm=False)),
+    # v6 Equal-Watts Capacity Reinvestment: 24-block dense Conformer (at W4 ≈ 0.95x cost of S-16 INT8).
+    "S24": ModelConfig(encoder=EncoderConfig(n_blocks=24, post_block_norm=False)),
     # MULTIRATE S (spec v1.0-B §17.3): 4 blocks at 25 Hz, 10 at 12.5 Hz, 2 restored at 25 Hz.
     "S_MR": ModelConfig(encoder=EncoderConfig(post_block_norm=False, family="multirate",
                                               lower_blocks=4, middle_blocks=10, final_blocks=2)),
@@ -163,6 +170,14 @@ class ASRModel(nn.Module):
                    if (cfg.inter_ctc and cfg.encoder.inter_ctc_vocab == 0) else cfg.encoder)
         self.encoder = Encoder(enc_cfg)
         self.ctc_head = nn.Linear(cfg.encoder.d_model, cfg.vocab_ctc)
+        if cfg.arpax_vocab:
+            from phonetics.head import CompositionalArpaxHead
+
+            self.arpax_head: nn.Module | None = CompositionalArpaxHead(
+                cfg.encoder.d_model, list(cfg.arpax_vocab), cfg.arpax_d_hid,
+            )
+        else:
+            self.arpax_head = None
         if cfg.text_tables_dim > 0:
             from train.text_tables import TextPredictor
 
@@ -208,7 +223,10 @@ class ASRModel(nn.Module):
                ctx: torch.Tensor | None = None, anchor: torch.Tensor | None = None,
                anchor_spec=None, mcr_weight: float = 0.0, loss_trunc=None,
                loss_trunc_step: int = 0, etm_kd: tuple | None = None,
-               etm_kd_weight: float = 0.0, etm_kd_mode: str = "exact") -> dict:
+               etm_kd_weight: float = 0.0, etm_kd_mode: str = "exact",
+               phones: list[torch.Tensor | None] | None = None, arpax_weight: float = 0.0,
+               clean_feats: torch.Tensor | None = None, dual_view_weight: float = 0.0,
+               dual_view_enc_weight: float = 0.1) -> dict:
         """`view` / `cr_target` serve the full-form CR-CTC step (trainer.cr_ctc_full), which runs one
         view per call: `view` is that view's normalised, already augmented input (no augmentation
         here), `cr_target` the other view's detached CTC log-posteriors; the result then carries
@@ -372,6 +390,36 @@ class ASRModel(nn.Module):
         if etm_res is not None:
             total = total + etm_kd_weight * etm_res[0]
             out["etm_kd"], out["etm_tokens"] = etm_res[0], etm_res[1]
+        if self.arpax_head is not None and phones is not None and arpax_weight > 0.0:
+            from phonetics.head import arpax_ctc_loss_sum
+
+            with torch.autocast(device_type=enc.device.type, enabled=False):
+                phone_logits = self.arpax_head(enc)
+                p_sum, p_tok = arpax_ctc_loss_sum(phone_logits, enc_lens, phones)
+                arpax_ctc = p_sum / max(1, p_tok)
+            total = total + arpax_weight * arpax_ctc
+            out["arpax_ctc"], out["arpax_tokens"] = arpax_ctc, p_tok
+        if clean_feats is not None and dual_view_weight > 0.0:
+            with torch.no_grad():
+                enc_c, _ = self.encoder(self.cmvn(clean_feats), feat_lens, chunk)
+                enc_c = enc_c.float()
+                if ctx is not None:
+                    from train.stream_ctx import shift_rows
+
+                    enc_c, _ = shift_rows(enc_c, enc_lens0, ctx)
+            with torch.autocast(device_type=enc.device.type, enabled=False):
+                ctc_lp_c = torch.log_softmax(self.ctc_head(enc_c.detach()).float(), dim=-1)
+                kl_dv = (ctc_lp_c.exp() * (ctc_lp_c - ctc_lp)).sum(-1)
+                valid_dv = torch.arange(ctc_lp.shape[1], device=enc.device)[None] < enc_lens[:, None]
+                dv_kl = (kl_dv * valid_dv).sum() / valid_dv.sum().clamp(min=1)
+                if dual_view_enc_weight > 0.0:
+                    enc_diff = (enc - enc_c.detach()).pow(2).mean(-1)
+                    dv_enc = (enc_diff * valid_dv).sum() / valid_dv.sum().clamp(min=1)
+                    dv_loss = dv_kl + dual_view_enc_weight * dv_enc
+                else:
+                    dv_loss = dv_kl
+            total = total + dual_view_weight * dv_loss
+            out["dual_view"] = dv_loss
         if trunc_stats is not None:
             out["trunc_dropped"] = trunc_stats["trunc_dropped"]
         out["loss"] = total

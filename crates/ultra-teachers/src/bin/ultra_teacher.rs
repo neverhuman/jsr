@@ -49,6 +49,7 @@ fn run() -> Result<(), TeacherError> {
         "verify-model" => cmd_verify_model(&args[1..]),
         "convert" => cmd_convert(&args[1..]),
         "transcribe" => cmd_transcribe(&args[1..]),
+        "transcribe-batch" => cmd_transcribe_batch(&args[1..]),
         "queue" => cmd_queue(&args[1..], false),
         "live-queue" => ultra_teachers::live_queue_cli::cmd_live_queue(&args[1..]),
         "check" => cmd_queue(&args[1..], true),
@@ -169,6 +170,52 @@ fn cmd_transcribe(args: &[String]) -> Result<(), TeacherError> {
             .map(|w| format!("{}({:.0}%)", w.word, w.prob * 100.0))
             .collect();
         println!("words           : {}", words.join(" "));
+    }
+    Ok(())
+}
+
+/// Persistent-engine batch transcription: loads the model once and reads `uid<TAB>wav_path`
+/// lines from stdin, emitting one JSONL line per utterance to stdout (`zero` per-clip reloads).
+fn cmd_transcribe_batch(args: &[String]) -> Result<(), TeacherError> {
+    use std::io::{BufRead, Write};
+
+    validate_flags(
+        args,
+        &["--model", "--models-dir", "--precision", "--threads"],
+        &[],
+    )?;
+    let alias = flag_str(args, "--model").unwrap_or_else(|| "thewhisper-large-v3-turbo".into());
+    let search_dirs = search_models_dirs(flag_path(args, "--models-dir").as_ref());
+    let precision = parse_precision(flag_str(args, "--precision").as_deref())?;
+    let threads = parse_threads(args)?;
+
+    let mut engine = load_engine_by_alias(&alias, &search_dirs, precision, threads)?;
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout().lock();
+    for line_res in stdin.lock().lines() {
+        let line = line_res?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (uid, wav_str) = trimmed.split_once('\t').ok_or_else(|| {
+            TeacherError::Format(
+                "transcribe-batch expects `uid<TAB>wav_path` lines on stdin".into(),
+            )
+        })?;
+        let wav = PathBuf::from(wav_str);
+        let pcm = read_audio_16k_mono(&wav)
+            .map_err(|e| TeacherError::Format(format!("read WAV {}: {e}", wav.display())))?;
+        let out = engine.transcribe_pcm16k(&pcm)?;
+        let rec = serde_json::json!({
+            "id": uid,
+            "model": engine.model_id(),
+            "hyp": out.text,
+            "mean_token_prob": out.mean_token_prob,
+            "infer_ms": out.infer_ms,
+        });
+        writeln!(stdout, "{rec}")?;
+        stdout.flush()?;
     }
     Ok(())
 }
@@ -385,6 +432,7 @@ fn print_usage() {
            verify-model <alias> [--models-dir DIR]\n\
            convert <src_dir> --out <dst.safetensors> [--dtype bf16|f32]\n\
            transcribe <wav> --model <alias> [--precision exact|int8] [--threads N]\n\
+           transcribe-batch --model <alias> [--models-dir DIR] [--precision exact|int8] [--threads N]  (stdin: uid<TAB>wav)\n\
            queue --profile <dir> --model <alias[,...]> [--precision exact|int8] [--watch] [--poll-ms 1500]\n\
            live-queue --profile <dir> [--model <alias[,...]>] [--precision int8|exact] [--watch] [--no-auto-pull] [--idle-exit-sec 120]\n\
            check --profile <dir> --model <alias[,...]> [--precision exact|int8]\n\

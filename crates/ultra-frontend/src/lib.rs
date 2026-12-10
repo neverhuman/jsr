@@ -12,22 +12,30 @@
 //! - [`cochlea`]: integer `isqrt`-PCEN Cochlea arm producing A7 (`0..=127`) features via
 //!   `ultra_core::numeric::{isqrt_u64, requant, clipped_relu}`.
 
+pub mod channels;
 pub mod cochlea;
+pub mod cochlea_causal;
 pub mod level;
 pub mod mel;
 pub mod npz;
 pub mod portable_math;
+pub mod regime;
 pub mod trainer_mel;
 mod trainer_mel_avx2;
 pub mod wav;
 
 pub use cochlea::{CochleaConfig, StreamingCochlea};
+pub use cochlea_causal::{
+    CochleaV6Config, CochleaV6Frame, StreamingCochleaV6, PHASE_BANDS, PHASE_IF8_DIMS,
+};
 pub use level::{rms_gain, rms_normalize, rms_normalize_in_place, RmsNormStats};
 pub use mel::{MelConfig, StreamingLogMel, MEL_BINS};
 pub use npz::{load_npz_audio_only, load_npz_references, AudioUtterance, RefUtterance};
+pub use regime::{RegimeConfig, RegimeEstimate, RegimeEstimator, RegimeRoute, ResetBoundary};
 pub use trainer_mel::{GlobalCmvn, TrainerLogMel, TrainerMelConfig, SPEC_BINS};
 pub use wav::{
-    read_audio_16k_mono, read_wav_pcm, write_wav_pcm16, Resampler16k, WavData, SAMPLE_RATE_16K,
+    analyze_stereo_channels, read_audio_16k_mono, read_wav_pcm, to_mono, to_mono_with_policy,
+    write_wav_pcm16, ChannelDiagnostics, ChannelPolicy, Resampler16k, WavData, SAMPLE_RATE_16K,
 };
 
 /// Errors from the audio frontend and corpus readers.

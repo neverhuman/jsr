@@ -39,6 +39,9 @@ class Example:
     kd: tuple | None = None  # H22 teacher targets (ids, lp, u, ok) from train.kd.TeacherStore
     ctx: int = 0  # H41 arm 11: prepended stream-context feature frames (not part of the utterance)
     anchor: np.ndarray | None = None  # H48c: per-token MFA anchor frames (train.mfa_anchors)
+    etm_kd: tuple | None = None  # Wave 2C / v6 timing-free ETM-KD (q_tokens (S, V_nb), valid (S,))
+    phones: np.ndarray | None = None  # v6 ARPA-X 1-based composite token ids (blank = 0)
+    clean_feats: torch.Tensor | None = None  # v6 Dual-View clean log-mel (T, 80) before stress aug
 
     @property
     def seconds(self) -> float:
@@ -60,6 +63,9 @@ class Batch:
     ctx: torch.Tensor | None = None  # per-row prepended context frames (train.stream_ctx)
     anchor: torch.Tensor | None = None  # H48c (B, S) MFA anchor frames, -1 = none / padding
     row_keep: torch.Tensor | None = None  # optional Boolean quality gate across all supervision
+    etm_kd: tuple | None = None  # (q_tokens (B, S, V_nb), valid (B, S))
+    phones: list[torch.Tensor | None] | None = None  # per-row 1-based ARPA-X ids or None
+    clean_feats: torch.Tensor | None = None  # (B, T, 80) clean features paired with stressed feats
 
     @property
     def audio_seconds(self) -> float:
@@ -72,7 +78,10 @@ class Batch:
             kd=tuple(t.to(device) for t in self.kd) if self.kd is not None else None,
             active=self.active, ctx=self.ctx.to(device) if self.ctx is not None else None,
             anchor=self.anchor.to(device) if self.anchor is not None else None,
-            row_keep=self.row_keep.to(device) if self.row_keep is not None else None)
+            row_keep=self.row_keep.to(device) if self.row_keep is not None else None,
+            etm_kd=tuple(t.to(device) for t in self.etm_kd) if self.etm_kd is not None else None,
+            phones=[p.to(device) if p is not None else None for p in self.phones] if self.phones is not None else None,
+            clean_feats=self.clean_feats.to(device) if self.clean_feats is not None else None)
 
     def supervised(self) -> Batch:
         """Exclude rejected rows from every head and retain one collective-only dummy if empty."""
@@ -93,6 +102,9 @@ class Batch:
             kd=tuple(t[rows] for t in self.kd) if self.kd is not None else None,
             active=active, ctx=self.ctx[rows] if self.ctx is not None else None,
             anchor=self.anchor[rows] if self.anchor is not None else None,
+            etm_kd=tuple(t[rows] for t in self.etm_kd) if self.etm_kd is not None else None,
+            phones=[self.phones[i] for i in rows] if self.phones is not None else None,
+            clean_feats=self.clean_feats[rows] if self.clean_feats is not None else None,
         )
 
 
@@ -134,13 +146,44 @@ def collate(exs: list[Example], pad_frames: int = 0, pad_tokens: int = 0) -> Bat
                 if len(e.anchor) != len(e.rnnt):
                     raise DataError(f"{e.uid}: {len(e.anchor)} anchors for {len(e.rnnt)} tokens")
                 anchor[i, :len(e.anchor)] = torch.as_tensor(np.asarray(e.anchor), dtype=torch.long)
+    clean_feats = None
+    if any(e.clean_feats is not None for e in exs):
+        clean_feats = torch.zeros_like(feats)
+        for i, e in enumerate(exs):
+            src_f = e.clean_feats if e.clean_feats is not None else e.feats
+            clean_feats[i, :src_f.shape[0]] = src_f
+    phones = None
+    if any(e.phones is not None for e in exs):
+        phones = [
+            torch.as_tensor(np.asarray(e.phones), dtype=torch.long) if e.phones is not None else None
+            for e in exs
+        ]
     return Batch([e.uid for e in exs], [e.text for e in exs], feats,
                  torch.tensor([e.feats.shape[0] for e in exs]),
                  rnnt, torch.tensor([len(e.rnnt) for e in exs]),
                  pad([e.ctc for e in exs], torch.long), torch.tensor([len(e.ctc) for e in exs]),
                  kd=_collate_kd(exs),
                  ctx=torch.tensor([e.ctx for e in exs]) if any(e.ctx for e in exs) else None,
-                 anchor=anchor)
+                 anchor=anchor,
+                 etm_kd=_collate_etm_kd(exs, rnnt.shape[1]),
+                 phones=phones,
+                 clean_feats=clean_feats)
+
+
+def _collate_etm_kd(exs: list[Example], s_max: int):
+    if all(e.etm_kd is None for e in exs):
+        return None
+    v_nb = next(e.etm_kd[0].shape[-1] for e in exs if e.etm_kd is not None)
+    q = torch.zeros(len(exs), s_max, v_nb, dtype=torch.float32)
+    valid = torch.zeros(len(exs), s_max, dtype=torch.bool)
+    for i, e in enumerate(exs):
+        if e.etm_kd is None:
+            continue
+        qi, vi = e.etm_kd
+        s = min(s_max, qi.shape[0])
+        q[i, :s] = qi[:s]
+        valid[i, :s] = vi[:s]
+    return q, valid
 
 
 def _collate_kd(exs: list[Example]):
@@ -295,7 +338,7 @@ class ParquetBatches:
                  base_weight: float = 0.0, anchors=None, dur_tables: str = "",
                  node_shards: str = "", bpe_dropout_p: float = 0.0,
                  bpe_dropout_alpha: float = 0.1, collate_ahead: int = 0, fact_aug=None,
-                 label_map=None):
+                 label_map=None, arpax_labels=None, etm_vocab_nb: int = 0, dual_view: bool = False):
         from concurrent.futures import ThreadPoolExecutor
 
         from ultra.libri import PARQUET, SPLIT_DIRS
@@ -382,6 +425,9 @@ class ParquetBatches:
         # train.label_map.LabelMap (None = off): extra-split transcripts / row filter, applied before packing
         self.label_map, self.dropped_label = label_map, 0
         self.anchors = anchors  # H48c train.mfa_anchors.MfaAnchors (None = off)
+        self.arpax_labels = arpax_labels  # v6 phonetics.build_labels_v2.PhoneLabelsV2 (None = off)
+        self.etm_vocab_nb = int(etm_vocab_nb)
+        self.dual_view = bool(dual_view)
         self.bpe_dropout_p, self.bpe_dropout_alpha = float(bpe_dropout_p), float(bpe_dropout_alpha)
         self.pad_frames, self.pad_tokens = pad_frames, pad_tokens
         if int(collate_ahead) < 0:
@@ -510,6 +556,7 @@ class ParquetBatches:
             pcm = self._perturb(pcm, row["id"], epoch)
         if len(pcm) / 16000.0 > self.max_seconds:
             return None
+        clean_pcm = pcm if self.dual_view else None
         if self.synth_aug:
             pcm = apply_synth_aug(pcm, row["id"], epoch, self.seed)
         if self.fact_aug is not None:
@@ -518,10 +565,16 @@ class ParquetBatches:
             donor_pcm = sf.read(io.BytesIO(donor_audio), dtype="int16")[0] if donor_audio is not None else None
             pcm = apply_fact_aug(pcm, row["id"], epoch, self.seed, self.fact_aug, donor_pcm=donor_pcm)
         ex = self.feat.example(row["id"], row["text"], pcm)
+        if clean_pcm is not None:
+            ex.clean_feats = self.feat.logmel(pcm_to_float(clean_pcm))
         if self.anchors is not None:  # H48c MFA anchors, keyed by (id, speed) like the teacher
             ex.anchor = self.anchors.token_anchors(row["id"], f, ex.rnnt, row["text"])
+        if self.arpax_labels is not None:
+            ex.phones = self.arpax_labels.get_ids(row["id"])
         if self.teacher is not None:
             ex.kd = self.teacher.get_checked(row["id"], f, ex.rnnt, n_mel=ex.feats.shape[0])
+            if self.etm_vocab_nb > 0:
+                ex.etm_kd = self.teacher.get_etm(row["id"], f, ex.rnnt, self.etm_vocab_nb)
         if getattr(self, "bpe_dropout_p", 0.0) > 0.0:
             self._apply_bpe_dropout(ex, epoch)
         return ex
@@ -534,8 +587,12 @@ class ParquetBatches:
         ex = Example(uid, text, torch.from_numpy(feats), rnnt, ctc)
         if self.anchors is not None:  # H48c MFA anchors, keyed by (id, speed) like the teacher
             ex.anchor = self.anchors.token_anchors(uid, f, rnnt, text)
+        if self.arpax_labels is not None:
+            ex.phones = self.arpax_labels.get_ids(uid)
         if self.teacher is not None:
             ex.kd = self.teacher.get_checked(uid, f, rnnt, n_mel=feats.shape[0])
+            if self.etm_vocab_nb > 0:
+                ex.etm_kd = self.teacher.get_etm(uid, f, rnnt, self.etm_vocab_nb)
         if getattr(self, "bpe_dropout_p", 0.0) > 0.0:
             self._apply_bpe_dropout(ex, epoch)
         return ex

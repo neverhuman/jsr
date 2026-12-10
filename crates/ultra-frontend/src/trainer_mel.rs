@@ -24,7 +24,7 @@ pub const FBANK_LEN: usize = SPEC_BINS * MEL_BINS;
 
 #[path = "trainer_mel_cmvn.rs"]
 mod cmvn;
-pub use cmvn::GlobalCmvn;
+pub use cmvn::{GlobalCmvn, PortableFrameSpectrum};
 
 /// Immutable configuration + filterbank shared across streams of an R1 bundle.
 #[derive(Debug, Clone)]
@@ -288,11 +288,17 @@ impl TrainerMelConfig {
 
     /// Cross-ISA bit-exact normalized 80-bin log-mel frame (0 ULP between AVX2, NEON, scalar).
     pub fn frame_f32_portable(&self, frame: &[f32]) -> [f32; MEL_BINS] {
+        self.frame_f32_portable_spectrum(frame).log_mel_cmvn
+    }
+
+    /// Cross-ISA bit-exact 80-bin log-mel plus pre-log mel energies and complex 512-pt RFFT bins.
+    pub fn frame_f32_portable_spectrum(&self, frame: &[f32]) -> PortableFrameSpectrum {
+        let mut re = [0.0f64; FFT_SIZE];
+        let mut im = [0.0f64; FFT_SIZE];
+        let mut computed = false;
         if crate::trainer_mel_avx2::avx2_fma_available() {
             #[cfg(target_arch = "x86_64")]
             {
-                let mut re = [0.0f64; FFT_SIZE];
-                let mut im = [0.0f64; FFT_SIZE];
                 crate::trainer_mel_avx2::dc_and_window_avx2_portable(
                     frame,
                     &self.portable_window,
@@ -305,14 +311,11 @@ impl TrainerMelConfig {
                     &self.fft_tw_im,
                     &self.fft_bitrev,
                 );
-                let mel_acc = self.mel_dot_portable(&re, &im, true);
-                return self.finish_portable_mel(&mel_acc);
+                computed = true;
             }
         }
         #[cfg(target_arch = "aarch64")]
-        {
-            let mut re = [0.0f64; FFT_SIZE];
-            let mut im = [0.0f64; FFT_SIZE];
+        if !computed {
             crate::trainer_mel_avx2::dc_and_window_neon_portable(
                 frame,
                 &self.portable_window,
@@ -325,11 +328,34 @@ impl TrainerMelConfig {
                 &self.fft_tw_im,
                 &self.fft_bitrev,
             );
-            let mel_acc = self.mel_dot_portable(&re, &im, true);
-            return self.finish_portable_mel(&mel_acc);
+            computed = true;
         }
-        #[allow(unreachable_code)]
-        self.frame_f32_portable_scalar(frame)
+        if !computed {
+            re = self.dc_and_window_scalar_portable(frame);
+            crate::portable_math::fft_in_place_portable_with_bitrev::<FFT_SIZE>(
+                &mut re,
+                &mut im,
+                &self.fft_tw_re,
+                &self.fft_tw_im,
+                &self.fft_bitrev,
+            );
+        }
+        let mel_acc = self.mel_dot_portable(&re, &im, true);
+        let log_mel_cmvn = self.finish_portable_mel(&mel_acc);
+        let mut mel_energy = [0.0f32; MEL_BINS];
+        for (dst, &acc) in mel_energy.iter_mut().zip(&mel_acc) {
+            *dst = acc as f32;
+        }
+        let mut spec_re = [0.0f64; SPEC_BINS];
+        let mut spec_im = [0.0f64; SPEC_BINS];
+        spec_re.copy_from_slice(&re[..SPEC_BINS]);
+        spec_im.copy_from_slice(&im[..SPEC_BINS]);
+        PortableFrameSpectrum {
+            log_mel_cmvn,
+            mel_energy,
+            spec_re,
+            spec_im,
+        }
     }
 
     fn frame_f32_portable_scalar_impl(&self, frame: &[f32], use_sparse: bool) -> [f32; MEL_BINS] {

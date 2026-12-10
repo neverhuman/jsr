@@ -205,16 +205,28 @@ def convert(
     if (
         enc.get("side_mode")
         or (enc.get("side_film_dim") or 0) > 0
-        or any(k.startswith("encoder.side.") or ".side_film." in k for k in weights_src)
+        or (enc.get("in_channels") or 1) > 1
+        or (enc.get("side_dim") or 0) > 0
+        or (enc.get("spk_film_dim") or 0) > 0
+        or any(
+            k.startswith(("encoder.side.", "encoder.side_proj.", "encoder.spk_film."))
+            or ".side_film." in k
+            for k in weights_src
+        )
     ):
         raise ConvertError(
-            "checkpoint uses side-feature conditioning (side_mode / side_film_dim); "
-            "refusing export under ultra.r1-weights/v1 until ultra-engine supports side features"
+            "checkpoint uses v6 multi-channel/side/SpkFiLM features; "
+            "refusing export under ultra.r1-weights/v1 until ultra-engine supports them"
         )
     if os.path.exists(out) and os.listdir(out):
         raise ConvertError(f"{out} is not empty; outputs go to a fresh directory, never overwrite")
     os.makedirs(out, mode=0o700, exist_ok=True)
-    sd = {k: v.detach().to("cpu").float().numpy() for k, v in weights_src.items()}
+    # Training-only ARPA-X parallel phone head is dropped from text-only runtime weights (0% cost).
+    sd = {
+        k: v.detach().to("cpu").float().numpy()
+        for k, v in weights_src.items()
+        if not k.startswith("arpax_head.")
+    }
     import torch
 
     # RoPE inverse frequencies exactly as torch computes them in float32 (train.model.rope_tables,
