@@ -363,16 +363,23 @@ fn run(cmd: Command) -> Result<bool, Failure> {
 /// (measured on M3 Ultra, final mode: 656 -> 454 MB, CPU unchanged). libmalloc reads
 /// `MallocLargeCache` only at process start, so set it and re-exec once. A value the user
 /// set is respected; if the exec fails the process simply continues.
+///
+/// Scoped to final-mode `transcribe`: in live mode, TUI and stream the cache saves only ~3% of
+/// footprint and disabling it cost ~0.9% process energy (M3 Ultra, 6 paired blocks, 730 files),
+/// so those paths keep the default allocator behaviour.
 #[cfg(target_os = "macos")]
-fn macos_disable_large_cache() {
+fn macos_disable_large_cache(cmd: &Command) {
     use std::os::unix::process::CommandExt;
+    if !matches!(cmd, Command::Transcribe(a) if a.mode == Mode::Final) {
+        return;
+    }
     if std::env::var_os("MallocLargeCache").is_some() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    // SAFETY: single-threaded at this point (first statement of main); no other thread
+    // SAFETY: single-threaded at this point (main has only parsed arguments); no other thread
     // reads the environment concurrently.
     unsafe { std::env::set_var("MallocLargeCache", "0") };
     let mut argv = std::env::args_os();
@@ -399,8 +406,6 @@ fn glibc_pin_mmap_threshold() {
 }
 
 fn main() -> ExitCode {
-    #[cfg(target_os = "macos")]
-    macos_disable_large_cache();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     glibc_pin_mmap_threshold();
     let cmd = match args::parse(std::env::args().skip(1)) {
@@ -410,6 +415,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    #[cfg(target_os = "macos")]
+    macos_disable_large_cache(&cmd);
     match run(cmd) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
