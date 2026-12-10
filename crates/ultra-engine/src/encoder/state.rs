@@ -1,9 +1,9 @@
 //! Encoder precision selector (`Precision`), KV/conv `GroupCache`, and streaming `EncState`.
 
 use super::View;
+use crate::EngineError;
 use crate::kernels;
 use crate::model::Model;
-use crate::EngineError;
 
 /// Execution precision of the linear layers (attention, norms and the depthwise conv stay fp32).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

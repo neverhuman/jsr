@@ -16,11 +16,11 @@
 mod block;
 mod stem;
 
+use crate::EngineError;
 use crate::kernels::{self, Isa};
 use crate::model::{Linear, Model, Norm};
 use crate::prof::Phase;
 use crate::quant::{self, QuantScratch};
-use crate::EngineError;
 
 mod state;
 pub use state::{EncState, GroupCache, Precision};
@@ -119,7 +119,9 @@ pub fn linear(
             // W4 is bit-identical to its int8 oracle `p`; act7 and the panel-split pool keep
             // the int8 tile (same results, different arithmetic paths).
             _ => match &lin.w4 {
-                Some(w4) if !q.act7 && q.split.is_none() => quant::linear_w4(isa, w4, x, rows, out, q),
+                Some(w4) if !q.act7 && q.split.is_none() && quant::w4_kernel_wins(isa, rows) => {
+                    quant::linear_w4(isa, w4, x, rows, out, q)
+                }
                 _ => quant::linear_i8(isa, p, x, rows, out, q),
             },
         },
@@ -182,7 +184,7 @@ pub fn encode_chunk(
         (true, _, _) => {
             return Err(EngineError::Unsupported(
                 "multirate model without pair/restore".into(),
-            ))
+            ));
         }
     };
     let mut rope25 = std::mem::take(&mut ws.rope);

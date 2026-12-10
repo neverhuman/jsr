@@ -209,6 +209,18 @@ impl PackedW4 {
     }
 }
 
+/// Whether the W4 kernel beats the int8 tile on its (bit-identical) oracle for `rows` rows.
+/// Measured (v6 W1 `w4_bench`, whole-encoder sweep): Zen 2 AVX2 1.87-1.92x at M = 1..4;
+/// Apple M-series NEON `sdot` 2.08x at M = 1, 1.00x at M = 2, 0.67x at M = 4 (the int8 tile
+/// is compute-rich there and the nibble unpack costs more than the halved bytes save).
+pub fn w4_kernel_wins(isa: Isa, rows: usize) -> bool {
+    match isa {
+        Isa::Avx2Fma | Isa::Avx512Vnni => true,
+        Isa::Neon => rows == 1,
+        _ => false,
+    }
+}
+
 /// W4 GEMM with the int8 epilogue; `a` has row stride `w.kp`, `out` row stride `w.n`.
 /// Bit-identical to `gemm_i8` on [`PackedW4::to_packed_i8`] for every ISA.
 pub fn gemm_w4(
