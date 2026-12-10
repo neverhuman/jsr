@@ -42,6 +42,22 @@ pub(crate) fn gemm_w4(
     true
 }
 
+/// `acc += sdot(w, a)` (4 lanes x 4 int8 products); `vdotq_s32` is not yet stable.
+#[inline(always)]
+fn sdot(acc: &mut int32x4_t, w: int8x16_t, a: int8x16_t) {
+    // SAFETY: only called from `tile`, which runs with `dotprod` enabled and detected;
+    // register-only instruction, no memory access.
+    unsafe {
+        std::arch::asm!(
+            "sdot {acc:v}.4s, {w:v}.16b, {a:v}.16b",
+            acc = inout(vreg) *acc,
+            w = in(vreg) w,
+            a = in(vreg) a,
+            options(pure, nomem, nostack, preserves_flags)
+        );
+    }
+}
+
 #[target_feature(enable = "neon,dotprod")]
 unsafe fn tile<const M: usize>(w: &PackedW4, a: &[i8], sa: &[f32], ca: &[f32], out: &mut [f32]) {
     // SAFETY: see `gemm_w4`.
@@ -74,8 +90,8 @@ unsafe fn tile<const M: usize>(w: &PackedW4, a: &[i8], sa: &[f32], ca: &[f32], o
                         ap.add(4).cast::<i32>(),
                     )));
                     for c in 0..4 {
-                        acc[m][c] = vdotq_s32(acc[m][c], qlo[c], alo);
-                        acc[m][c] = vdotq_s32(acc[m][c], qhi[c], ahi);
+                        sdot(&mut acc[m][c], qlo[c], alo);
+                        sdot(&mut acc[m][c], qhi[c], ahi);
                     }
                 }
             }
