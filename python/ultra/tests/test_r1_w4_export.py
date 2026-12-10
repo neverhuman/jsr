@@ -67,3 +67,31 @@ def test_export_w4_checkpoint_produces_exact_odd_codes_and_strips_arpax(tmp_path
         assert int(arr.min()) >= -15 and int(arr.max()) <= 15
         nz = arr[arr != 0]
         assert np.all((np.abs(nz) % 2) == 1)
+
+
+def test_w4_weight_lsq_exact_esser_gradients():
+    """Verify exact Esser et al. (ICLR 2020) mid-rise LSQ forward and analytical dw/ds gradients."""
+    import math
+
+    from train.qat_w4 import UMAX, w4_codes, w4_weight_lsq
+
+    w = torch.tensor([[0.034, -0.026, 0.25, -0.25]], dtype=torch.float32, requires_grad=True)
+    s = torch.tensor([[0.01]], dtype=torch.float32, requires_grad=True)
+    y = w4_weight_lsq(w, s)
+    q_exp = w4_codes(w.detach(), s.detach())
+    assert torch.equal(y.detach(), q_exp * s.detach())
+
+    g_out = torch.tensor([[1.0, -2.0, 0.5, -0.5]])
+    (y * g_out).sum().backward()
+
+    # Interior (|w| <= 15*s): dw = g_out, ds = (q - w/s) * g_out (zero gain-collapse bias!)
+    # Clipped  (|w| >  15*s): dw = 0,     ds = q * g_out
+    assert torch.allclose(w.grad, torch.tensor([[1.0, -2.0, 0.0, 0.0]]), atol=1e-6)
+    gscale = 1.0 / math.sqrt(w.shape[1] * UMAX)
+    ds_raw = (
+        (q_exp[0, 0] - w.detach()[0, 0] / 0.01) * 1.0
+        + (q_exp[0, 1] - w.detach()[0, 1] / 0.01) * (-2.0)
+        + q_exp[0, 2] * 0.5
+        + q_exp[0, 3] * (-0.5)
+    )
+    assert torch.allclose(s.grad, torch.tensor([[ds_raw * gscale]]), atol=1e-5)

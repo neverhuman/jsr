@@ -42,11 +42,19 @@ def _grad_scale(x: torch.Tensor, scale: float) -> torch.Tensor:
 
 
 def w4_weight_lsq(w: torch.Tensor, step: torch.Tensor) -> torch.Tensor:
-    """w' = q * s with an STE for w and the LSQ gradient (q, scaled) for s."""
+    """w' = q * s with exact Esser et al. (ICLR 2020) mid-rise LSQ gradients.
+
+    Forward: exact odd mid-rise W4 `w' = q * s` (`q in {-15,-13,...,15}`).
+    Backward:
+      - Interior (`|w| <= 15*s`): `dw'/dw = 1` (STE), `dw'/ds = q - w/s` (pure rounding-error
+        gradient in `[-1, +1]`, preventing row-gain collapse to `s -> 0`).
+      - Clipped  (`|w| >  15*s`): `dw'/dw = 0`, `dw'/ds = q` (`+-15`).
+    """
     wf = w.float()
     s = _grad_scale(step.float().clamp(min=EPS), 1.0 / math.sqrt(wf.shape[1] * UMAX))
+    v = (wf / s).clamp(-UMAX, UMAX)
     q = w4_codes(wf.detach(), s.detach())
-    return (wf - wf.detach()) + q * s
+    return s * ((v - v.detach()) + q)
 
 
 class W4Linear(nn.Linear):
