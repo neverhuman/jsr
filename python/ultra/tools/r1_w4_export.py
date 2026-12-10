@@ -156,8 +156,16 @@ def export_w4_checkpoint(
     }
     for asset_key in ("tokens", "bpe", "mel_fbank"):
         name = assets_arch["files"][asset_key]["path"]
-        shutil.copyfile(os.path.join(assets_dir, name), os.path.join(out_dir, name))
-        files[asset_key] = {"path": name, "sha256": sha256_file(os.path.join(out_dir, name))}
+        dst_asset = os.path.join(out_dir, name)
+        if asset_key == "mel_fbank":
+            fb_key = "mel_fbank_ema" if (use_ema and "mel_fbank_ema" in p) else ("mel_fbank" if "mel_fbank" in p else None)
+            if fb_key is not None:
+                p[fb_key].detach().float().cpu().contiguous().numpy().astype("<f4").tofile(dst_asset)
+            else:
+                shutil.copyfile(os.path.join(assets_dir, name), dst_asset)
+        else:
+            shutil.copyfile(os.path.join(assets_dir, name), dst_asset)
+        files[asset_key] = {"path": name, "sha256": sha256_file(dst_asset)}
 
     arch = dict(assets_arch)
     arch["schema"] = SCHEMA
