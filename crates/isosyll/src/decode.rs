@@ -83,7 +83,20 @@ fn load_bundle(root: &Path, live_only: bool, w4_all_rows: bool) -> Result<Arc<Mo
     // W4 layers: release int8 bytes that no routed kernel reads (bit-identical; isosyll
     // engines never use act7). ISOSYLL_W4_KEEP_ORACLE=1 keeps them (RSS A/B control).
     if std::env::var_os("ISOSYLL_W4_KEEP_ORACLE").is_none() {
-        model.slim_w4_oracles(Isa::detect(), w4_all_rows);
+        let freed = model.slim_w4_oracles(Isa::detect(), w4_all_rows);
+        if std::env::var_os("ISOSYLL_DEBUG_MEM").is_some() {
+            let b = model.gemm_weight_bytes();
+            eprintln!(
+                "{}: slim freed {} MB; int8 data {} mm {} | w4 k2 {} mm4 {} | fp32 {} (MB)",
+                root.display(),
+                freed >> 20,
+                b[0] >> 20,
+                b[1] >> 20,
+                b[2] >> 20,
+                b[3] >> 20,
+                b[4] >> 20
+            );
+        }
     }
     // Loading reads each weight file into a buffer and packs it (and slimming frees the
     // int8 codes of W4 layers); glibc keeps those freed pages mapped. Return them.

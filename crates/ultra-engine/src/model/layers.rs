@@ -190,6 +190,25 @@ impl Model {
         freed
     }
 
+    /// Resident GEMM weight bytes: `[int8 data, int8 mm, W4 K2, W4 mm4, fp32]` (diagnostics).
+    pub fn gemm_weight_bytes(&self) -> [usize; 5] {
+        let mut b = [0usize; 5];
+        for (_, _, l) in self.linears_named() {
+            if let Some(q) = &l.q {
+                b[0] += q.data.len();
+                b[1] += q.mm.len();
+            }
+            if let Some(w) = &l.w4 {
+                b[2] += w.data.len();
+                b[3] += w.mm4.len();
+            }
+            if l.has_fp32() {
+                b[4] += 4 * l.f.data.len();
+            }
+        }
+        b
+    }
+
     /// Drop the W4 kernel packings, keeping their int8 oracles (bit-exactness control).
     pub fn drop_w4_kernels(&mut self) {
         for (_, _, l) in self.linears_mut() {
