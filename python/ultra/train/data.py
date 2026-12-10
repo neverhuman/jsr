@@ -587,12 +587,14 @@ class ParquetBatches:
         ex = Example(uid, text, torch.from_numpy(feats), rnnt, ctc)
         if self.anchors is not None:  # H48c MFA anchors, keyed by (id, speed) like the teacher
             ex.anchor = self.anchors.token_anchors(uid, f, rnnt, text)
-        if self.arpax_labels is not None:
-            ex.phones = self.arpax_labels.get_ids(uid)
+        arpax_labels = getattr(self, "arpax_labels", None)
+        if arpax_labels is not None:
+            ex.phones = arpax_labels.get_ids(uid)
         if self.teacher is not None:
             ex.kd = self.teacher.get_checked(uid, f, rnnt, n_mel=feats.shape[0])
-            if self.etm_vocab_nb > 0:
-                ex.etm_kd = self.teacher.get_etm(uid, f, rnnt, self.etm_vocab_nb)
+            etm_vocab_nb = getattr(self, "etm_vocab_nb", 0)
+            if etm_vocab_nb > 0:
+                ex.etm_kd = self.teacher.get_etm(uid, f, rnnt, etm_vocab_nb)
         if getattr(self, "bpe_dropout_p", 0.0) > 0.0:
             self._apply_bpe_dropout(ex, epoch)
         return ex

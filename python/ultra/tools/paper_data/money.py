@@ -309,14 +309,6 @@ def _hero_layout(chosen: dict[str, dict], rec: Records) -> list[str]:
     macros["RampLo"], macros["RampHi"] = f"{lo:g}", f"{hi:g}"
     macros["NotMetered"] = "none"
     macros["ShowFinal"] = int(HERO_SHOW_FINAL)
-    show_prev = "PrevFinal" in chosen and "PrevLiveLm" in chosen
-    macros["ShowPrev"] = int(show_prev)
-    if show_prev:
-        for pk in ("PrevFinal", "PrevLiveLm"):
-            pt = points[pk]
-            pv = chosen[pk].get("energy_idle_subtracted") or chosen[pk].get("watts")
-            macros[pk + "X"] = f"{float(pv):.6f}"
-            macros[pk + "Y"] = f"{pt['wer_clean']:.6f}"
     macros["BarTitle"] = r"Single-core throughput ($\times$ real time, log)"
     off = [k for k in HERO_PLOTTED if points[k]["wer_clean"] > ymax]
     macros["OffScale"] = ", ".join(f"{_tex(chosen[k]['short'])} {fmt(points[k]['wer_clean'], 2)}\\%" for k in off)

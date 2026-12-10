@@ -215,7 +215,7 @@ def convert(
         )
     ):
         raise ConvertError(
-            "checkpoint uses v6 multi-channel/side/SpkFiLM features; "
+            "checkpoint uses side-feature / v6 conditioning (side_mode / side_film_dim / multi-channel / SpkFiLM); "
             "refusing export under ultra.r1-weights/v1 until ultra-engine supports them"
         )
     if os.path.exists(out) and os.listdir(out):
