@@ -44,6 +44,13 @@ holds across ISAs: \CandIsaRuns{} witness decodes on Intel Xeon (AVX2, AVX-512 V
 (NEON) reproduce the Zen~2 transcripts on all \ScalarUtts{} panel utterances, and
 on a later development build a forced scalar backend gives \ScalarDiffs/\ScalarUtts{} differing utterances.
 
+\para{v6.0.0 engine: commit-only final, native W4, memory, and resampler.}
+Release v6.0.0 keeps the signed v4.2.0 INT8 weights unchanged (\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text on x86-64 and Apple silicon) with four runtime upgrades:
+(1)~\emph{Commit-only final}: file-mode final skips the discarded provisional $c=4$ pass, cutting final CPU to \VsixZenFinCpuX$\times$ on paired Zen~2 and process energy to \VsixMacFinEnergyX$\times$ (ub \VsixMacFinEnergyUb) on Apple \mbox{M3 Ultra};
+(2)~\emph{Native W4/mixed}: \texttt{arch.json} (\texttt{int8.w4\_layers}) enables mid-rise 4-bit weights $q=2u-15$ ($u\in\{0,\dots,15\}$), a legal subset of INT8 so \texttt{gemm\_i8} is a bit-exact oracle; AVX2 (\texttt{vpmaddubsw} on raw nibbles), ARM NEON (\texttt{sdot}), and \texttt{i8mm} (\texttt{usmmla}/\texttt{usdot}) match scalar bit for bit (\VsixGtenUtts/\VsixGtenUtts{} across \VsixGtenRuns{} cross-ISA G10 witness runs on glibc, musl, and NEON);
+(3)~\emph{Memory}: slimmed oracles drop unused INT8 copies after load, glibc pins \texttt{M\_MMAP\_THRESHOLD} at 128\,KiB, and macOS final-mode \texttt{transcribe} re-execs once with \texttt{MallocLargeCache=0} (\VsixMacFinBaseRssMb$\to$\VsixMacFinRssMb\,MB final while live keeps \VsixMacLiveEnergyX$\times$ parity);
+(4)~\emph{Kaiser polyphase resampler}: \SampleRateCd/48\,kHz audio uses an integer-clock Kaiser resampler ($\geq\StopbandDb$\,dB stopband) at equal-or-better WER (\VsixResampFinFourFourA$\to$\VsixResampFinFourFourB\% at \SampleRateCd\,kHz final; \VsixResampLiveFourEightA$\to$\VsixResampLiveFourEightB\% at 48\,kHz live; 16\,kHz unchanged).
+
 \para{Optional level normalisation.} An opt-in final-pass RMS normaliser (\texttt{-{}-rms-norm}, off by
 default) changed WER on the unselected C half by \AudioZOneCleanDelta\pp at native level and by
 \AudioZOneTwentyDelta\pp and \AudioZOneThirtyDelta\pp on synthetic $-$20\,dB and $-$30\,dB speech

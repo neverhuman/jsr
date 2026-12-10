@@ -1,4 +1,4 @@
-% Isosyll v4.0.0 — Technical & Architecture Brief (CTOs, VP Engineering & platform architects)
+% Isosyll v6.0.0 — Technical & Architecture Brief (CTOs, VP Engineering & platform architects)
 % Strict 2-page US Letter PDF. Every measured number is a macro from the paper's generated
 % docs/paper/data/metrics.tex; heatmap cell colours come from docs/paper/data/cold_dev.csv.
 \documentclass[letterpaper]{article}
@@ -9,10 +9,10 @@
 
 \renewcommand{\briefrunningtitle}{Technical \& Architecture Brief}
 \hypersetup{
-  pdftitle={Isosyll v4.0.0 — Technical and Architecture Brief},
+  pdftitle={Isosyll v6.0.0 — Technical and Architecture Brief},
   pdfauthor={NEVERHUMAN Research},
   pdfsubject={A bit-exact streaming speech recognizer in one pure-Rust binary},
-  pdfkeywords={Isosyll, Rust, INT8, Conformer, RNN-T, streaming ASR, AVX2, AVX-512 VNNI, NEON}
+  pdfkeywords={Isosyll, Rust, INT8, W4, Conformer, RNN-T, streaming ASR, AVX2, AVX-512 VNNI, NEON}
 }
 
 \begin{document}
@@ -20,25 +20,25 @@
 
 \briefmasthead{Technical \& Architecture Brief \;\textbar\; For CTOs, VP Engineering \& Platform Architects}%
   {A Bit-Exact Streaming Speech Recognizer in One Pure-Rust Binary}%
-  {\texttt{isosyll} \releasever{} is a \textasciitilde 1.6\,MB Rust executable with \textbf{no Python, PyTorch, ONNX Runtime or BLAS} --- a \ColdRcTwoLiveLmModel\,MB INT8 streaming Conformer transducer decoding at \textbf{\ColdRcTwoLiveLmSpeed\x{} real time on one CPU core} with \textbf{byte-identical transcripts} across x86-64 and Apple silicon.}
+  {\texttt{isosyll} \releasever{} is a pure-Rust binary with \textbf{no Python, PyTorch, ONNX or BLAS} --- shipping a \textbf{commit-only final pass} (\VsixMacFinEnergyX\x{} Apple \mbox{M3 Ultra} energy, \VsixZenFinCpuX\x{} Zen~2 CPU), \textbf{native W4/mixed kernels}, and a \textbf{Kaiser resampler} on unchanged \ColdHeadModel\,MB INT8 weights (\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text).}
 
 % ---- 4-Column Engineering KPI Strip -----------------------------------------
 \noindent
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{emerald}{\ColdRcTwoLiveLmSpeed\x{} \textbar{} \ColdRcTwoLiveLmWer\%}{Streaming Live (160\,ms, +LM)}{\ColdRcTwoLiveLmCorePct\% of one Zen~2 core; \ColdRcTwoLiveLmRss\,MB peak RSS; \ColdRcTwoLiveLmWatts\,J idle-subtracted core energy/s.}
+  \kpicard{emerald}{\ColdLiveSpeed\x{} \textbar{} \ColdLiveWer\%}{Streaming Live (160\,ms, +LM)}{\ColdHeadCorePct\% of one Zen~2 core; \ColdLiveRss\,MB RSS; \ColdLiveWatts\,J core/s; \VsixMacLiveEnergyX\x{} energy parity on Apple \mbox{M3 Ultra}.}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{navy}{\VsSpeedXOne\x{} \textbar{} \VsEnergyPctOne\%}{Paired Edge vs.\ Zipformer}{Same pinned core, same interleaved blocks: \VsSpeedXOne\x{} throughput at \VsEnergyPctOne\% core energy and \VsRssPctOne\% RSS.}
+  \kpicard{navy}{\VsixMacFinEnergyX\x{} \textbar{} \ColdHeadWer\%}{v6.0.0 Commit-Only Final}{Apple \mbox{M3 Ultra} OS energy \VsixMacFinEnergyX\x{} (\VsixMacFinRssMb{} vs.\ \VsixMacFinBaseRssMb\,MB); Zen~2 CPU \VsixZenFinCpuX\x; \FinFullClean\% full-DEV clean.}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{teal}{\ScalarUtts{} / \ScalarUtts}{Byte-Identical Transcripts}{Matches signed reference decoders on x86-64 and Apple silicon (NEON); forced scalar: \ScalarDiffs/\ScalarUtts{} diffs.}
+  \kpicard{teal}{\VsixGtenUtts{} / \VsixGtenUtts}{Cross-ISA Parity (INT8 + W4)}{Bit-identical across x86-64 glibc, musl, and Apple NEON (\VsixGtenRuns{} G10 runs + \CandIsaRuns{} witness decodes); scalar \ScalarDiffs/\ScalarUtts.}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{blue}{\textasciitilde 1.6\,MB}{One Pure-Rust Binary}{\ColdRcTwoLiveLmModel\,MB INT8 safetensors + compact LMs; AVX2, AVX-512 VNNI, NEON \& scalar kernels.}
+  \kpicard{blue}{INT8 + W4}{Pure-Rust Engine}{AVX2 (\texttt{vpmaddubsw}), AVX-512 VNNI, NEON (\texttt{sdot}/\texttt{usmmla}), scalar; Kaiser resampler (44.1/48\,kHz).}
 \end{minipage}
 
 \vspace{4.5pt}
@@ -47,35 +47,35 @@
 \begin{tcolorbox}[enhanced,colback=white,colframe=hair,boxrule=0.5pt,arc=2.5pt,
   left=6pt,right=6pt,top=5.5pt,bottom=4.5pt,before skip=0pt,after skip=0pt]
   \centering
-  \briefherographic{0.88\linewidth}{4.12in}\par
+  \briefherographic{0.85\linewidth}{3.75in}\par
   \vspace{2.5pt}
   \raggedright
-  \noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}\textbf{\color{ink}Engineering scope:} 730-utterance LibriSpeech DEV panel (\ColdAudioMinutes\,min), one pinned AMD Zen~2 core, median of three cold runs (model load included). Paired Zipformer INT8 ratios are medians of within-block ratios. Unselected DEV C-half (\CandCUtts{} utt.): live trails Zipformer by \CandLiveLmCDelta\,pp [\CandLiveLmCLo, \CandLiveLmCHi]. Optional utterance-end commit pass on the same \ColdRcTwoLiveLmModel\,MB weights: \ColdRcTwoFinalWer\% panel WER at \ColdRcTwoFinalSpeed\x{} (\VsDeltaTwo\,pp vs.\ Zipformer, bounds \VsLoTwo{} to \VsHiTwo).}
+  \noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}\textbf{\color{ink}Engineering scope:} 730-utterance LibriSpeech DEV panel (\ColdAudioMinutes\,min), one pinned AMD Zen~2 core, median of cold runs (model load included). Paired Zipformer INT8 ratios are medians of within-block ratios. Unselected DEV C-half (\LookCUtts{} utt.): live is \LookLiveCZipDelta\,pp [\LookLiveCZipLo, \LookLiveCZipHi] vs.\ Zipformer (not significant); final beats Zipformer by \FinCZipDelta\,pp [\FinCZipLo, \FinCZipHi].}
 \end{tcolorbox}
 
-\vspace{4.5pt}
+\vspace{4pt}
 
 % ---- Technical Deep Dive (Page 1 Bottom) ------------------------------------
 \noindent
 \begin{minipage}[t]{0.486\textwidth}
   \vspace{0pt}
-  \colheading{Streaming Conformer \& Per-Row Centred INT8}
-  {\fontsize{8.0}{10.0}\selectfont
-  Dense 16-block Conformer RNN-T ($d{=}384$, 6 heads $\times$ 64 with RoPE, causal depthwise conv $k{=}15$, 2-token stateless predictor, 500 BPE) streaming 160\,ms chunks (4 frames, 128-frame left context, zero right context) with a compact live LM; an optional 640\,ms beam-16 + 5-gram LODR commit pass reuses the exact same weights at utterance ends.
+  \colheading{Streaming Conformer, Centred INT8 \& Native W4}
+  {\fontsize{7.9}{9.8}\selectfont
+  Dense 16-block Conformer RNN-T ($d{=}384$, 6 heads $\times$ 64 with RoPE, causal depthwise conv $k{=}15$, 2-token stateless predictor, 500 BPE). Live streams 160\,ms chunks (128-frame left context, zero right context, beam 12 + compact M5 LM); file-mode final runs a commit-only 1280\,ms pass (M5/LODR beam 16$\to$48 + content-word rerank) on a second \ColdHeadModel\,MB INT8 artifact.
 
   \vspace{2pt}
-  Weights quantise per channel ($s_w=\max|w|/127$); activations quantise per frame row around $c=\tfrac12(x_{\max}+x_{\min})$ with $s_a=(x_{\max}-x_{\min})/254$ and round-half-even. Output recovers exactly as $y = s_a s_w\sum x_q w_q + c\,\bar w + b$ ($\bar w$ precomputed). Since $|x_q|,|w_q|\le 127$, AVX2 \texttt{vpmaddubsw} sums stay $\le 32{,}258 < 2^{15}$ (zero saturation), giving bit-exact int32 accumulation and batch invariance (verified batch sizes 1--32).
+  Per-row centred INT8 ($y = s_a s_w\sum x_q w_q + c\,\bar w + b$, $|x_q|,|w_q|\le 127$) keeps AVX2 \texttt{vpmaddubsw} sums $\le 32{,}258 < 2^{15}$ (zero saturation). Release \releasever{} adds opt-in mid-rise 4-bit weights $q=2u-15$ via \texttt{int8.w4\_layers}: every W4 code is an odd INT8 value, so \texttt{gemm\_i8} is a bit-exact oracle for AVX2 raw-nibble and NEON/\texttt{i8mm} kernels.
   }
 \end{minipage}\hfill
 \begin{minipage}[t]{0.486\textwidth}
   \vspace{0pt}
-  \colheading{Reproducible by Construction, Not by Tolerance}
-  {\fontsize{8.0}{10.0}\selectfont
-  \begin{itemize}[leftmargin=1.12em,itemsep=1.4pt,topsep=1pt]
-    \item \textbf{Four exact kernels:} x86 AVX2 (\texttt{vpmaddubsw}), AVX-512 VNNI, ARM NEON (\texttt{sdot}/\texttt{smmla}) and a portable scalar reference; forcing scalar gives \ScalarDiffs/\ScalarUtts{} differing live transcripts.
-    \item \textbf{0-ULP portable front end:} 80-band 100\,Hz log-mel uses Cody--Waite reduction and polynomial $\sin$/$\cos$/$\log$ in unfused IEEE double arithmetic so platform \texttt{libm} differences cannot flip quantisation ties.
-    \item \textbf{Cross-ISA parity:} \CandIsaRuns{} witness decodes on Intel AVX2, AVX-512 VNNI and Apple M3 NEON reproduce Zen~2 transcripts on all \ScalarUtts{} panel utterances; \releasever{} matches reference decoders \ScalarUtts/\ScalarUtts{} on Linux x86-64 and Apple silicon.
-    \item \textbf{Integrity:} safetensors weights verified by SHA-256 at load.
+  \colheading{v6.0.0 Runtime, Memory \& Reproducibility}
+  {\fontsize{7.9}{9.8}\selectfont
+  \begin{itemize}[leftmargin=1.12em,itemsep=1.3pt,topsep=1pt]
+    \item \textbf{Commit-only final pass:} drops the discarded $c{=}4$ pass in file mode, cutting Apple \mbox{M3 Ultra} OS process energy to \VsixMacFinEnergyX\x{} (ub \VsixMacFinEnergyUb) and Zen~2 CPU to \VsixZenFinCpuX\x{} with \VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text.
+    \item \textbf{Lower memory:} slimmed oracles release unused INT8 copies; glibc pins \texttt{M\_MMAP\_THRESHOLD} at 128\,KiB; macOS final-mode \texttt{MallocLargeCache=0} cuts footprint \VsixMacFinBaseRssMb$\to$\VsixMacFinRssMb\,MB while live stays at \VsixMacLiveEnergyX\x{} parity.
+    \item \textbf{Exact front end \& resampler:} 0-ULP portable IEEE double log-mel; new Kaiser polyphase resampler for 44.1/48\,kHz (\VsixResampLiveFourEightA$\to$\VsixResampLiveFourEightB\% 48\,kHz live WER).
+    \item \textbf{Cross-ISA parity:} \VsixGtenRuns{} G10 INT8/W4 runs (glibc, musl, NEON) + \CandIsaRuns{} witness runs match \VsixGtenUtts/\VsixGtenUtts.
   \end{itemize}
   }
 \end{minipage}
@@ -86,16 +86,17 @@
 
 \briefsection{01}{Full Measured Comparison (730-Utterance DEV Panel, Directional Heat Map)}
 
-\noindent{\sffamily\fontsize{6.75}{8.3}\selectfont\color{sub}One Rust scorer and normaliser for every system; WER pools edits over all 730 utterances (\ColdAudioMinutes\,min; 400 dev-clean, 330 dev-other, every DEV speaker). Speed: median of 3 cold runs, 1 thread pinned to 1 physical Zen~2 core, model load included. \textbf{\color{ink}Heat map:} \hmlegend{} emerald = best in column, coral = worst (log-scaled for speed, core \%, RAM, model and energy).}
+\noindent{\sffamily\fontsize{6.7}{8.2}\selectfont\color{sub}One Rust scorer and normaliser for every system; WER pools edits over all 730 utterances (\ColdAudioMinutes\,min; 400 dev-clean, 330 dev-other). Speed: median of cold runs, 1 thread pinned to 1 physical Zen~2 core, model load included. \textbf{\color{ink}Heat map:} \hmlegend{} emerald = best in column, coral = worst (log-scaled for speed, core \%, RAM, model and energy).}
 
-\vspace{2.5pt}
+\vspace{2pt}
 \noindent
-{\fontsize{7.1}{8.9}\selectfont\setlength{\tabcolsep}{2.8pt}\renewcommand{\arraystretch}{1.18}%
+{\fontsize{7.0}{8.6}\selectfont\setlength{\tabcolsep}{2.7pt}\renewcommand{\arraystretch}{1.13}%
 \begin{tabularx}{\textwidth}{@{}Y R{1.40cm} R{1.22cm} R{1.10cm} R{1.10cm} R{1.15cm} R{1.40cm} R{1.28cm} R{1.52cm}@{}}
 \toprule
 \thd{Recognizer (class)} & \thd{Speed $\uparrow$} & \thd{Core $\downarrow$} & \thd{Clean $\downarrow$} & \thd{Other $\downarrow$} & \thd{Pooled $\downarrow$} & \thd{Peak RSS $\downarrow$} & \thd{Model $\downarrow$} & \thd{Core J/s$^\ast$ $\downarrow$} \\
 \midrule
-\textbf{Isosyll} (streaming, 160\,ms) & \hmcell{\HmSpeedIsoLive}{\textbf{\ColdRcTwoLiveLmSpeed\x}} & \hmcell{\HmCoreIsoLive}{\textbf{\ColdRcTwoLiveLmCorePct\%}} & \hmcell{\HmCleanIsoLive}{\ColdRcTwoLiveLmWerClean\%} & \hmcell{\HmOtherIsoLive}{\ColdRcTwoLiveLmWerOther\%} & \hmcell{\HmWerIsoLive}{\textbf{\ColdRcTwoLiveLmWer\%}} & \hmcell{\HmRssIsoLive}{\textbf{\ColdRcTwoLiveLmRss\,MB}} & \hmcell{\HmModelIsoLive}{\ColdRcTwoLiveLmModel\,MB} & \hmcell{\HmEnergyIsoLive}{\textbf{\ColdRcTwoLiveLmEnergyRseven}} \\
+\textbf{Isosyll live} (streaming, 160\,ms) & \hmcell{\HmSpeedIsoLive}{\textbf{\ColdLiveSpeed\x}} & \hmcell{\HmCoreIsoLive}{\textbf{\ColdHeadCorePct\%}} & \hmcell{\HmCleanIsoLive}{\ColdLiveWerClean\%} & \hmcell{\HmOtherIsoLive}{\ColdLiveWerOther\%} & \hmcell{\HmWerIsoLive}{\textbf{\ColdLiveWer\%}} & \hmcell{\HmRssIsoLive}{\textbf{\ColdLiveRss\,MB}} & \hmcell{\HmModelIsoLive}{\ColdHeadModel\,MB} & \hmcell{\HmEnergyIsoLive}{\textbf{\ColdLiveWatts}} \\
+\textbf{Isosyll final} (utterance-end) & \hmcell{\HmSpeedIsoFinal}{\textbf{\ColdHeadSpeed\x}} & \hmcell{\HmCoreIsoFinal}{\textbf{\ColdFinalCorePct\%}} & \hmcell{\HmCleanIsoFinal}{\textbf{\FinPanelClean\%}} & \hmcell{\HmOtherIsoFinal}{\textbf{\ColdHeadWerOther\%}} & \hmcell{\HmWerIsoFinal}{\textbf{\ColdHeadWer\%}} & \hmcell{\HmRssIsoFinal}{\ColdHeadRss\,MB} & \hmcell{\HmModelIsoFinal}{\ColdHeadModel\,MB} & \hmcell{\HmEnergyIsoFinal}{\textbf{\ColdHeadWatts}} \\
 Zipformer INT8 (streaming) & \hmcell{\HmSpeedZip}{\ColdZipRsixSpeed\x} & \hmcell{\HmCoreZip}{\ColdZipRsixCorePct\%} & \hmcell{\HmCleanZip}{\ColdZipRsixWerClean\%} & \hmcell{\HmOtherZip}{\ColdZipRsixWerOther\%} & \hmcell{\HmWerZip}{\ColdZipRsixWer\%} & \hmcell{\HmRssZip}{\ColdZipRsixRss\,MB} & \hmcell{\HmModelZip}{\ColdZipRsixModel\,MB} & \hmcell{\HmEnergyZip}{\ColdZipRsixEnergyRseven} \\
 Moonshine Tiny (streaming) & \hmcell{\HmSpeedMoonTiny}{\rone{\ColdMoonTinySpeed}\x} & \hmcell{\HmCoreMoonTiny}{\ColdMoonTinyCorePct\%} & \hmcell{\HmCleanMoonTiny}{\ColdMoonTinyWerClean\%} & \hmcell{\HmOtherMoonTiny}{\ColdMoonTinyWerOther\%} & \hmcell{\HmWerMoonTiny}{\ColdMoonTinyWer\%} & \hmcell{\HmRssMoonTiny}{\ColdMoonTinyRss\,MB} & \hmcell{\HmModelMoonTiny}{\ColdMoonTinyModel\,MB} & \hmcell{\HmEnergyMoonTiny}{\ColdMoonTinyEnergyRseven} \\
 Vosk Small (streaming) & \hmcell{\HmSpeedVoskSmall}{\rone{\ColdVoskSmallSpeed}\x} & \hmcell{\HmCoreVoskSmall}{\ColdVoskSmallCorePct\%} & \hmcell{\HmCleanVoskSmall}{\ColdVoskSmallWerClean\%} & \hmcell{\HmOtherVoskSmall}{\ColdVoskSmallWerOther\%} & \hmcell{\HmWerVoskSmall}{\ColdVoskSmallWer\%} & \hmcell{\HmRssVoskSmall}{\ColdVoskSmallRss\,MB} & \hmcell{\HmModelVoskSmall}{\ColdVoskSmallModel\,MB} & \hmcell{\HmEnergyVoskSmall}{\ColdVoskSmallEnergyRseven} \\
@@ -106,70 +107,69 @@ Whisper.cpp Tiny\S{} (streaming) & \hmcell{\HmSpeedWhisperTiny}{\rone{\ColdWhisp
 Whisper.cpp Base\S{} (streaming) & \hmcell{\HmSpeedWhisperBase}{\rone{\ColdWhisperCppBaseSpeed}\x} & \hmcell{\HmCoreWhisperBase}{\ColdWhisperCppBaseCorePct\%} & \hmcell{\HmCleanWhisperBase}{\ColdWhisperCppBaseWerClean\%} & \hmcell{\HmOtherWhisperBase}{\ColdWhisperCppBaseWerOther\%} & \hmcell{\HmWerWhisperBase}{\ColdWhisperCppBaseWer\%} & \hmcell{\HmRssWhisperBase}{\ColdWhisperCppBaseRss\,MB} & \hmcell{\HmModelWhisperBase}{\ColdWhisperCppBaseModel\,MB} & \hmcell{\HmEnergyWhisperBase}{\ColdWhisperCppBaseEnergyRseven} \\
 \bottomrule
 \end{tabularx}}
-\vspace{3pt}
-\noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}$^\ast$\,R7 matched campaign: idle-subtracted core J per audio-second, \RsevenClips-clip subset, median of \RsevenCleanMin--\RsevenCleanMax{} core-clean blocks (not wall power); the \VsEnergyPctOne\% ratio is the paired R6 full-panel run. \S\,Speed timed on a 73-utterance subset; WER on all 730. ``Core'' is CPU-seconds per audio-second. Optional commit pass on the same \ColdRcTwoLiveLmModel\,MB weights: \ColdRcTwoFinalSpeed\x{} RT, \ColdRcTwoFinalWer\% WER (\ColdRcTwoFinalWerClean/\ColdRcTwoFinalWerOther), \ColdRcTwoFinalRss\,MB RSS, \ColdRcTwoFinalWatts\,J/s.}
+\vspace{2.5pt}
+\noindent{\sffamily\fontsize{6.1}{7.5}\selectfont\color{sub}$^\ast$\,R7 matched campaign: idle-subtracted core J per audio-second, \RsevenClips-clip subset, median of \RsevenCleanMin--\RsevenCleanMax{} core-clean blocks (not wall power); Isosyll rows from paired full-panel blocks under the same protocol. \S\,Speed timed on 73 clips; WER on all 730. Paired \releasever{} vs.\ v5.2.0: Apple \mbox{M3 Ultra} OS energy \VsixMacFinEnergyX\x{} final (\VsixMacFinRssMb{} vs.\ \VsixMacFinBaseRssMb\,MB), \VsixMacLiveEnergyX\x{} live; Zen~2 CPU \VsixZenFinCpuX\x{} final, \VsixZenLiveCpuX\x{} live.}
 
-\vspace{4.5pt}
+\vspace{3.5pt}
 
 % ---- Page 2 Two-Column Technical Split --------------------------------------
 \noindent
 \begin{minipage}[t]{0.486\textwidth}
   \vspace{0pt}
   \briefsection{02}{Benchmark Method \& Paired Statistics}
-  {\fontsize{7.8}{9.8}\selectfont
-  \textbf{Single core, quiet host.} One process, one inference thread pinned to one physical AMD Zen~2 core alone on its 4-core L3 complex; host timers and CI paused. Throughput is the median of three cold runs (audio-s / CPU-s), alongside full process-tree peak RSS.
+  {\fontsize{7.7}{9.5}\selectfont
+  \textbf{Single core, quiet host.} One process, one inference thread pinned to one physical AMD Zen~2 core alone on its 4-core L3 complex. Throughput is median audio-s / CPU-s, alongside process-tree peak RSS.
 
-  \vspace{2.5pt}
-  \textbf{Paired, interleaved blocks.} Isosyll and Zipformer INT8 --- the strongest open streaming comparator near this cost and our pseudo-label teacher --- ran in the same interleaved blocks on the same core. Speed (\VsSpeedXOne\x), core-energy (\VsEnergyPctOne\%) and memory (\VsRssPctOne\%) ratios are medians of within-block ratios; WER differences (\VsDeltaOne\,pp panel, bounds \VsLoOne{} to \VsHiOne) use a paired speaker-cluster bootstrap.
+  \vspace{2pt}
+  \textbf{Paired, interleaved blocks.} Isosyll and Zipformer INT8 ran in the same counterbalanced blocks on the same core: live delivers \VsSpeedXOne\x{} throughput at \VsEnergyPctOne\% core energy (\VsDeltaOne\,pp panel WER, bounds \VsLoOne{} to \VsHiOne); final reaches \ColdHeadWer\% WER (\FinFullClean\% full-DEV clean, \VsDeltaTwo\,pp vs.\ Zipformer).
 
-  \vspace{2.5pt}
-  \textbf{Selection honesty.} Because the 730-utterance panel overlaps the DEV selection half, we report the unselected C half (\CandCUtts{} utt.): live Isosyll trails Zipformer there by \textbf{\CandLiveLmCDelta\,pp} (bounds \CandLiveLmCLo{} to \CandLiveLmCHi). Isosyll \releasever{} missed its registered full-DEV edit gates and ships by owner decision.
+  \vspace{2pt}
+  \textbf{Selection honesty.} On the unselected C half (\LookCUtts{} utt.), live is \textbf{\LookLiveCZipDelta\,pp} [\LookLiveCZipLo, \LookLiveCZipHi] vs.\ Zipformer (not significant) and final is \textbf{\FinCZipDelta\,pp} [\FinCZipLo, \FinCZipHi] (lower WER). Final meets its registered edit gates; live shipped by owner decision.
   }
 
-  \vspace{3.5pt}
-  \briefsection{03}{Deployment, Footprint \& Hardware Power Context}
-  {\fontsize{7.7}{9.7}\selectfont\raggedright
-  \begin{itemize}[leftmargin=1.12em,itemsep=1.6pt,topsep=1.5pt]
-    \item \textbf{One binary, three targets:} \tcli{isosyll} (\textasciitilde 1.6\,MB, pure Rust) for Linux x86-64 (glibc primary + static musl fallback), Linux arm64 and Apple-silicon macOS.
-    \item \textbf{Model bundle:} \ColdRcTwoLiveLmModel\,MB INT8 safetensors plus live/commit n-gram LMs (\textasciitilde 207\,MB total download); \ColdRcTwoLiveLmRss\,MB peak RSS for live streaming.
-    \item \textbf{Signed supply chain:} \tcli{SHA256SUMS} signed with the project SSH key; the installer verifies both signature and checksums before installing.
+  \vspace{3pt}
+  \briefsection{03}{Deployment, Supply Chain \& Power Context}
+  {\fontsize{7.6}{9.4}\selectfont\raggedright
+  \begin{itemize}[leftmargin=1.12em,itemsep=1.4pt,topsep=1.2pt]
+    \item \textbf{One binary, three targets:} \tcli{isosyll} (pure Rust) for Linux x86-64 (glibc + static musl), Linux arm64 and Apple-silicon macOS.
+    \item \textbf{Complete signed assets:} \ColdHeadModel\,MB INT8 safetensors per mode + compact LMs, SBOM, installer, and SSH-signed \tcli{SHA256SUMS.sig} verified before install.
   \end{itemize}
   }
 
-  \vspace{2.5pt}
-  \begin{execbox}[emerald]{CPU vs.\ GPU Hardware Power Context (External Vendor Specs)}
-    All 12 comparators in Figure~1 ran on \textbf{one CPU core}; every joule figure in this brief is CPU-core energy from that setup. In production, 0.6B-class models such as Nemotron and Parakeet are often hosted on GPUs; published board TDPs run from 70\,W (NVIDIA T4) to 250\,W (NVIDIA A100 PCIe). Those are vendor datasheet figures, not measured here, and are not comparable to the CPU-core numbers above.
+  \vspace{2pt}
+  \begin{execbox}[emerald]{CPU vs.\ GPU Power Context (External Vendor Specs)}
+    All 12 comparators in Figure~1 ran on \textbf{one CPU core}. Published GPU board TDPs (70\,W T4 to 250\,W A100 PCIe) are vendor datasheet specs, not measured here and not comparable to CPU-core joules or Apple \mbox{M3 Ultra} OS process energy.
   \end{execbox}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.486\textwidth}
   \vspace{0pt}
   \briefsection{04}{5-Minute Technical Proof}
   \begin{codecard}{Install, Transcribe, Verify (No Python, No GPU)}
-{\color{codecomment}\# 1. Install the signed release (verifies SHA256SUMS):}\\
+{\color{codecomment}\# 1. Install signed v6.0.0 release (verifies SHA256SUMS):}\\
 curl -fsSL https://github.com/neverhuman/jsr/releases/\textbackslash\\
 \hspace*{1.2em}latest/download/install.sh | sh\\[2.5pt]
-{\color{codecomment}\# 2. Stream live or transcribe a recording on one CPU core:}\\
-isosyll transcribe --mode live meeting.wav\\
-isosyll transcribe meeting.wav\\[2.5pt]
+{\color{codecomment}\# 2. Commit-only final or 160 ms live on one CPU core:}\\
+isosyll transcribe meeting.wav\\
+isosyll transcribe --mode live meeting.wav\\[2.5pt]
 {\color{codecomment}\# Receipts behind every number in this brief:}\\
 {\color{codecomment}\#   docs/paper/data/metrics.tex, cold\_dev.csv}\\
-{\color{codecomment}\#   live  \ColdRcTwoLiveLmSpeed x RT | \ColdRcTwoLiveLmWer\% WER | \ColdRcTwoLiveLmRss\ MB | \ColdRcTwoLiveLmWatts\ J/s}
+{\color{codecomment}\#   live  \ColdLiveSpeed x RT | \ColdLiveWer\% WER | \ColdLiveRss\ MB | \ColdLiveWatts\ J/s}\\
+{\color{codecomment}\#   final \ColdHeadSpeed x RT | \ColdHeadWer\% WER | \ColdHeadRss\ MB | \ColdHeadWatts\ J/s}
   \end{codecard}
 
-  \vspace{3pt}
+  \vspace{2.5pt}
   \begin{govbox}{Hard Technical Limits \& Open Frontier}
-    \begin{itemize}[leftmargin=1.1em,itemsep=1.7pt,topsep=1.5pt]
-      \item \textbf{Exploratory, DEV only:} Isosyll \releasever{} missed its pre-registered accuracy gates and ships by owner decision. No test-set results are claimed; LibriSpeech test sets were read before the benchmark freeze.
+    \begin{itemize}[leftmargin=1.1em,itemsep=1.5pt,topsep=1.5pt]
+      \item \textbf{Unchanged weights in \releasever{}:} v6 ships the new engine on the signed v4.2.0 INT8 bundle; H303 W4/depth-grown model candidates await reranker refit, full DEV, and sealed-test gating.
+      \item \textbf{Exploratory, DEV only:} Final meets its registered edit gates; live ships by owner decision. No test-set results are claimed (test sets were read before the freeze).
       \item \textbf{In-domain read English:} LibriSpeech DEV is in-domain for both Isosyll and Zipformer; conversational, accented or noisy speech may rank differently.
-      \item \textbf{Live accuracy gap:} \CandLiveLmCDelta\,pp behind Zipformer on the unselected half. Error analysis points to acoustic discrimination of common words on hard audio; the next lever is fresh audio and capacity.
-      \item \textbf{Optional commit-pass cost:} enabling the utterance-end commit pass reaches \ColdRcTwoFinalWer\% WER (\ColdRcTwoFinalSpeed\x) at \VsEnergyPctTwo\% of Zipformer's core energy and \ColdRcTwoFinalRss\,MB RSS.
-      \item \textbf{Scope of claims:} Measured energy is CPU-core RAPL only (no wall power); GPU TDP numbers are published specs, not benchmark runs; no latency figures are claimed in this brief.
+      \item \textbf{Separate energy meters:} Zen~2 core-MSR J/s and Apple \mbox{M3 Ultra} \texttt{proc\_pid\_rusage} estimates are reported separately; neither is wall power; no latency figures are claimed.
     \end{itemize}
   \end{govbox}
 \end{minipage}
 
 \brieffooterstrip{Inspect the Engine, Reproduce the Numbers, or Benchmark It on Your Hardware}%
-  {\textbf{Key links:} CEO Executive Brief (\texttt{docs/briefs/isosyll-v4-ceo-brief.pdf}) \;\textbar\; Full Paper (\texttt{docs/paper/paper.pdf}) \;\textbar\; Measurement Data (\texttt{docs/paper/data/}) \;\textbar\; Release Records (\texttt{docs/ultra/releases/}) \;\textbar\; Install Guide (\texttt{docs/install.md})}%
+  {\textbf{Key links:} CEO Executive Brief (\texttt{docs/briefs/isosyll-v4-ceo-brief.pdf}) \;\textbar\; Full Paper (\texttt{docs/paper/paper.pdf}) \;\textbar\; Release Record (\texttt{docs/ultra/releases/v6.0.0.md}) \;\textbar\; Measurement Data (\texttt{docs/paper/data/})}%
   {https://github.com/neverhuman/jsr}
 
 \end{document}

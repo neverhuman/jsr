@@ -1,4 +1,5 @@
-"""Unit tests for v6.0.0 R12 x86 + Apple M3 Ultra 8-block receipt ingestion (`v60_rows.py`)."""
+"""Tests for v6.0.0 receipt ingestion (`tools.paper_data.v60_rows`)."""
+
 from __future__ import annotations
 
 import json
@@ -6,127 +7,115 @@ from pathlib import Path
 
 import pytest
 
-from tools.paper_data.common import PaperDataError
+from tools.paper_data.common import DATA, REPO, PaperDataError
 from tools.paper_data.records import Records
-from tools.paper_data.v60_rows import add_cost60, anchors, mac_summary, rows
+from tools.paper_data.v60_rows import (
+    add_cost60,
+    mac_live_shipped_summary,
+    mac_summary,
+    rows,
+    zen2_paired_summary,
+)
 
 
-def _write_arm(root: Path, block: str, arm: str, cpu: float, j: float, rss: int, clean: bool = True) -> None:
-    p = root / "docs/paper/data/raw/release_v60/timing_interleaved" / block / f"{arm}.json"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    doc = {
-        "schema": "jsr.energy-bench/v1",
-        "host": {"cpu": "AMD Ryzen Threadripper PRO 3995WX", "pinned_core": "CPU 16"},
-        "cpu_s_per_audio_s": cpu,
-        "joules_per_audio_s": j,
-        "clean_repetitions": {"core": 1 if clean else 0},
-        "flags": [] if clean else ["core_unclean"],
+def _write_json(path: Path, obj: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj), encoding="utf-8")
+
+
+def _bench_rec(cpu_s: float, j_s: float, rss: int, *, clean: int = 1, core: str = "CPU 54") -> dict:
+    return {
+        "host": {"cpu": "AMD Ryzen Threadripper PRO 3995WX", "pinned_core": core},
+        "cpu_s_per_audio_s": cpu_s,
+        "joules_per_audio_s": j_s,
+        "clean_repetitions": {"core": clean},
+        "flags": [],
         "reps": [
             {
-                "wall_seconds": cpu * 5259.5599375,
+                "wall_seconds": cpu_s * 5259.5599375,
                 "peak_rss_bytes": rss,
-                "core": {"joules_per_cpu_s": j / cpu},
+                "core": {"joules_per_cpu_s": j_s / cpu_s},
             }
         ],
     }
-    p.write_text(json.dumps(doc), encoding="utf-8")
 
 
-def _write_wer(root: Path, fname: str, pooled: float, clean: float, other: float) -> None:
-    p = root / "docs/paper/data/raw/versus/v600" / fname
-    p.parent.mkdir(parents=True, exist_ok=True)
-    doc = {
+def _score_rec(clean_wer: float, other_wer: float) -> dict:
+    pooled = (clean_wer * 27632 + other_wer * 24564) / (27632 + 24564)
+    return {
         "system_b": {
             "utterances": 730,
             "pooled_wer": pooled,
             "datasets": {
-                "dev-clean": {"wer": clean},
-                "dev-other": {"wer": other},
+                "dev-clean": {"wer": clean_wer},
+                "dev-other": {"wer": other_wer},
             },
         }
     }
-    p.write_text(json.dumps(doc), encoding="utf-8")
 
 
-def _seed_r12_x86(root: Path, *, n_blocks: int = 8, anchor_live_b1: float = 0.330) -> None:
-    for bi in range(n_blocks):
-        b = f"block{bi + 1}"
-        _write_arm(root, b, "anchor730-live", 0.032, anchor_live_b1 if bi == 0 else 0.331, 115_000_000)
-        _write_arm(root, b, "anchor730-zip", 0.071, 0.578, 155_000_000)
-        _write_arm(root, b, "v52-final-730", 0.068, 0.720, 414_000_000)
-        _write_arm(root, b, "v60eng-final-730", 0.038, 0.405, 397_000_000)
-        _write_arm(root, b, "v60s20-final-730", 0.039, 0.410, 405_000_000)
-        _write_arm(root, b, "v60s20i8-final-730", 0.040, 0.420, 407_000_000)
-        _write_arm(root, b, "v52-live-730", 0.032, 0.331, 309_000_000)
-        _write_arm(root, b, "v60eng-live-730", 0.031, 0.320, 305_000_000)
-        _write_arm(root, b, "v60w4-live-730", 0.020, 0.210, 298_000_000)
-    _write_wer(root, "zip-vs-v60-final.panel730.score.json", 0.0415, 0.0272, 0.0619)
-    _write_wer(root, "zip-vs-v60-final-i8.panel730.score.json", 0.0414, 0.0262, 0.0631)
-    _write_wer(root, "zip-vs-v60-live.panel730.score.json", 0.0488, 0.0290, 0.0760)
+def test_v60_rows_ingests_shipped_r12_arms_and_rejects_anchor_void(tmp_path: Path):
+    root = tmp_path / "repo"
+    # Shipped v6.0.0 arms reuse verified 730/730 byte-identical v4.2.0 / v4.1.0 paired WER files
+    _write_json(root / DATA / "raw/versus/v420/zip-vs-v42-final.panel730.score.json", _score_rec(0.0263, 0.0654))
+    _write_json(root / DATA / "raw/versus/v410/zip-vs-v41-live.panel730.score.json", _score_rec(0.0308, 0.0750))
 
-
-def _seed_mac_8block(root: Path) -> None:
-    p = root / "docs/paper/data/raw/release_v60/mac_m3ultra/receipts.jsonl"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    lines = []
+    tdir = root / DATA / "raw/release_v60/timing_interleaved"
     for b in range(1, 9):
-        for arm, cpu, mj, rss, sha in (
-            ("v52-final", 0.040, 260.0, 658.0, "aaa"),
-            ("v60eng-final", 0.023, 150.0, 454.0, "aaa"),
-            ("v60s20ffn-final", 0.029, 188.0, 505.0, "bbb"),
-            ("v60s20i8-final", 0.030, 195.0, 520.0, "ccc"),
-            ("v52-live", 0.018, 120.0, 350.0, "ddd"),
-            ("v60eng-live", 0.018, 118.0, 340.0, "ddd"),
-            ("v60w4-live", 0.017, 114.0, 320.0, "eee"),
-        ):
-            lines.append(
-                json.dumps(
-                    {
-                        "block": b,
-                        "arm": arm,
-                        "wall_s": cpu * 5259.56,
-                        "audio_s": 5259.56,
-                        "cpu_mach_per_audio_s": cpu,
-                        "energy_mJ_per_audio_s": mj,
-                        "max_phys_footprint_MB": rss,
-                        "transcripts_sha256": sha,
-                    }
-                )
-            )
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        bdir = tdir / f"block{b}"
+        _write_json(bdir / "anchor730-live.json", _bench_rec(0.032, 0.330, 310_000_000))
+        _write_json(bdir / "anchor730-zip.json", _bench_rec(0.071, 0.575, 420_000_000))
+        _write_json(bdir / "v52-final-730.json", _bench_rec(0.068, 0.721, 442_000_000))
+        _write_json(bdir / "v60eng-final-730.json", _bench_rec(0.038, 0.402, 416_000_000))
+        _write_json(bdir / "v52-live-730.json", _bench_rec(0.032, 0.331, 323_000_000))
+        _write_json(bdir / "v60eng-live-730.json", _bench_rec(0.0318, 0.330, 321_000_000))
 
-
-def test_v60_rows_r12_x86_and_mac_8block(tmp_path: Path):
-    _seed_r12_x86(tmp_path, n_blocks=8)
-    _seed_mac_8block(tmp_path)
-
-    chk = anchors(tmp_path)
-    assert chk["anchor730-live"]["verdict"] == "VALID"
-    assert len(chk["anchor730-live"]["blocks"]) == 8
-
-    ev = rows(tmp_path)
-    assert len(ev) == 9  # 3 arms x 3 rows each
-    fin = next(r for r in ev if r.get("variant") == "v60-final-ffnw4")
-    assert "AMD Ryzen Threadripper PRO 3995WX" in fin["hardware"]
-    assert fin["wer_pct"] == pytest.approx(4.15)
-    assert fin["cost"]["vs_shipped"]["cpu"] == pytest.approx(0.039 / 0.068)
-
-    mac = mac_summary(tmp_path)
-    assert mac["v60s20ffn-final"]["energy_label"] == "Apple M3 Ultra, OS process-energy estimate"
-    assert mac["v60s20ffn-final"]["n_blocks"] == 8
-    assert mac["v60s20ffn-final"]["vs_shipped"]["cpu_ratio"] == pytest.approx(0.029 / 0.040)
+    ev = rows(root)
+    cost_rows = [r for r in ev if r.get("kind") is None]
+    variants = {r["variant"]: r for r in cost_rows}
+    assert set(variants) == {"v60-final", "v60-live"}
+    assert variants["v60-final"]["wer_clean_pct"] == pytest.approx(2.63, abs=0.01)
+    assert variants["v60-final"]["cost"]["vs_shipped"]["energy"] == pytest.approx(0.402 / 0.721, abs=1e-4)
+    assert variants["v60-live"]["cost"]["vs_shipped"]["cpu"] == pytest.approx(0.0318 / 0.032, abs=1e-4)
+    assert "CPU 54" in variants["v60-final"]["hardware"]
 
     rec = Records()
-    add_cost60(tmp_path, rec)
-    assert "VsixFinFfnVsShipCpuPct" in rec.rows
-    assert "VsixFinIntVsShipCpuPct" in rec.rows
-    assert "VsixLiveVsShipCpuPct" in rec.rows
-    assert "VsixMacFinFfnCpuX" in rec.rows
-    assert "VsixMacFinFfnEnergyX" in rec.rows
-    assert "VsixMacFinFfnRssMb" in rec.rows
+    add_cost60(root, rec)
+    assert "VsixFinVsShipEnergyX" in rec.rows
+    assert rec.rows["VsixFinVsShipEnergyX"]["value"] == "0.56"
+
+    # Anchor outside +-5% must fail closed (VOID)
+    _write_json(tdir / "block1" / "anchor730-zip.json", _bench_rec(0.090, 0.690, 420_000_000))
+    with pytest.raises(PaperDataError, match="void"):
+        rows(root)
 
 
-def test_v60_rows_rejects_void_x86_anchor(tmp_path: Path):
-    _seed_r12_x86(tmp_path, n_blocks=8, anchor_live_b1=0.400)
-    with pytest.raises(PaperDataError, match="R12 x86 campaign is void"):
-        rows(tmp_path)
+def test_v60_rows_ingests_committed_release_v60_mac_and_zen2_receipts():
+    mac = mac_summary(REPO)
+    assert "v60eng-final" in mac
+    fin = mac["v60eng-final"]
+    assert fin["energy_label"] == "Apple M3 Ultra, OS process-energy estimate"
+    assert fin["n_blocks"] == 8
+    assert fin["vs_shipped"]["energy_ratio"] == pytest.approx(0.559, abs=0.005)
+    assert fin["max_phys_footprint_MB"] == pytest.approx(446.65, abs=1.0)
+
+    mlive = mac_live_shipped_summary(REPO)
+    assert mlive is not None
+    assert mlive["n_blocks"] == 10
+    assert mlive["energy_ratio"] == pytest.approx(0.999, abs=0.005)
+    assert mlive["cpu_ratio"] == pytest.approx(0.998, abs=0.005)
+
+    zen = zen2_paired_summary(REPO)
+    assert zen is not None
+    assert zen["final_n_blocks"] == 4
+    assert zen["final_cpu_ratio"] == pytest.approx(0.558, abs=0.01)
+    assert zen["live_n_blocks"] == 6
+    assert zen["live_cpu_ratio"] == pytest.approx(0.995, abs=0.01)
+
+    rec = Records()
+    add_cost60(REPO, rec)
+    assert rec.rows["VsixMacFinEnergyX"]["value"] == "0.559"
+    assert rec.rows["VsixMacFinRssMb"]["value"] == "447"
+    assert rec.rows["VsixMacLiveEnergyX"]["value"] == "0.999"
+    assert rec.rows["VsixZenFinCpuX"]["value"] == "0.558"
+    assert rec.rows["VsixZenLiveCpuX"]["value"] == "0.995"

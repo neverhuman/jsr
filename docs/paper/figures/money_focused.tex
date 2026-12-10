@@ -88,10 +88,25 @@
 % Isosyll marks: large diamonds, nodes at the true (energy, clean-WER) coordinates.
 \ifnum\HeroShowFinal>0\relax
 \ifnum\HeroFinalOn>0\relax
+\ifnum\HeroHasPriorFin>0\relax
+% Subtle v4.2.0 final ghost mark and trajectory arrow showing the v6.0.0 commit-only energy drop at identical WER.
+\node[diamond,aspect=1,inner sep=0pt,minimum size=8.6pt,fill=surface,draw=muted,line width=.6pt,line join=round]
+  at (axis cs:\HeroPriorFinX,\HeroPriorFinY) {};
+\draw[-{Stealth[length=4.5pt]},draw=muted,line width=.7pt,densely dashed]
+  ([xshift=-6pt]axis cs:\HeroPriorFinX,\HeroPriorFinY) -- ([xshift=8.5pt]axis cs:\HeroFinalX,\HeroFinalY);
+\node[comp,anchor=west,text=muted] at ([xshift=6.5pt,yshift=-1pt]axis cs:\HeroPriorFinX,\HeroPriorFinY) {v4.2 final};
+\fi
 \ourdiamond{Final}
+\ifnum\HeroFinalLeftOfZip>0\relax
+% v6.0.0 final moves left of Zipformer INT8: place label cleanly below in the open lower-left quadrant.
+\draw[leader] (axis cs:\HeroFinalX,\HeroFinalY) -- (axis cs:\HeroFinalX,1.30) -- (axis cs:0.45,1.30);
+\node[identity,anchor=west,text=ncFinal] at (axis cs:0.47,1.44) {\HeroFinalLabel};
+\node[comp,anchor=west,text=ncFinal] at (axis cs:0.47,1.06) {\ColdHeadSpeed$\times$\,·\,\ColdHeadWatts\,J\,·\,commit-only};
+\else
 \draw[leader] (axis cs:\HeroFinalX,\HeroFinalY) -- (axis cs:0.95,2.95);
-\node[identity,anchor=west,text=ncFinal] at (axis cs:0.98,3.08) {Isosyll v4.2.0 final};
+\node[identity,anchor=west,text=ncFinal] at (axis cs:0.98,3.08) {\HeroFinalLabel};
 \node[comp,anchor=west,text=ncFinal] at (axis cs:0.98,2.72) {\ColdHeadSpeed$\times$\,·\,\ColdHeadWatts\,J};
+\fi
 \fi
 \fi
 \ifnum\HeroLiveLmOn>0\relax
@@ -108,7 +123,7 @@
 
 \node[anchor=south west,inner sep=0pt] at ([xshift=-30pt,yshift=26pt]matchedplot.north west) {%
   \begin{minipage}{474pt}%
-  \herokicker{474pt}{accent}{v4.2.0}{Always-on live transcription\enspace\textperiodcentered\enspace live \ColdLiveSpeed$\times$, \ColdLiveWatts\,J/audio-s, 160\,ms, \ColdHeadModel\,MB INT8\enspace\textperiodcentered\enspace final \FinFullClean\% full-DEV dev-clean}\par
+  \herokicker{474pt}{accent}{\HeroRelease}{Always-on live transcription\enspace\textperiodcentered\enspace live \ColdLiveSpeed$\times$, \ColdLiveWatts\,J/audio-s, 160\,ms, \ColdHeadModel\,MB INT8\enspace\textperiodcentered\enspace final \ColdHeadSpeed$\times$, \ColdHeadWatts\,J/audio-s, \FinFullClean\% full-DEV dev-clean}\par
   \vspace{5pt}
   {\sffamily\bfseries\fontsize{12.5}{15}\selectfont\color{ink}Isosyll vs.\ all \ColdComparatorCount{} timed public CPU speech recognizers\par}
   \vspace{1pt}

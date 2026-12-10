@@ -7,29 +7,29 @@
 \newcommand{\AudioZOneCleanDelta}{$-$0.022}% [exploratory] percentage points
 \newcommand{\AudioZOneThirtyDelta}{$-$0.943}% [exploratory] percentage points
 \newcommand{\AudioZOneTwentyDelta}{$-$0.175}% [exploratory] percentage points
-\newcommand{\CandCUtts}{2785}% [exploratory] utterances
 \newcommand{\CandGateFinalFull}{5489}% [exploratory] edits
 \newcommand{\CandGateFinalPanel}{650}% [exploratory] edits
 \newcommand{\CandGateLivePanel}{722}% [exploratory] edits
 \newcommand{\CandIsaRuns}{18}% [exploratory] runs
-\newcommand{\CandLiveLmCDelta}{+0.81}% [exploratory] pp WER
-\newcommand{\CandLiveLmCHi}{+1.02}% [exploratory] pp WER
-\newcommand{\CandLiveLmCLo}{+0.62}% [exploratory] pp WER
 \newcommand{\CandTrainKh}{276{,}863}% [exploratory] audio-h
 \newcommand{\ColdAudioMinutes}{87.7}% [reported] minutes of audio
 \newcommand{\ColdComparatorCount}{12}% [reported] rows
 \newcommand{\ColdFinalCorePct}{6.8}% [exploratory] % of one core
 \newcommand{\ColdFinalVsZipSpeed}{at 1.08$\times$ streaming Zipformer INT8's single-core speed (14.8$\times$ utterance-segmented vs.\ 14.0$\times$ streaming)}% [reported] sentence
+\newcommand{\ColdHeadCorePct}{3.2}% [exploratory] % of one core
 \newcommand{\ColdHeadModel}{60}% [exploratory] MB of model files
 \newcommand{\ColdHeadRss}{451}% [exploratory] MB peak resident memory
 \newcommand{\ColdHeadSpeed}{14.8}% [exploratory] x real time, one core
 \newcommand{\ColdHeadWatts}{0.721}% [exploratory] W per stream (live + commit)
 \newcommand{\ColdHeadWer}{4.24}% [exploratory] % WER, pooled
+\newcommand{\ColdHeadWerOther}{6.54}% [exploratory] % WER, dev-other half
 \newcommand{\ColdHostSentence}{Moonshine Small, Nemotron 160 ms and Nemotron 3.5 are still interim: measured on host H0, a shared host that ran other jobs and makes every system slower, until their rows from the quiet host H1 arrive.}% [reported] sentence
 \newcommand{\ColdLiveRss}{328}% [exploratory] MB peak resident memory
 \newcommand{\ColdLiveSpeed}{31.5}% [exploratory] x real time, one core
 \newcommand{\ColdLiveWatts}{0.331}% [exploratory] W per live stream
 \newcommand{\ColdLiveWer}{5.08}% [exploratory] % WER, pooled
+\newcommand{\ColdLiveWerClean}{3.08}% [exploratory] % WER, dev-clean half
+\newcommand{\ColdLiveWerOther}{7.94}% [exploratory] % WER, dev-other half
 \newcommand{\ColdMemorySentence}{In live mode, \ultra{} peaks at 328\,MB, 219\% of matched streaming Zipformer INT8 (152\,MB) and 23.3$\times$ less than Vosk Large (7629\,MB, timed separately); loading the larger 5-gram LM for the commit pass raises peak RSS to 451\,MB.}% [reported] sentence
 \newcommand{\ColdMoonSmallEnergyRseven}{4.301}% [exploratory] J per audio-s (idle-subtracted core)
 \newcommand{\ColdMoonSmallModel}{142}% [exploratory] MB of model files (10^6 bytes)
@@ -83,21 +83,6 @@
 \newcommand{\ColdParakeetTdtWer}{3.40}% [exploratory] % WER
 \newcommand{\ColdParakeetTdtWerClean}{2.43}% [exploratory] % WER
 \newcommand{\ColdParakeetTdtWerOther}{4.78}% [exploratory] % WER
-\newcommand{\ColdRcTwoFinalRss}{387}% [exploratory] MB peak resident memory of the process tree (10^6 bytes)
-\newcommand{\ColdRcTwoFinalSpeed}{16.8}% [exploratory] audio-s per CPU-s (x real time on the pinned cores)
-\newcommand{\ColdRcTwoFinalWatts}{0.661}% [exploratory] W per live stream (= J per audio-s)
-\newcommand{\ColdRcTwoFinalWer}{5.00}% [exploratory] % WER
-\newcommand{\ColdRcTwoFinalWerClean}{3.03}% [exploratory] % WER
-\newcommand{\ColdRcTwoFinalWerOther}{7.80}% [exploratory] % WER
-\newcommand{\ColdRcTwoLiveLmCorePct}{3.1}% [exploratory] % of one core for one always-on stream
-\newcommand{\ColdRcTwoLiveLmEnergyRseven}{0.330}% [exploratory] J per audio-s (idle-subtracted core)
-\newcommand{\ColdRcTwoLiveLmModel}{60}% [exploratory] MB of model files (10^6 bytes)
-\newcommand{\ColdRcTwoLiveLmRss}{109}% [exploratory] MB peak resident memory of the process tree (10^6 bytes)
-\newcommand{\ColdRcTwoLiveLmSpeed}{32.7}% [exploratory] audio-s per CPU-s (x real time on the pinned cores)
-\newcommand{\ColdRcTwoLiveLmWatts}{0.328}% [exploratory] W per live stream (= J per audio-s)
-\newcommand{\ColdRcTwoLiveLmWer}{5.54}% [exploratory] % WER
-\newcommand{\ColdRcTwoLiveLmWerClean}{3.20}% [exploratory] % WER
-\newcommand{\ColdRcTwoLiveLmWerOther}{8.88}% [exploratory] % WER
 \newcommand{\ColdRowsCount}{14}% [reported] rows
 \newcommand{\ColdSubsetSentence}{4 slow systems are timed on a 73-utterance subset of the panel (Nemotron 560\,ms, Vosk Large, Whisper.cpp Tiny and Whisper.cpp Base); their WER is from the full panel.}% [reported] sentence
 \newcommand{\ColdVFourLiveLmEnergyRseven}{0.331}% [exploratory] J per audio-s (idle-subtracted core)
@@ -226,5 +211,32 @@
 \newcommand{\VsVerdictOne}{not significantly different from}% [exploratory] text
 \newcommand{\VsVerdictTwo}{lower than}% [exploratory] text
 \newcommand{\VsZipChunk}{320}% [exploratory] ms
+\newcommand{\VsixGtenRuns}{12}% [exploratory] runs
+\newcommand{\VsixGtenUtts}{730}% [exploratory] utterances
+\newcommand{\VsixMacFinBaseEnergyMj}{153.2}% [exploratory] mJ/audio-s
+\newcommand{\VsixMacFinBaseRssMb}{647}% [exploratory] MB
+\newcommand{\VsixMacFinBlocks}{8}% [exploratory] blocks
+\newcommand{\VsixMacFinCpuX}{0.547}% [exploratory] ratio
+\newcommand{\VsixMacFinEnergyMj}{85.8}% [exploratory] mJ/audio-s
+\newcommand{\VsixMacFinEnergyUb}{0.564}% [exploratory] ratio
+\newcommand{\VsixMacFinEnergyX}{0.559}% [exploratory] ratio
+\newcommand{\VsixMacFinRssMb}{447}% [exploratory] MB
+\newcommand{\VsixMacFinRssSavedMb}{200}% [exploratory] MB
+\newcommand{\VsixMacLiveBaseRssMb}{374}% [exploratory] MB
+\newcommand{\VsixMacLiveBlocks}{10}% [exploratory] blocks
+\newcommand{\VsixMacLiveCpuX}{0.998}% [exploratory] ratio
+\newcommand{\VsixMacLiveEnergyX}{0.999}% [exploratory] ratio
+\newcommand{\VsixMacLiveRssMb}{373}% [exploratory] MB
+\newcommand{\VsixResampFinFourFourA}{4.22}% [exploratory] % WER
+\newcommand{\VsixResampFinFourFourB}{4.21}% [exploratory] % WER
+\newcommand{\VsixResampLiveFourEightA}{5.17}% [exploratory] % WER
+\newcommand{\VsixResampLiveFourEightB}{5.16}% [exploratory] % WER
+\newcommand{\VsixZenFinBaseRssMb}{431}% [exploratory] MB
+\newcommand{\VsixZenFinBlocks}{4}% [exploratory] blocks
+\newcommand{\VsixZenFinCpuX}{0.558}% [exploratory] ratio
+\newcommand{\VsixZenFinRssMb}{406}% [exploratory] MB
+\newcommand{\VsixZenLiveBlocks}{6}% [exploratory] blocks
+\newcommand{\VsixZenLiveCpuX}{0.995}% [exploratory] ratio
+\newcommand{\VsixZenLiveRssMb}{314}% [exploratory] MB
 
 \newcommand{\MoneyCaption}{Dev-clean WER against energy per audio-second (log $x$) on the 730-utterance DEV panel (400-utt clean split, $y$ zoomed to 8\%); large diamonds mark Isosyll only; names and fills show throughput, green fastest (AMD core-energy registers, idle floor subtracted, median over core-clean counterbalanced blocks; Isosyll from the R8/R9 full-panel blocks, others in separate sessions (the R7 matched campaign on the \RsevenClips-clip subset); the \VsEnergyPctOne\% callout is the paired R8 ratio to Zipformer INT8; not wall power). Isosyll final (utterance-end pass) and live (160\,ms chunk) use one \ColdHeadModel\,MB INT8 artifact each, timed with Zipformer INT8 in the same quiet blocks; circles stream, squares are offline whole-clip, \S\ marks timing on a 73-clip subset only, and \ddag\ marks interim timing on a shared host.}

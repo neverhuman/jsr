@@ -153,27 +153,32 @@ HERO_VARIANTS = {
     "WhisperTiny": "whispercpp-stream-tiny",
     "WhisperBase": "whispercpp-stream-base",
 }
-_HERO_QUIET_FULL = {"v41-live-lm", "v42-final", "r0-int8-r6", "parakeet-v3-onnxasr-int8"}
+_HERO_QUIET_FULL = {"v41-live-lm", "v42-final", "v60-live", "v60-final", "r0-int8-r6", "parakeet-v3-onnxasr-int8"}
 
 
 def hero_rows(rows: list[dict]) -> dict[str, dict]:
-    """Select all 4 Isosyll modes and all 12 timed Zen 2 public comparators on one 730-utt DEV workload."""
+    """Select the two active Isosyll modes (v6.0.0 when plotted, else v4.2.0/v4.1.0) and all 12 timed Zen 2 public comparators."""
+    plotted_variants = {r["variant"] for r in rows if (r["machine"], r["threads"]) == HEADLINE and not r.get("anchor") and r["plot"]}
+    want = dict(HERO_VARIANTS)
+    if {"v60-live", "v60-final"} <= plotted_variants:
+        want["LiveLm"] = "v60-live"
+        want["Final"] = "v60-final"
     matched: dict[str, dict] = {}
     for row in rows:
         if (row["machine"], row["threads"]) != HEADLINE or row.get("anchor"):
             continue
         v = row["variant"]
-        if v not in HERO_VARIANTS.values():
+        if v not in want.values():
             continue
         if v in _HERO_QUIET_FULL:
-            if row["host"] != "xbabe0" or row["interim"] or row["timing_panel"] != "full" or len(row.get("cpu_reps", [])) != 3:
+            if row["host"] != "xbabe0" or row["interim"] or row["timing_panel"] != "full" or len(row.get("cpu_reps", [])) < 3:
                 continue
         elif not row["plot"]:
             continue
         matched[v] = row
-    if not set(HERO_VARIANTS.values()) <= matched.keys():
+    if not set(want.values()) <= matched.keys():
         return {}
-    chosen = {label: matched[variant] for label, variant in HERO_VARIANTS.items()}
+    chosen = {label: matched[variant] for label, variant in want.items()}
     return chosen if len({row["workload_digest"] for row in chosen.values()}) == 1 else {}
 
 
@@ -184,17 +189,24 @@ def hero_sentences(hero: dict[str, dict], rec: Records) -> dict[str, str]:
     gap_c = rec.rows["LookLiveCZipDelta"]["value"].replace("$-$", "\u2212")
     full_fin = rec.rows["FinFullClean"]["value"]
     full_zip = rec.rows["FinFullZipClean"]["value"]
-    headline = (f"Isosyll v4.2.0 vs. all 12 timed public CPU speech recognizers on one pinned Zen 2 core: "
+    is_v6 = hero["Final"]["variant"] == "v60-final"
+    ver = "v6.0.0" if is_v6 else "v4.2.0"
+    floor_rt = "25" if (is_v6 and fin["speed"] >= 25.0) else "20" if (is_v6 and fin["speed"] >= 20.0) else "14"
+    proto_note = (
+        f"J/audio-s from the paired R12 full-panel runs for {ver} live and final (unchanged signed v4.2.0 INT8 weights, 730/730 byte-identical 16 kHz text) and R6 for Zipformer."
+        if is_v6 else
+        "J/audio-s from the paired full-panel runs (R9 for v4.2.0 final, R8 for live, R6 for Zipformer)."
+    )
+    headline = (f"Isosyll {ver} vs. all 12 timed public CPU speech recognizers on one pinned Zen 2 core: "
                 f"the always-on live stream (160 ms, 60 MB INT8) runs at {speed_text(live['speed'])}\u00d7 and "
                 f"{fmt(live['watts'], 3)} J/audio-s ({fmt(live['wer_clean'], 2)}% dev-clean, {fmt(live['wer'], 2)}% pooled panel; "
-                f"{gap_c} pp vs. Zipformer on unselected DEV); the utterance-end final pass has the lowest measured "
-                f"dev-clean WER among timed CPU recognizers at \u226514\u00d7 real time "
+                f"{gap_c} pp vs. Zipformer on unselected DEV); the {'commit-only ' if is_v6 else ''}utterance-end final pass has the lowest measured "
+                f"dev-clean WER among timed CPU recognizers at \u2265{floor_rt}\u00d7 real time "
                 f"({fmt(fin['wer_clean'], 2)}% vs. Zipformer INT8 {fmt(zip_['wer_clean'], 2)}% on the 400-utt clean split of the "
                 f"730 panel; {full_fin}% vs. {full_zip}% on full DEV) at {speed_text(fin['speed'])}\u00d7 and "
-                f"{fmt(fin['watts'], 3)} J/audio-s; J/audio-s from the paired full-panel runs (R9 for v4.2.0 final, R8 for live, "
-                f"R6 for Zipformer).")
+                f"{fmt(fin['watts'], 3)} J/audio-s; {proto_note}")
     subtitle = (f"Live +LM: {speed_text(live['speed'])}\u00d7, {fmt(live['watts'], 3)} J/audio-s, 160 ms \u00b7 "
-                f"Final: {fmt(fin['wer_clean'], 2)}% / {full_fin}% dev-clean (panel / full DEV) at {speed_text(fin['speed'])}\u00d7")
+                f"Final: {fmt(fin['wer_clean'], 2)}% / {full_fin}% dev-clean (panel / full DEV) at {speed_text(fin['speed'])}\u00d7, {fmt(fin['watts'], 3)} J/audio-s")
     return {"headline": headline, "subtitle": subtitle}
 
 
@@ -281,13 +293,24 @@ def hero_energy(chosen: dict[str, dict]) -> dict[str, float]:
     return energy
 
 
-def _hero_layout(chosen: dict[str, dict], rec: Records) -> list[str]:
+def _hero_layout(chosen: dict[str, dict], rec: Records, all_rows: list[dict] | None = None) -> list[str]:
     points = {label: derived(row) for label, row in chosen.items()}
     energy = hero_energy(chosen)
     live_ratio = chosen["LiveLm"]["paired_vs_anchor"]["speed"]
+    is_v6 = chosen["Final"]["variant"] == "v60-final"
     # log energy on x, zoomed dev-clean WER on y; colour is throughput (green = faster).
     macros = {"Xmin": "0.25", "Xmax": "12", "Xticks": "0.3,0.5,1,2,3,5,10",
-              "Ymax": "8", "Yticks": "0,2,4,6,8", "Ratio": fmt(live_ratio, 1)}
+              "Ymax": "8", "Yticks": "0,2,4,6,8", "Ratio": fmt(live_ratio, 1),
+              "Release": "v6.0.0" if is_v6 else "v4.2.0",
+              "FinalLabel": "Isosyll v6.0.0 final" if is_v6 else "Isosyll v4.2.0 final",
+              "FinalLeftOfZip": int(energy.get("Final", 9.0) < energy.get("Zip", 0.0)),
+              "HasPriorFin": 0, "PriorFinX": "0.721000", "PriorFinY": "2.630000"}
+    if is_v6 and all_rows:
+        prev = next((r for r in all_rows if r.get("variant") == "v42-final" and (r["machine"], r["threads"]) == HEADLINE and not r.get("anchor")), None)
+        if prev is not None:
+            px = prev.get("energy_idle_subtracted") or prev.get("watts")
+            if px is not None:
+                macros.update({"HasPriorFin": 1, "PriorFinX": f"{float(px):.6f}", "PriorFinY": f"{float(prev['wer_clean_pct']):.6f}"})
     ymax = 8.0
     for label in HERO_PLOTTED:
         point = points[label]
@@ -431,18 +454,20 @@ def add_money(rows: list[dict], out: dict[str, str], rec: Records, comparison: t
         grey = f"; grey = not metered: {', '.join(unmetered)}" if unmetered else ""
         metered = hero_energy(hero)
         one_campaign = bool(metered) and all(hero[k].get("energy_idle_subtracted_n_clean") for k in metered)
-        r8 = [k for k in metered if hero[k].get("energy_protocol") in ("R8", "R9")]
+        r8 = [k for k in metered if hero[k].get("energy_protocol") in ("R8", "R9", "R12")]
         if one_campaign and not r8:  # every colour is an R7 value: say where the energy comes from and how it relates to the R6 callout
             pct = fmt(100.0 * metered["LiveLm"] / metered["Zip"], 0)
             energy = ("; energy is all from the R7 matched campaign on the \\RsevenClips-clip subset (AMD core-energy registers, "
                       f"{floor_txt}, median over \\RsevenCleanMin--\\RsevenCleanMax\\ clean counterbalanced blocks, "
                       f"not wall power{grey}; the \\VsEnergyPctOne\\% callout is the paired R6 full-panel run; "
                       f"the R7 colours give {pct}\\%)")
-        elif one_campaign:  # R8/R9 rows (v4.1.0 live, v4.2.0 final): same idle-subtracted protocol on the full panel, comparators from R7
-            names = "Isosyll from the " + "/".join(sorted({hero[k]["energy_protocol"] for k in r8}))
+        elif one_campaign:  # R8/R9/R12 rows: same idle-subtracted protocol on the full panel, comparators from R7
+            protos = sorted({hero[k]["energy_protocol"] for k in r8})
+            names = "Isosyll from the " + "/".join(protos)
+            live_proto = hero["LiveLm"].get("energy_protocol", "R8")
             energy = (f" (AMD core-energy registers, {floor_txt}, median over core-clean counterbalanced blocks; {names} "
                       "full-panel blocks, others in separate sessions (the R7 matched campaign on the \\RsevenClips-clip subset); "
-                      f"the \\VsEnergyPctOne\\% callout is the paired R8 ratio to Zipformer INT8; not wall power{grey})")
+                      f"the \\VsEnergyPctOne\\% callout is the paired {live_proto} ratio to Zipformer INT8; not wall power{grey})")
         else:
             energy = (f" (AMD core-energy registers, {floor_txt}; Isosyll live and Zipformer INT8 in the same blocks, "
                       f"others in separate sessions; not wall power{grey})")
@@ -499,7 +524,7 @@ def add_money(rows: list[dict], out: dict[str, str], rec: Records, comparison: t
     body.append("\\def\\MoneyKey{" + "\\quad ".join(key_items) + "}%")
     body.append(f"\\def\\MoneyHeroOn{{{int(bool(hero))}}}%")
     if hero:
-        body.extend(_hero_layout(hero, rec))
+        body.extend(_hero_layout(hero, rec, rows))
     out["money_layout.tex"] = "\n".join(body) + "\n"
     out["money_frontier.csv"] = csv_text(["speed", "wer"], [[f"{x:.4f}", f"{y:.3f}"] for x, y in line])
     return _note(rec, rows, pts, axis)

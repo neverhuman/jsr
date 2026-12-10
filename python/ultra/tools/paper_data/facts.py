@@ -76,7 +76,7 @@ def add_facts(root: Path, rows: list[dict], headline: dict, rec: Records, extras
     def _rv(new: str, old: str) -> str | None:
         key = new if current else old
         return rec.rows[key]["value"] if key in rec.rows else None
-    v41, v42 = head["variant"].startswith("v41"), head["variant"].startswith("v42")
+    v41, v42 = head["variant"].startswith("v41"), head["variant"].startswith(("v42", "v60"))
     look = "Fin" if v42 else "LookFinal" if v41 else "CandFinal"  # v4.2.0: look42.py, v4.1.0: look41.py
     full_final = _rv(f"{look}FullWer", "RelFullFinalPooled")
     full_clean = _rv(f"{look}FullClean", "RelFullFinalClean")
