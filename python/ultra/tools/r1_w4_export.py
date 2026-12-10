@@ -111,7 +111,17 @@ def export_w4_checkpoint(
 
     w4_prefixes = sorted(k[: -len(".w4_step")] for k in raw_sd if k.endswith(".w4_step"))
     if not w4_prefixes:
-        raise ConvertError(f"{ckpt_path} ({key}) contains no *.w4_step tensors (not a W4-QAT checkpoint)")
+        if w4_scope != "none":
+            raise ConvertError(f"{ckpt_path} ({key}) contains no *.w4_step tensors (not a W4-QAT checkpoint)")
+        # Pure FP32 checkpoint with --w4-scope none: pack all 8 encoder block GEMMs/block as symmetric INT8.
+        _ENC_SUFFIXES = (".ff1.w1", ".ff1.w2", ".ff2.w1", ".ff2.w2", ".att.qkv", ".att.out", ".conv.pw1", ".conv.pw2")
+        w4_prefixes = sorted(
+            k[: -len(".weight")]
+            for k in raw_sd
+            if k.startswith("encoder.blocks.") and k.endswith(".weight") and k[: -len(".weight")].endswith(_ENC_SUFFIXES)
+        )
+        if not w4_prefixes:
+            raise ConvertError(f"{ckpt_path} ({key}) contains no encoder block GEMM weights to quantize")
 
     fp32: dict[str, np.ndarray] = {}
     q8: dict[str, np.ndarray] = {}

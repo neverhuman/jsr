@@ -143,3 +143,12 @@ def test_export_w4_ffn_scope_mixed_int8(tmp_path):
     arch_none = json.loads((out_none / "arch.json").read_text())
     assert "codes" not in arch_none["int8"]
     assert "w4_layers" not in arch_none["int8"]
+
+    # Pure FP32 checkpoint (no .w4_step keys) also exports cleanly with w4_scope="none"
+    fp32_sd = {k: v for k, v in sd.items() if not k.endswith(".w4_step")}
+    fp32_ckpt = tmp_path / "fp32_ckpt.pt"
+    torch.save({"step": 50, "ema": fp32_sd, "model": fp32_sd, "model_config": cfg.to_dict()}, fp32_ckpt)
+    out_fp32_none = tmp_path / "out_fp32_int8"
+    res_fp32 = export_w4_checkpoint(str(fp32_ckpt), str(assets), str(out_fp32_none), w4_scope="none")
+    assert res_fp32["w4_layers"] == 0
+    assert res_fp32["int8_encoder_layers"] == len(model.w4_layers)

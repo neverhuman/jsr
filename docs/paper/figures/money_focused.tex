@@ -34,6 +34,13 @@
   \syscolor{#1}%
   \node[diamond,aspect=1,inner sep=0pt,minimum size=13.6pt,fill=ec#1,draw=ink,line width=.8pt,line join=round]
     at (axis cs:\csname Hero#1X\endcsname,\csname Hero#1Y\endcsname) {};}
+% Faint hollow diamond + dashed generational arrow (v4.2 -> v6.0) when HeroShowPrev=1.
+\def\prevtrajectory#1#2{% prevKey, curKey
+  \node[diamond,aspect=1,inner sep=0pt,minimum size=8.6pt,fill=white,draw=sub,line width=.6pt,dashed,line join=round]
+    (prev#1) at (axis cs:\csname Hero#1X\endcsname,\csname Hero#1Y\endcsname) {};
+  \draw[->,>=stealth,dashed,draw=sub,line width=.7pt,shorten >=7.5pt,shorten <=4.8pt]
+    (axis cs:\csname Hero#1X\endcsname,\csname Hero#1Y\endcsname)
+    -- (axis cs:\csname Hero#2X\endcsname,\csname Hero#2Y\endcsname);}
 \begin{tikzpicture}[
   every node/.style={font=\sffamily\footnotesize,text=ink},
   identity/.style={font=\sffamily\fontsize{9}{10.6}\selectfont\bfseries,inner sep=0pt},
@@ -86,6 +93,10 @@
 \syslabel{Zip}{west}{0.75}{4.15}{Zipformer INT8 (\ColdZipRsixSpeed$\times$)}
 
 % Isosyll marks: large diamonds, nodes at the true (energy, clean-WER) coordinates.
+\ifnum\HeroShowPrev>0\relax
+\ifnum\HeroShowFinal>0\relax\prevtrajectory{PrevFinal}{Final}\fi
+\prevtrajectory{PrevLiveLm}{LiveLm}
+\fi
 \ifnum\HeroShowFinal>0\relax
 \ifnum\HeroFinalOn>0\relax
 \ourdiamond{Final}
