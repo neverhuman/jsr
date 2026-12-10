@@ -19,6 +19,7 @@ FRAME_MEAN_TERMS = (
     ("cr_ctc", "cr_ctc_weight"),
     ("balancer", "balancer_weight"),
     ("dual_view", "dual_view_weight"),
+    ("parent_kd", "parent_kd_weight"),
 )
 
 

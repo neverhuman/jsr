@@ -130,3 +130,33 @@ def test_load_init_state_attaches_arpax_head_cleanly():
     load_init_state(dst, src.state_dict(), src_cfg, dst_cfg)
     for k, v in src.state_dict().items():
         assert torch.equal(dst.state_dict()[k], v)
+
+
+def test_parent_kd_qat_loss_in_asr_losses():
+    import dataclasses
+
+    from train.asr import ASRModel
+    from train.fact_hooks import load_init_state
+
+    torch.manual_seed(5)
+    src_cfg = PRESETS["TINY"]
+    parent = ASRModel(src_cfg).eval()
+    for p in parent.parameters():
+        p.requires_grad_(False)
+    stu_cfg = dataclasses.replace(src_cfg, qat="w4")
+    stu = ASRModel(stu_cfg).train()
+    load_init_state(stu, parent.state_dict(), src_cfg, stu_cfg)
+
+    feats = torch.randn(2, 24, 80)
+    flens = torch.tensor([24, 20])
+    rnnt = torch.tensor([[1, 2, 0], [3, 4, 5]])
+    rlens = torch.tensor([2, 3])
+    ctc = torch.tensor([[1, 2, 0], [3, 4, 0]])
+    clens = torch.tensor([2, 2])
+    out = stu.losses(
+        feats, flens, rnnt, rlens, ctc, clens,
+        parent_model=parent, parent_kd_weight=0.5, parent_kd_enc_weight=1.0,
+    )
+    assert "parent_kd" in out and torch.isfinite(out["parent_kd"]) and float(out["parent_kd"]) > 0.0
+    out["loss"].backward()
+    assert stu.get_submodule(stu.w4_layers[0]).w4_step.grad is not None

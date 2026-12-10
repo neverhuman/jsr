@@ -50,6 +50,8 @@ def add_wave2_args(ap) -> None:
     ap.add_argument("--dual-view-weight", type=float, default=None)
     ap.add_argument("--dual-view-enc-weight", type=float, default=None)
     ap.add_argument("--qat", default=None, choices=("none", "ternary", "w4", "w4_pre"))
+    ap.add_argument("--parent-kd-weight", type=float, default=None)
+    ap.add_argument("--parent-kd-enc-weight", type=float, default=None)
     ap.add_argument("--loss-trunc-q", type=float, default=None)
     ap.add_argument("--loss-trunc-warmup", type=int, default=None)
     ap.add_argument("--loss-trunc-mode", default=None, choices=("drop", "cauchy", "tukey"))
@@ -61,6 +63,7 @@ def add_wave2_args(ap) -> None:
 def apply_wave2_args(cfg, args) -> None:
     for name in ("mcr_weight", "etm_kd_weight", "etm_kd_mode", "arpax_labels", "arpax_weight",
                  "arpax_d_hid", "dual_view_weight", "dual_view_enc_weight", "qat",
+                 "parent_kd_weight", "parent_kd_enc_weight",
                  "loss_trunc_q", "loss_trunc_warmup", "loss_trunc_mode",
                  "specaug_time_warp", "bpe_dropout_p", "bpe_dropout_alpha"):
         val = getattr(args, name, None)
@@ -89,6 +92,9 @@ def wave2_loss_kwargs(cfg, truncator, step: int) -> dict:
     if getattr(cfg, "dual_view_weight", 0.0) > 0.0:
         kw["dual_view_weight"] = cfg.dual_view_weight
         kw["dual_view_enc_weight"] = getattr(cfg, "dual_view_enc_weight", 0.1)
+    if getattr(cfg, "parent_kd_weight", 0.0) > 0.0:
+        kw["parent_kd_weight"] = cfg.parent_kd_weight
+        kw["parent_kd_enc_weight"] = getattr(cfg, "parent_kd_enc_weight", 1.0)
     return kw
 
 

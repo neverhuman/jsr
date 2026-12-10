@@ -314,6 +314,7 @@ class Trainer:
                                     **({"etm_kd": b.etm_kd} if b.etm_kd is not None else {}),
                                     **({"phones": b.phones} if b.phones is not None else {}),
                                     **({"clean_feats": b.clean_feats} if b.clean_feats is not None else {}),
+                                    **({"parent_model": self.parent_model} if getattr(self, "parent_model", None) is not None else {}),
                                     **anchor_kwargs(self.cfg, b),
                                     **(self._wave2_kwargs() if b.active or not self.cfg.seal_data_identity else {}))
         if self.world > 1:  # this rank's own forward time: its speed for throughput-weighted shards
@@ -938,7 +939,15 @@ def main(argv=None) -> int:
 
         if cfg.seal_data_identity and p.get("tokenizer_sha256") != tok_r.sha256:
             raise CheckpointError("registered seed and current RNN-T tokenizer differ")
-        load_init_state(tr.model, p["model"], ModelConfig.from_dict(p["model_config"]), tr.model_cfg)
+        src_mcfg = ModelConfig.from_dict(p["model_config"])
+        src_sd = p.get("ema") or p["model"] if getattr(cfg, "parent_kd_weight", 0.0) > 0.0 else p["model"]
+        load_init_state(tr.model, src_sd, src_mcfg, tr.model_cfg)
+        if getattr(cfg, "parent_kd_weight", 0.0) > 0.0:
+            pm = ASRModel(src_mcfg).to(tr.device).eval()
+            pm.load_state_dict(src_sd, strict=True)
+            for param in pm.parameters():
+                param.requires_grad_(False)
+            tr.parent_model = pm
         tr.initial_checkpoint_sha256 = a.init_sha256
         tr.log({"kind": "start", "init_from": a.init_from, "init_step": p["step"],
                 "params": tr.model.num_params(), "device": str(tr.device),

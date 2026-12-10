@@ -234,7 +234,8 @@ class ASRModel(nn.Module):
                etm_kd_weight: float = 0.0, etm_kd_mode: str = "exact",
                phones: list[torch.Tensor | None] | None = None, arpax_weight: float = 0.0,
                clean_feats: torch.Tensor | None = None, dual_view_weight: float = 0.0,
-               dual_view_enc_weight: float = 0.1) -> dict:
+               dual_view_enc_weight: float = 0.1, parent_model: nn.Module | None = None,
+               parent_kd_weight: float = 0.0, parent_kd_enc_weight: float = 1.0) -> dict:
         """`view` / `cr_target` serve the full-form CR-CTC step (trainer.cr_ctc_full), which runs one
         view per call: `view` is that view's normalised, already augmented input (no augmentation
         here), `cr_target` the other view's detached CTC log-posteriors; the result then carries
@@ -428,6 +429,24 @@ class ASRModel(nn.Module):
                     dv_loss = dv_kl
             total = total + dual_view_weight * dv_loss
             out["dual_view"] = dv_loss
+        if parent_model is not None and parent_kd_weight > 0.0:
+            from train.qat_w4 import kd_qat_loss
+
+            with torch.no_grad():
+                enc_p_t, _ = parent_model.encoder(x, feat_lens, chunk)
+                enc_p_t = enc_p_t.float()
+                if ctx is not None:
+                    from train.stream_ctx import shift_rows
+
+                    enc_p_t, _ = shift_rows(enc_p_t, enc_lens0, ctx)
+                ctc_lp_t = torch.log_softmax(parent_model.ctc_head(enc_p_t).float(), dim=-1)
+            with torch.autocast(device_type=enc.device.type, enabled=False):
+                pkd = kd_qat_loss(
+                    enc, enc_p_t, ctc_lp, ctc_lp_t, enc_lens,
+                    lambda_enc=parent_kd_enc_weight, lambda_ctc=0.5,
+                )
+            total = total + parent_kd_weight * pkd["total"]
+            out["parent_kd"] = pkd["total"]
         if trunc_stats is not None:
             out["trunc_dropped"] = trunc_stats["trunc_dropped"]
         out["loss"] = total
