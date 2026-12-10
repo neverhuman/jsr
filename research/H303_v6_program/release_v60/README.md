@@ -14,3 +14,11 @@ The release was prepared as v5.3.0 and renumbered to v6.0.0 before tagging (owne
   - `paired_final_live.txt` and `live_diag_6block.txt` (block, arm, mode, user s, sys s, max RSS KiB), with their scripts.
   - `cmp-*.md`: paired `ultra-score` reports for the #198 resampler on 16/44.1/48 kHz input. A is the v6.0.0 engine before #198; B is #198.
 - `model_candidates/`: the FP32-hero S-20 final exports decoded through the shipped final pipeline (isosyll release binary: beam, LM and H265 reranker) on the 730 panel. Each is paired against shipped v4.2.0 final (A, 4.24%) with `ultra-score` and seed 20261122. None has a one-sided 95% upper bound below zero.
+- `model_candidates/fulldev_*`: the two best panel candidates on all of DEV through the shipped final decoder. The binary is the published v6.0.0 `isosyll`, run with `transcribe --mode final`. Each half is paired against the shipped v4.2.0 bundle (`i8` = `i8_nvme600`, `peak` = `s20_final_fp32_peak_soup_int8`).
+
+  | Candidate | S half (selection) | C half | Full DEV |
+  |---|---|---|---|
+  | i8_nvme600 | 4.44 → 4.53 (+0.090, bounds [+0.010, +0.170]) | 4.20 → 4.10 | 4.32 → 4.31 (−0.008, [−0.067, +0.053]) |
+  | peak soup | 4.44 → 4.45 (+0.009) | 4.20 → 4.16 | 4.32 → 4.30 (−0.019, [−0.069, +0.032]) |
+
+  The panel gains (4.14% and 4.19% vs 4.24%) come from selecting the best of about 15 exports on the same 730 utterances. On full DEV both candidates equal v4.2.0, and i8_nvme600 is significantly worse on the registered selection half. Either would cost about 15% more final-mode energy than v6.0.0 (M3 Ultra receipts: 0.645× vs 0.559× of v5.2.0), so neither ships.
