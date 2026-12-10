@@ -1,0 +1,101 @@
+{
+ "schema": "jsr.v6-g10-parity/v1",
+ "gate": "H303 PREREG G10: 730/730 panel transcripts byte-identical across x86-64 glibc, x86-64 musl and aarch64 NEON",
+ "panel": "DEV selection panel, 730 utt (400 dev-clean + 330 dev-other), files u00000..u00729 in sorted order, one process per run",
+ "source_commits": {
+  "x86_64-glibc": "23223186 (main + PR #195 + feat/v6-w1-w4 48299eed + feat/v6-w0-runtime)",
+  "x86_64-musl": "23223186, ops/release/build.sh x86_64-unknown-linux-musl (static-pie)",
+  "aarch64-macos": "71222dc2 (same code minus the glibc-only mmap-threshold pin, which is cfg(target_env=gnu) and allocation-only)"
+ },
+ "binaries_sha256": {
+  "x86_64-glibc": "7ef83255bb8e312086debed76a26b179af9f2e5f7ecc7c697349cea6cdb6b10d",
+  "x86_64-musl": "1e8c1a658ff9eb220e60fd40dc26f7830532c58987725edeca299dc91f3b5316",
+  "aarch64-macos": "ab577c7c26e0172a6bcbe4196a8916a42b40630a0e668c576d1e085a600b27d9"
+ },
+ "hosts": {
+  "x86_64": "H0 (AMD EPYC, AVX2 path)",
+  "aarch64-macos": "xbabe4 (Apple M3 Ultra, NEON + i8mm)"
+ },
+ "configs": {
+  "shipped_final": "v4.2.0 model bundle (MANIFEST from the signed tarball), --mode final",
+  "v60final_final": "final/ = S-20 all-W4 s20_final_c32_nvme_s600_ema (mixed re-pack), --mode final",
+  "shipped_live": "v4.2.0 model bundle, --mode live",
+  "v60livew4_live": "root = S-16 W4 RTN soup_live_mega_v0_w4_rtn (cost proxy), --mode live"
+ },
+ "bundle_manifest_sha256": {
+  "shipped": "23853096d190dbce784440c7b67a6b0b3fac0d5e87c9594daf7d8195de2156ee",
+  "v60final": "76453019e0187026224394fb3cf7a2b32046aaa201890e3683c5a829e574f06e",
+  "v60livew4": "852569baa758ea67abef349a5175792fbc3e2a6dafbd052da600b6083ce62cb9"
+ },
+ "results": {
+  "shipped_final": {
+   "x86_64-glibc": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "62250f51ae27352a7cfebe24277bed576f7ffa1612e98d0c862f068cd8168240"
+   },
+   "x86_64-musl": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "723b7ced355cb8bf412eccb39c35941808a28ae618a41592fb6f07f26ac79b05"
+   },
+   "aarch64-macos": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "2a98a4771bbb9fd2425b41d9ff7c846e8b94bdd9d775df32f2a8a83987ef599e"
+   }
+  },
+  "v60final_final": {
+   "x86_64-glibc": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "6b114ad4037fc5ad3406ab0ba10d399e9bd6af157576a081bcf8e370899be041"
+   },
+   "x86_64-musl": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "047474b4450b6a04c71d87ea58284385ced47394db97996769843e0d8de9ff28"
+   },
+   "aarch64-macos": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "b188f442f66a4602fa81824ae37905a3ed7407c9d20602bf526c7f59e0d864e8"
+   }
+  },
+  "shipped_live": {
+   "x86_64-glibc": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "6b74936bbb89791db7fd5e78f1dbb7672ea7785baa1de94a6490e974189ff62e"
+   },
+   "x86_64-musl": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "78737fbaf9e2bbb5e2317c488994ede79f501dbd7bc4fe32dfea3dd58d3a5a62"
+   },
+   "aarch64-macos": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "03b46cf65d9282a3ca0cee629548ff34345ac1f5817bee7cfaa402a9f77fc4e8"
+   }
+  },
+  "v60livew4_live": {
+   "x86_64-glibc": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "2e19cdc01f19e876a39151abc3d1112a2e3ac6368641dfeaa59686cdcb44d62a"
+   },
+   "x86_64-musl": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "74318a9cd298227255c3f3ccac9700e0fd04f18c0ea5640f85681b9d3e573ed0"
+   },
+   "aarch64-macos": {
+    "identical_to_glibc": 730,
+    "n": 730,
+    "transcripts_sha256": "98f6e8a972e0403a549c0007c7e2dc6f9c74952edbf90ccfc54d9f1bca730c43"
+   }
+  }
+ },
+ "verdict": "PASS"
+}
