@@ -17,6 +17,35 @@ fn git(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 
+/// `--remap-path-prefix=FROM=TO` keeps `TO` and replaces `FROM` with `<src>`.
+///
+/// The release scripts remap the checkout and cargo-home paths out of the binary; recording
+/// those flags verbatim put the build machine's absolute checkout path back into `build-info`,
+/// and made Linux release binaries reproducible only from the same directory. Both the `=` and
+/// the separate-argument forms are handled.
+fn redact_remap_sources(flags: &str) -> String {
+    const OPT: &str = "--remap-path-prefix";
+    let redact = |spec: &str| match spec.rsplit_once('=') {
+        Some((_, to)) => format!("<src>={to}"),
+        None => "<src>".to_owned(),
+    };
+    let mut out = Vec::new();
+    let mut tokens = flags.split_whitespace();
+    while let Some(t) = tokens.next() {
+        if let Some(spec) = t.strip_prefix(OPT).and_then(|r| r.strip_prefix('=')) {
+            out.push(format!("{OPT}={}", redact(spec)));
+        } else if t == OPT {
+            out.push(OPT.to_owned());
+            if let Some(spec) = tokens.next() {
+                out.push(redact(spec));
+            }
+        } else {
+            out.push(t.to_owned());
+        }
+    }
+    out.join(" ")
+}
+
 fn main() {
     let commit = git(&["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".into());
     let dirty = match git(&["status", "--porcelain", "--untracked-files=no"]) {
@@ -41,10 +70,12 @@ fn main() {
             .unwrap_or("unknown")
             .to_owned()
     };
-    let flags = std::env::var("CARGO_ENCODED_RUSTFLAGS")
-        .map(|s| s.replace('\u{1f}', " "))
-        .or_else(|_| std::env::var("RUSTFLAGS"))
-        .unwrap_or_default();
+    let flags = redact_remap_sources(
+        &std::env::var("CARGO_ENCODED_RUSTFLAGS")
+            .map(|s| s.replace('\u{1f}', " "))
+            .or_else(|_| std::env::var("RUSTFLAGS"))
+            .unwrap_or_default(),
+    );
     let profile = std::env::var("PROFILE").unwrap_or_else(|_| "unknown".into());
     for (key, value) in [
         (
