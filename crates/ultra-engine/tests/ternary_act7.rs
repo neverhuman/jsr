@@ -50,6 +50,7 @@ fn ternary_rows_are_batch_invariant_with_and_without_act7() {
         q: Some(q),
         t: Some(t),
         qat_i8: false,
+        w4: None,
     };
     let x: Vec<f32> = (0..16 * k).map(|_| lcg(&mut seed) * 4.0).collect();
     let isa = Isa::detect();

@@ -74,16 +74,14 @@ unsafe fn tile<const M: usize>(
                     _mm256_and_si256(v1, m4),
                     _mm256_and_si256(_mm256_srli_epi16::<4>(v1), m4),
                 ];
-                for m in 0..M {
+                for (m, acc) in acc16.iter_mut().enumerate().take(M) {
                     for h in 0..2 {
                         let a4 = std::ptr::read_unaligned(
                             a.as_ptr().add(m * kp + 8 * g + 4 * h).cast::<i32>(),
                         );
                         let av = _mm256_set1_epi32(a4);
-                        acc16[m][0] =
-                            _mm256_add_epi16(acc16[m][0], _mm256_maddubs_epi16(u0[h], av));
-                        acc16[m][1] =
-                            _mm256_add_epi16(acc16[m][1], _mm256_maddubs_epi16(u1[h], av));
+                        acc[0] = _mm256_add_epi16(acc[0], _mm256_maddubs_epi16(u0[h], av));
+                        acc[1] = _mm256_add_epi16(acc[1], _mm256_maddubs_epi16(u1[h], av));
                     }
                 }
                 if g % BLOCKS_PER_WIDEN == BLOCKS_PER_WIDEN - 1 || g + 1 == nblk {
