@@ -154,6 +154,35 @@ impl Model {
         n
     }
 
+    /// Release the weight bytes nothing will read once W4 twins exist (RSS):
+    /// - x86 (AVX2 / VNNI): W4 wins at every row count, so each W4 layer's int8 oracle keeps
+    ///   only scales, sums and bias ("hollow") and always runs W4.
+    /// - aarch64 with i8mm and both `mm` packings: W4 (`mm4`) serves M <= 2 and int8 (`mm`)
+    ///   M >= 3, so the int8 `data` and the W4 K2 nibbles are released.
+    ///
+    /// Results are unchanged (every path is bit-identical). Call after every load-time
+    /// transform, and never for an act7 engine. Returns the bytes released.
+    pub fn slim_w4_oracles(&mut self, isa: crate::kernels::Isa) -> usize {
+        use crate::kernels::Isa;
+        let mut freed = 0;
+        for (_, _, l) in self.linears_mut() {
+            let (Some(w4), Some(q)) = (l.w4.as_mut(), l.q.as_mut()) else {
+                continue;
+            };
+            let before = q.data.len() + q.mm.len() + 4 * q.qsum.len() + w4.data.len();
+            match isa {
+                Isa::Avx2Fma | Isa::Avx512Vnni => q.release_codes(false),
+                Isa::Neon if !q.mm.is_empty() && !w4.mm4.is_empty() => {
+                    q.release_codes(true);
+                    w4.release_k2();
+                }
+                _ => continue,
+            }
+            freed += before - (q.data.len() + q.mm.len() + 4 * q.qsum.len() + w4.data.len());
+        }
+        freed
+    }
+
     /// Drop the W4 kernel packings, keeping their int8 oracles (bit-exactness control).
     pub fn drop_w4_kernels(&mut self) {
         for (_, _, l) in self.linears_mut() {

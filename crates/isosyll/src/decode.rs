@@ -78,6 +78,18 @@ fn load_bundle(root: &Path, live_only: bool) -> Result<Arc<Model>, String> {
     .map_err(|e| format!("{}: {e}", root.display()))?;
     let mut model = model;
     w4_ptq_screen(&mut model);
+    // W4 layers: release int8 bytes that no routed kernel reads (bit-identical; isosyll
+    // engines never use act7). ISOSYLL_W4_KEEP_ORACLE=1 keeps them (RSS A/B control).
+    if std::env::var_os("ISOSYLL_W4_KEEP_ORACLE").is_none() {
+        model.slim_w4_oracles(Isa::detect());
+    }
+    // Loading reads each weight file into a buffer and packs it (and slimming frees the
+    // int8 codes of W4 layers); glibc keeps those freed pages mapped. Return them.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only releases free heap pages; no live allocation is touched.
+    unsafe {
+        libc::malloc_trim(0);
+    }
     if model.int8_prepared.is_none() {
         return Err(format!(
             "{}: bundle has no weights.int8.safetensors (INT8 bundle required)",

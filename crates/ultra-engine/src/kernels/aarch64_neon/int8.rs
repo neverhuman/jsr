@@ -104,12 +104,22 @@ pub(crate) fn gemm_i8_panels(
     let width = (p1 * NR).min(n) - col0;
     assert!(ldo >= width && out.len() >= (rows - 1) * ldo + width);
     assert!(a.len() >= rows * kp && sa.len() >= rows && ca.len() >= rows);
-    assert!(w.data.len() == w.panels() * kp * NR && w.scale.len() == w.panels() * NR);
+    // `data` may be released when the i8mm `mm` packing holds the codes (slimmed W4 oracle);
+    // every row count then runs from `mm`.
+    let has_data = !w.data.is_empty();
+    assert!(
+        (if has_data { w.data.len() } else { w.mm.len() }) == w.panels() * kp * NR
+            && w.scale.len() == w.panels() * NR
+    );
     let dot = has_dotprod();
     let mm = has_i8mm() && !w.mm.is_empty();
+    assert!(
+        has_data || mm,
+        "int8 codes released without an i8mm packing"
+    );
     // Multi-panel small-M fast paths: saturate Apple Silicon's 4-wide NEON pipes and avoid
     // half-empty zero-row `smmla` work on `rows == 1`.
-    if rows == 1 && dot {
+    if rows == 1 && dot && has_data {
         // SAFETY: dotprod availability checked by has_dotprod(); bounds asserted above.
         unsafe {
             super::small_m::gemm_m1_sdot(w, a, sa[0], ca[0], out, p0, p1);
@@ -131,8 +141,7 @@ pub(crate) fn gemm_i8_panels(
         return;
     }
     for p in p0..p1 {
-        let panel = w.panel(p);
-        let mmp = w.mm_panel(p);
+        let mmp = if mm { w.mm_panel(p) } else { &[][..] };
         let ncols = NR.min(n - p * NR);
         let ep = Epilogue::for_panel(w, p);
         let mut r = 0;
@@ -150,6 +159,7 @@ pub(crate) fn gemm_i8_panels(
             while r < rows {
                 let m = (rows - r).min(MR8);
                 let ar = &a[r * kp..(r + m) * kp];
+                let panel = w.panel(p);
                 let acc = if dot {
                     // SAFETY: dotprod availability checked by has_dotprod().
                     unsafe { acc_sdot(ar, kp, panel, m) }

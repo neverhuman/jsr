@@ -18,9 +18,9 @@
 use crate::kernels::{Isa, PackedF32, NR};
 
 mod ternary;
-pub use ternary::{linear_t, PackedT};
+pub use ternary::{PackedT, linear_t};
 pub mod w4;
-pub use w4::{gemm_w4, w4_kernel_wins, PackedW4};
+pub use w4::{PackedW4, gemm_w4, w4_kernel_wins};
 
 #[cfg(target_os = "linux")]
 fn advise_hugepage<T>(buf: &[T]) {
@@ -105,6 +105,22 @@ impl PackedI8 {
 
     pub fn panels(&self) -> usize {
         self.n.div_ceil(NR)
+    }
+
+    /// True when the weight codes were released because a W4 twin serves every row count
+    /// (see `Model::slim_w4_oracles`): only scales, sums and bias remain.
+    pub fn is_hollow(&self) -> bool {
+        self.data.is_empty() && self.mm.is_empty()
+    }
+
+    /// Release the canonical int8 codes (`data`, and the VNNI `qsum`); with `keep_mm` the
+    /// aarch64 `mm` packing stays and the NEON int8 kernel runs every row count from it.
+    pub(crate) fn release_codes(&mut self, keep_mm: bool) {
+        self.data = Vec::new();
+        self.qsum = Vec::new();
+        if !keep_mm {
+            self.mm = Vec::new();
+        }
     }
 
     pub fn panel(&self, p: usize) -> &[i8] {

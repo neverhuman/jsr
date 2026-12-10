@@ -119,6 +119,15 @@ pub fn linear(
             // W4 is bit-identical to its int8 oracle `p`; act7 and the panel-split pool keep
             // the int8 tile (same results, different arithmetic paths).
             _ => match &lin.w4 {
+                // A hollow oracle (codes released, `Model::slim_w4_oracles`) always takes W4,
+                // which is exact for 8-bit activations only: act7 engines must not slim.
+                Some(w4) if p.is_hollow() => {
+                    assert!(
+                        !q.act7,
+                        "act7 needs the int8 oracle; do not slim W4 oracles"
+                    );
+                    quant::linear_w4(isa, w4, x, rows, out, q)
+                }
                 Some(w4) if !q.act7 && q.split.is_none() && quant::w4_kernel_wins(isa, rows) => {
                     quant::linear_w4(isa, w4, x, rows, out, q)
                 }

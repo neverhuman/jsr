@@ -121,3 +121,23 @@ fn from_int8_codes_round_trips_and_rejects_non_w4_codes() {
         "127 is not a w4 code"
     );
 }
+
+#[test]
+fn release_k2_keeps_codes_via_mm4() {
+    let mut seed = 0x5eed_4444u64;
+    let mut w = random_layer(37, 48, &mut seed);
+    if w.mm4.is_empty() {
+        return; // no i8mm packing on this machine
+    }
+    let before: Vec<i8> = (0..37)
+        .flat_map(|r| (0..48).map(move |k| (r, k)))
+        .map(|(r, k)| w.code(r, k))
+        .collect();
+    w.release_k2();
+    assert!(w.data.is_empty());
+    let after: Vec<i8> = (0..37)
+        .flat_map(|r| (0..48).map(move |k| (r, k)))
+        .map(|(r, k)| w.code(r, k))
+        .collect();
+    assert_eq!(before, after);
+}

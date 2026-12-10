@@ -202,8 +202,20 @@ impl PackedW4 {
         Ok(w)
     }
 
+    /// Release the x86 K2 nibbles when the aarch64 `mm4` packing holds the same codes.
+    pub(crate) fn release_k2(&mut self) {
+        if !self.mm4.is_empty() {
+            self.data = Vec::new();
+        }
+    }
+
     /// The nibble of channel `row`, column `kk`.
     pub fn nibble(&self, row: usize, kk: usize) -> u8 {
+        if self.data.is_empty() {
+            let (p, j, h, c) = (row / NR, row % NR, kk / 16, kk % 16);
+            let v = self.mm4[(p * (self.kp / 16) + h) * 128 + (j / 2) * 16 + (j % 2) * 8 + c % 8];
+            return if c < 8 { v & 0x0F } else { v >> 4 };
+        }
         let (ix, hi) = byte_index(self.kp, row / NR, kk, row % NR);
         if hi {
             self.data[ix] >> 4
