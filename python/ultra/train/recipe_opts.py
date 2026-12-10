@@ -26,6 +26,8 @@ def model_overrides(base: ModelConfig, cfg) -> ModelConfig:
         base = dataclasses.replace(base, pred_ctx=cfg.pred_ctx)
     if getattr(cfg, "text_tables_dim", 0):
         base = dataclasses.replace(base, text_tables_dim=int(cfg.text_tables_dim))
+    if getattr(cfg, "qat", ""):
+        base = dataclasses.replace(base, qat=str(cfg.qat))
     return base
 
 
@@ -42,6 +44,14 @@ def add_wave2_args(ap) -> None:
     ap.add_argument("--mcr-weight", type=float, default=None)
     ap.add_argument("--etm-kd-weight", type=float, default=None)
     ap.add_argument("--etm-kd-mode", default=None, choices=("exact", "bound"))
+    ap.add_argument("--arpax-labels", default=None)
+    ap.add_argument("--arpax-weight", type=float, default=None)
+    ap.add_argument("--arpax-d-hid", type=int, default=None)
+    ap.add_argument("--dual-view-weight", type=float, default=None)
+    ap.add_argument("--dual-view-enc-weight", type=float, default=None)
+    ap.add_argument("--qat", default=None, choices=("none", "ternary", "w4", "w4_pre"))
+    ap.add_argument("--parent-kd-weight", type=float, default=None)
+    ap.add_argument("--parent-kd-enc-weight", type=float, default=None)
     ap.add_argument("--loss-trunc-q", type=float, default=None)
     ap.add_argument("--loss-trunc-warmup", type=int, default=None)
     ap.add_argument("--loss-trunc-mode", default=None, choices=("drop", "cauchy", "tukey"))
@@ -51,8 +61,11 @@ def add_wave2_args(ap) -> None:
 
 
 def apply_wave2_args(cfg, args) -> None:
-    for name in ("mcr_weight", "etm_kd_weight", "etm_kd_mode", "loss_trunc_q", "loss_trunc_warmup",
-                 "loss_trunc_mode", "specaug_time_warp", "bpe_dropout_p", "bpe_dropout_alpha"):
+    for name in ("mcr_weight", "etm_kd_weight", "etm_kd_mode", "arpax_labels", "arpax_weight",
+                 "arpax_d_hid", "dual_view_weight", "dual_view_enc_weight", "qat",
+                 "parent_kd_weight", "parent_kd_enc_weight",
+                 "loss_trunc_q", "loss_trunc_warmup", "loss_trunc_mode",
+                 "specaug_time_warp", "bpe_dropout_p", "bpe_dropout_alpha"):
         val = getattr(args, name, None)
         if val is not None:
             setattr(cfg, name, val)
@@ -74,6 +87,14 @@ def wave2_loss_kwargs(cfg, truncator, step: int) -> dict:
         kw["loss_trunc"], kw["loss_trunc_step"] = truncator, step
     if getattr(cfg, "etm_kd_weight", 0.0) > 0.0:
         kw["etm_kd_weight"], kw["etm_kd_mode"] = cfg.etm_kd_weight, cfg.etm_kd_mode
+    if getattr(cfg, "arpax_weight", 0.0) > 0.0:
+        kw["arpax_weight"] = cfg.arpax_weight
+    if getattr(cfg, "dual_view_weight", 0.0) > 0.0:
+        kw["dual_view_weight"] = cfg.dual_view_weight
+        kw["dual_view_enc_weight"] = getattr(cfg, "dual_view_enc_weight", 0.1)
+    if getattr(cfg, "parent_kd_weight", 0.0) > 0.0:
+        kw["parent_kd_weight"] = cfg.parent_kd_weight
+        kw["parent_kd_enc_weight"] = getattr(cfg, "parent_kd_enc_weight", 1.0)
     return kw
 
 
@@ -84,12 +105,14 @@ def check_init_compatible(src: ModelConfig, dst: ModelConfig) -> None:
     from train.errors import CheckpointError
 
     tables_ok = (src.text_tables_dim == dst.text_tables_dim) or (src.text_tables_dim == 0 and dst.text_tables_dim > 0)
+    arpax_ok = (src.arpax_vocab == dst.arpax_vocab) or (not src.arpax_vocab and bool(dst.arpax_vocab))
     s = dataclasses.replace(src, qat="none", qat_stem="none", pred_ctx=dst.pred_ctx,
                             text_tables_dim=dst.text_tables_dim,
+                            arpax_vocab=dst.arpax_vocab, arpax_d_hid=dst.arpax_d_hid,
                             encoder=dataclasses.replace(src.encoder, chunk=dst.encoder.chunk,
                                                         left_context=dst.encoder.left_context,
                                                         layer_drop=dst.encoder.layer_drop))
-    if not tables_ok or s != dataclasses.replace(dst, qat="none", qat_stem="none") or src.pred_ctx > dst.pred_ctx:
+    if not tables_ok or not arpax_ok or s != dataclasses.replace(dst, qat="none", qat_stem="none") or src.pred_ctx > dst.pred_ctx:
         raise CheckpointError("--init-from checkpoint has a different model config")
 
 

@@ -311,6 +311,10 @@ class Trainer:
                                     **({"balancer_weight": self.cfg.balancer_weight}
                                        if self.cfg.balancer_weight else {}),
                                     **({"ctx": b.ctx} if b.ctx is not None else {}),
+                                    **({"etm_kd": b.etm_kd} if b.etm_kd is not None else {}),
+                                    **({"phones": b.phones} if b.phones is not None else {}),
+                                    **({"clean_feats": b.clean_feats} if b.clean_feats is not None else {}),
+                                    **({"parent_model": self.parent_model} if getattr(self, "parent_model", None) is not None else {}),
                                     **anchor_kwargs(self.cfg, b),
                                     **(self._wave2_kwargs() if b.active or not self.cfg.seal_data_identity else {}))
         if self.world > 1:  # this rank's own forward time: its speed for throughput-weighted shards
@@ -373,6 +377,8 @@ class Trainer:
                    if "anchor_risk" in out else {}),
                 **({"mcr_kl": float(out["mcr_kl"].detach())} if "mcr_kl" in out else {}),
                 **({"etm_kd": float(out["etm_kd"].detach())} if "etm_kd" in out else {}),
+                **({"arpax_ctc": float(out["arpax_ctc"].detach())} if "arpax_ctc" in out else {}),
+                **({"dual_view": float(out["dual_view"].detach())} if "dual_view" in out else {}),
                 **({"text_loss": float(out["text_loss"])} if "text_loss" in out else {})}
 
     def _wave2_kwargs(self) -> dict:
@@ -852,6 +858,22 @@ def main(argv=None) -> int:
         from train.fact_hooks import fact_aug_from_cfg
         from train.label_map import label_map_from_cfg
 
+        arpax_store = None
+        if cfg.arpax_labels:
+            from phonetics.build_labels_v2 import PhoneLabelsV2
+
+            arpax_store = PhoneLabelsV2(cfg.arpax_labels)
+            model_cfg = dataclasses.replace(
+                model_cfg,
+                arpax_vocab=tuple(arpax_store.vocab),
+                arpax_d_hid=cfg.arpax_d_hid,
+            )
+            print(json.dumps({"kind": "arpax", "entries": len(arpax_store),
+                              "vocab_size": arpax_store.vocab_size, "sha256": arpax_store.sha256}),
+                  flush=True)
+        etm_vocab_nb = (model_cfg.vocab_rnnt - 1) if cfg.etm_kd_weight > 0.0 else 0
+        if cfg.etm_kd_weight > 0.0 and not cfg.kd_dir:
+            ap.error("--etm-kd-weight > 0 requires --kd-dir")
         source = ParquetBatches(list(a.splits), feat, cfg.seed, cfg.budget_s, cfg.max_batch,
                                 cfg.max_seconds, workers=cfg.workers,
                                 speed_perturb=tuple(float(v) for v in cfg.speed_perturb.split(",")
@@ -864,7 +886,9 @@ def main(argv=None) -> int:
                                 dur_tables=cfg.dur_tables, node_shards=cfg.node_shards,
                                 bpe_dropout_p=cfg.bpe_dropout_p, bpe_dropout_alpha=cfg.bpe_dropout_alpha,
                                 collate_ahead=cfg.collate_ahead, fact_aug=fact_aug_from_cfg(cfg),
-                                label_map=label_map_from_cfg(cfg))
+                                label_map=label_map_from_cfg(cfg),
+                                arpax_labels=arpax_store, etm_vocab_nb=etm_vocab_nb,
+                                dual_view=cfg.dual_view_weight > 0.0)
         dev = load_dev(cfg.dev_split, cfg.dev_limit, feat) if cfg.eval_every and not a.preflight_only else None
     from train.dist import broadcast_state, init_from_env
 
@@ -915,7 +939,15 @@ def main(argv=None) -> int:
 
         if cfg.seal_data_identity and p.get("tokenizer_sha256") != tok_r.sha256:
             raise CheckpointError("registered seed and current RNN-T tokenizer differ")
-        load_init_state(tr.model, p["model"], ModelConfig.from_dict(p["model_config"]), tr.model_cfg)
+        src_mcfg = ModelConfig.from_dict(p["model_config"])
+        src_sd = p.get("ema") or p["model"] if getattr(cfg, "parent_kd_weight", 0.0) > 0.0 else p["model"]
+        load_init_state(tr.model, src_sd, src_mcfg, tr.model_cfg)
+        if getattr(cfg, "parent_kd_weight", 0.0) > 0.0:
+            pm = ASRModel(src_mcfg).to(tr.device).eval()
+            pm.load_state_dict(src_sd, strict=True)
+            for param in pm.parameters():
+                param.requires_grad_(False)
+            tr.parent_model = pm
         tr.initial_checkpoint_sha256 = a.init_sha256
         tr.log({"kind": "start", "init_from": a.init_from, "init_step": p["step"],
                 "params": tr.model.num_params(), "device": str(tr.device),

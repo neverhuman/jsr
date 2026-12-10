@@ -175,6 +175,46 @@ class TeacherStore:
             self.counts["accepted"] += 1
         return ids, lp, u, bool(ok)
 
+    def get_etm(
+        self,
+        uid: str,
+        speed: float,
+        target_ids: list[int] | np.ndarray,
+        vocab_nb: int,
+    ) -> tuple[torch.Tensor, torch.Tensor] | None:
+        """Timing-free token-indexed ETM-KD targets `(q_tokens (S, V_nb), valid_mask (S,))`.
+
+        Reconstructs per-frame non-blank teacher distributions from cached top-k log-probs and
+        extracts LCS-matched reference token targets (retaining valid tokens even when the
+        teacher disagrees elsewhere in the utterance).
+        """
+        from train.etm_kd import extract_teacher_token_targets
+
+        row = self._entries.get((uid, _speed_key(speed)))
+        if row is None:
+            return None
+        ids, lp, _, _, emitted = row
+        tt = len(emitted)
+        if tt == 0:
+            return None
+        # Materialize non-blank probabilities on emitting frames only (compact & exact)
+        emit_frames = np.flatnonzero(emitted > 0)
+        if emit_frames.size == 0:
+            return None
+        probs = torch.zeros((tt, vocab_nb), dtype=torch.float32)
+        for t in emit_frames.tolist():
+            frame_ids = np.asarray(ids[t], dtype=np.int64)
+            frame_p = np.exp(np.asarray(lp[t], dtype=np.float32))
+            for tid, prob in zip(frame_ids, frame_p, strict=True):
+                # R0 id > 0 -> student id (tid + 1) -> non-blank column (student_id - 1) == tid
+                if tid > 0 and tid < vocab_nb:
+                    probs[t, tid] += float(prob)
+            if float(probs[t].sum()) <= 0.0:
+                em_col = int(emitted[t])
+                if 0 <= em_col < vocab_nb:
+                    probs[t, em_col] = 1.0
+        return extract_teacher_token_targets(emitted, probs, target_ids, shift_r0_ids=True)
+
 
 def r0_to_student(ids: torch.Tensor) -> torch.Tensor:
     """R0 ids (blank 0, piece p) -> student output indices (blank 0, piece p + 1)."""

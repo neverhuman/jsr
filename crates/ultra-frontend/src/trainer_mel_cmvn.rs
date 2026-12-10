@@ -1,6 +1,17 @@
 //! Global cepstral mean and variance normalisation (CMVN) table for `TrainerLogMel`.
 
+use crate::trainer_mel::SPEC_BINS;
 use crate::{FrontendError, MEL_BINS};
+
+/// Output of a single 0-ULP portable 512-pt RFFT + mel projection frame, exposing pre-log mel
+/// energies and complex FFT bins for zero-extra-FFT downstream consumers (`cochlea_v6`, `regime`).
+#[derive(Debug, Clone)]
+pub struct PortableFrameSpectrum {
+    pub log_mel_cmvn: [f32; MEL_BINS],
+    pub mel_energy: [f32; MEL_BINS],
+    pub spec_re: [f64; SPEC_BINS],
+    pub spec_im: [f64; SPEC_BINS],
+}
 
 /// Validated global affine CMVN statistics (`(x - mean) * istd`).
 #[derive(Debug, Clone, PartialEq)]
