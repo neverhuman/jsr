@@ -35,6 +35,29 @@ pub struct PackedW4 {
     pub(crate) scale: Vec<f32>,
     pub(crate) wsum: Vec<f32>,
     pub(crate) bias: Vec<f32>,
+    /// aarch64 i8mm packing (empty elsewhere, or when `k` is not a multiple of 16): per panel,
+    /// per 16 columns, 8 vectors of 16 bytes, vector `cp` holding channels `2cp, 2cp + 1` of
+    /// the panel (8 bytes each); byte `c` of a channel's half holds column `16h + c` in the low
+    /// nibble and `16h + 8 + c` in the high one. Fed raw to `usmmla` / `usdot` as the
+    /// unsigned operand, so the in-register unpack is one `and` or one `ushr`.
+    pub(crate) mm4: Vec<u8>,
+}
+
+/// The [`PackedW4::mm4`] layout of row-major nibbles `u` (`n x k`, `k % 16 == 0`).
+pub(crate) fn pack_mm4(n: usize, k: usize, u: &[u8]) -> Vec<u8> {
+    let panels = n.div_ceil(NR);
+    let mut mm = vec![0u8; panels * (k / 16) * 128];
+    for row in 0..n {
+        let (p, j) = (row / NR, row % NR);
+        for h in 0..k / 16 {
+            for c in 0..8 {
+                let lo = u[row * k + 16 * h + c];
+                let hi = u[row * k + 16 * h + 8 + c];
+                mm[(p * (k / 16) + h) * 128 + (j / 2) * 16 + (j % 2) * 8 + c] = lo | (hi << 4);
+            }
+        }
+    }
+    mm
 }
 
 #[inline]
@@ -62,7 +85,9 @@ impl PackedW4 {
     }
     /// Resident weight bytes (nibbles plus the three per-channel f32 vectors).
     pub fn bytes(&self) -> usize {
-        self.data.len() + 4 * (self.scale.len() + self.wsum.len() + self.bias.len())
+        self.data.len()
+            + self.mm4.len()
+            + 4 * (self.scale.len() + self.wsum.len() + self.bias.len())
     }
 
     /// Build from row-major nibbles `u` (`n x k`, each `<= 15`), per-channel scales and an
@@ -108,6 +133,11 @@ impl PackedW4 {
         if let Some(bias) = bias {
             b[..n].copy_from_slice(bias);
         }
+        let mm4 = if crate::kernels::wants_mm_packing() && kp.is_multiple_of(16) {
+            pack_mm4(n, k, u)
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             n,
             k,
@@ -116,6 +146,7 @@ impl PackedW4 {
             scale: sc,
             wsum,
             bias: b,
+            mm4,
         })
     }
 
@@ -216,6 +247,10 @@ impl PackedW4 {
 pub fn w4_kernel_wins(isa: Isa, rows: usize) -> bool {
     match isa {
         Isa::Avx2Fma | Isa::Avx512Vnni => true,
+        // i8mm `usmmla` on `mm4` (v6 W1.2b); without it only the M = 1 `sdot` path wins.
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => rows == 1 || crate::kernels::aarch64_neon::has_i8mm(),
+        #[cfg(not(target_arch = "aarch64"))]
         Isa::Neon => rows == 1,
         _ => false,
     }

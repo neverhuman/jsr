@@ -23,6 +23,7 @@ mod ops_fast;
 mod small_m;
 mod smmla;
 mod w4;
+mod w4_mm;
 #[cfg(test)]
 mod tests;
 

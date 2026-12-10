@@ -17,6 +17,10 @@ pub(crate) fn gemm_w4(
     rows: usize,
     out: &mut [f32],
 ) -> bool {
+    if super::int8::has_i8mm() && !w.mm4.is_empty() {
+        super::w4_mm::gemm_w4_mm(w, a, sa, ca, rows, out);
+        return true;
+    }
     if !super::int8::has_dotprod() {
         return false;
     }
