@@ -40,7 +40,14 @@ fn same(x: &[f32], y: &[f32]) -> bool {
 #[test]
 fn w4_matches_scalar_and_int8_oracle_bit_for_bit() {
     let mut seed = 0x5151_2027_u64;
-    for &(n, k) in &[(1536, 384), (384, 1536), (1152, 384), (37, 72), (320, 384), (16, 8)] {
+    for &(n, k) in &[
+        (1536, 384),
+        (384, 1536),
+        (1152, 384),
+        (37, 72),
+        (320, 384),
+        (16, 8),
+    ] {
         let w = random_layer(n, k, &mut seed);
         let oracle = w.to_packed_i8();
         for rows in [1usize, 2, 3, 4, 5, 9] {
@@ -81,7 +88,9 @@ fn rtn_is_mid_rise_and_round_trips_codes() {
     let w: Vec<f32> = (0..16 * 8).map(|i| (i as f32 - 64.0) * 0.01).collect();
     let p = PackedW4::quantize_rtn(&w, 16, 8, None).expect("rtn");
     for row in 0..16 {
-        let mx = w[row * 8..row * 8 + 8].iter().fold(0f32, |a, v| a.max(v.abs()));
+        let mx = w[row * 8..row * 8 + 8]
+            .iter()
+            .fold(0f32, |a, v| a.max(v.abs()));
         assert_eq!(p.scale[row], mx / 15.0);
         for kk in 0..8 {
             let q = p.code(row, kk);
@@ -107,5 +116,8 @@ fn from_int8_codes_round_trips_and_rejects_non_w4_codes() {
     let back = PackedW4::from_int8_codes(&w.to_packed_i8()).expect("w4 codes");
     assert_eq!(back, w);
     let int8 = PackedI8::quantize(&vec![0.5f32; 16 * 8], 16, 8, None);
-    assert!(PackedW4::from_int8_codes(&int8).is_err(), "127 is not a w4 code");
+    assert!(
+        PackedW4::from_int8_codes(&int8).is_err(),
+        "127 is not a w4 code"
+    );
 }

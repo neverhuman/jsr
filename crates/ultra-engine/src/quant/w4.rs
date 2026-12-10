@@ -15,7 +15,7 @@
 //!   sum is at most `2 * 15 * 128 = 3 840`, so eight of them (30 720) fit i16 and the
 //!   widening to i32 is deferred over 8 column groups.
 
-use super::{PackedI8, KG};
+use super::{KG, PackedI8};
 use crate::kernels::{Isa, NR};
 
 /// Columns per packed block (two `KG` groups, one per nibble).
@@ -231,6 +231,12 @@ pub fn gemm_w4(
         #[cfg(target_arch = "x86_64")]
         Isa::Avx2Fma | Isa::Avx512Vnni if Isa::Avx2Fma.is_available() => {
             crate::kernels::x86_avx2::gemm_w4(w, a, sa, ca, rows, out)
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => {
+            if !crate::kernels::aarch64_neon::gemm_w4(w, a, sa, ca, rows, out) {
+                gemm_w4_scalar(w, a, sa, ca, rows, out);
+            }
         }
         _ => gemm_w4_scalar(w, a, sa, ca, rows, out),
     }
