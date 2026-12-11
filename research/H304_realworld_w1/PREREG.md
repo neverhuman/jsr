@@ -35,3 +35,13 @@ Half = `dev` if `sha256("H304:" + unit)[0]` is even, else `test`.
    real-world dev WER (both sets, final and live) against the latest release: paired upper bound ≤ 0 or within
    noise as `tools.qualify` defines it. The sealed test read confirms.
 5. **Opponents** are decoded on the same dev halves, on spare hosts (xbabe1, xbabe2, H0), **never xbabe0**.
+
+## Amendment 1 (2026-12-11): O15 ruling, new selection sets
+- These sets are `DATA.lock` §O15 PUBLIC-TEST, sealed until `bench-freeze-v1`, and were read directly. See the ruling
+  in `DATA.lock`.
+- The **dev halves above are direction-setting only** (the W1 error anatomy). They select nothing.
+- The **test halves stay sealed**: texts removed from disk, refs hashes above, one read at `bench-freeze-v1`.
+- **Selection and gating sets** (rules 1 and 4 apply to these, not to the halves above): AMI IHM validation
+  and VoxPopuli EN validation, built by `tools/prepare_dev.py` into `/mnt/xbabe3-external/jsr/realworld_dev/`.
+  - Bootstrap cluster = speaker.
+  - Same normaliser, same empty-reference rule.

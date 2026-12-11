@@ -131,6 +131,7 @@ def main():
     ap.add_argument("--hyps", type=Path, required=True)
     ap.add_argument("--set", action="append", required=True, metavar="NAME=DIR")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--tag", default="v600")
     a = ap.parse_args()
     res = {}
     for spec in a.set:
@@ -142,8 +143,8 @@ def main():
             rows = [json.loads(x) for x in (a.hyps / f"{name}.{mode}.whisper.jsonl").read_text().splitlines()]
             res[f"{name} {mode}"] = analyse(rows, raw)
     a.out.mkdir(parents=True, exist_ok=True)
-    (a.out / "anatomy_v600.json").write_text(json.dumps(res, indent=1) + "\n")
-    (a.out / "anatomy_v600.md").write_text("# H304 real-world error anatomy, v6.0.0 (dev halves)\n\n" + render(res))
+    (a.out / f"anatomy_{a.tag}.json").write_text(json.dumps(res, indent=1) + "\n")
+    (a.out / f"anatomy_{a.tag}.md").write_text("# H304 real-world error anatomy, v6.0.0 (dev halves)\n\n" + render(res))
     print(render(res))
 
 

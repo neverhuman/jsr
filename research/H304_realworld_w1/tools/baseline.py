@@ -37,6 +37,9 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True, help="summary json/md (in the repo)")
     ap.add_argument("--hyps", type=Path, required=True, help="per-utterance hypotheses (data drive)")
     ap.add_argument("--jobs", type=int, default=32)
+    ap.add_argument("--tag", default="v600", help="output name: baseline_<tag>.json/.md")
+    ap.add_argument("--reuse-hyps", action="store_true",
+                    help="re-score saved <set>.<mode>.v1.jsonl hypotheses against the current refs (no decode)")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     a.hyps.mkdir(parents=True, exist_ok=True)
@@ -57,9 +60,14 @@ def main() -> int:
         res = {"refs_sha256": sha256_file(root / "refs.jsonl"), "utterances": len(rows), "audio_hours": audio_s / 3600}
         files = {}
         for mode in ("final", "live"):
-            scored, cpu = decode(a.isosyll, a.model, mode, rows, a.jobs)
-            res[f"{mode}_cpu_s_per_audio_s"] = cpu / audio_s
             v1 = a.hyps / f"{name}.{mode}.v1.jsonl"
+            if a.reuse_hyps:
+                saved = {r["id"]: r for r in map(json.loads, v1.read_text().splitlines())}
+                scored = [dict(saved[r["uid"]], ref=r["ref"], speaker=str(r["speaker"])) for r in rows]
+                res[f"{mode}_cpu_s_per_audio_s"] = float("nan")
+            else:
+                scored, cpu = decode(a.isosyll, a.model, mode, rows, a.jobs)
+                res[f"{mode}_cpu_s_per_audio_s"] = cpu / audio_s
             wh = a.hyps / f"{name}.{mode}.whisper.jsonl"
             write_jsonl(v1, scored)
             normed = [dict(r, ref=refs[r["id"]]["ref_whisper"], hyp=NORM(r["hyp"])) for r in scored]
@@ -78,7 +86,7 @@ def main() -> int:
             (a.hyps / f"{name}.{k}.score.json").write_text(json.dumps(rep, indent=1))
         summary["sets"][name] = res
         print(name, json.dumps(res), flush=True)
-    (a.out / "baseline_v600.json").write_text(json.dumps(summary, indent=1) + "\n")
+    (a.out / f"baseline_{a.tag}.json").write_text(json.dumps(summary, indent=1) + "\n")
     lines = ["| set | utts | hours | final WER (whisper norm) | live WER (whisper norm) | final (v1) | live (v1) | final CPU s/s | live CPU s/s |",
              "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     lines_e = []
@@ -91,7 +99,7 @@ def main() -> int:
             if e["utterances"]:
                 lines_e.append(f"- {name} {mode}: words emitted on {e['with_output']} of {e['utterances']} filler-only utterances "
                                f"({e['words']} words)")
-    (a.out / "baseline_v600.md").write_text("\n".join(lines) + "\n\nPooled WER. CPU is total decode CPU over audio seconds "
+    (a.out / f"baseline_{a.tag}.md").write_text("\n".join(lines) + "\n\nPooled WER. CPU is total decode CPU over audio seconds "
                                              "(niced, shared host; not an energy measurement).\n\n"
                                              + "Phantom output on filler-only utterances (excluded from WER):\n" + "\n".join(lines_e) + "\n")
     print("\n".join(lines))

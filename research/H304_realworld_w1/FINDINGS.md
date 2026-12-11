@@ -1,18 +1,32 @@
 # H304 W1 findings: v6.0.0 on real-world speech (dev halves)
 
-> **ON HOLD: owner ruling needed (integrity).** AMI-IHM test and VoxPopuli-EN test are registered in
-> `docs/ultra/DATA.lock` §O15 as PUBLIC-TEST, sealed until `bench-freeze-v1`, with one read through
-> `ultra.ood.load_split`. No freeze tag exists. H304's `prepare.py` read the reference texts directly from
-> the parquet shards (2026-12-11 ~00:20Z), and the v6.0.0 dev halves were decoded and scored. The test halves
-> were not decoded; their texts were removed from disk at 01:32Z (hashes kept). The read is logged in
-> `docs/ultra/LOOKS.jsonl`. Until the owner rules, nothing here may be used for selection.
+> **Integrity note and ruling.** AMI-IHM test and VoxPopuli-EN test are `DATA.lock` §O15 sealed sets. H304 read
+> their texts directly before any `bench-freeze-v1` tag (logged in `docs/ultra/LOOKS.jsonl`). Ruling (2026-12-11,
+> owner-delegated, recorded in `DATA.lock`): the halves scored here are **direction-setting only** and never
+> select, tune or gate a model. The unread halves stay sealed. Selection moves to the public AMI and VoxPopuli
+> **validation** splits (`PREREG.md` amendment 1).
 
 Pre-registration: [PREREG.md](PREREG.md). Tables: [results/baseline_v600.md](results/baseline_v600.md),
 [results/anatomy_v600.md](results/anatomy_v600.md). Decoded with the released v6.0.0 `isosyll` and model
 (MANIFEST `23853096d190`) through `tools.qualify.decode`. Primary WER uses the Open ASR Leaderboard
 normaliser. The test halves were not read.
 
-## Headline
+## Selection baseline: clean validation sets (the numbers future models must not regress)
+[results/baseline_v600_dev.md](results/baseline_v600_dev.md), [results/anatomy_v600_dev.md](results/anatomy_v600_dev.md);
+public AMI IHM validation and VoxPopuli EN validation (`PREREG.md` amendment 1):
+
+| clean dev | utterances | speakers | final WER | live WER | live − final (one-sided 95%) |
+|---|---:|---:|---:|---:|---|
+| AMI IHM validation | 13,098 (8.9 h) | 21 | **40.18%** | **44.81%** | +4.62 [+3.95, +5.39] pp |
+| VoxPopuli EN validation | 1,753 (5.0 h) | 71 | **17.63%** | **20.80%** | +3.18 [+2.93, +3.45] pp |
+
+The anatomy below (from the direction-only halves) holds on these sets:
+- AMI references contain "yeah" 2,996 times; v6.0.0 final writes it 36 times.
+- Clips under 2 s cause 31% (final) and 32% (live) of AMI errors.
+- VoxPopuli stays substitution-dominated (10.3 of 17.7 pp).
+- 58 VoxPopuli validation rows have an empty `raw_text`; their gold `normalized_text` is used.
+
+## Headline (direction-only O15 halves)
 
 | dev half | utterances | final WER | live WER | live − final (paired, one-sided 95%) |
 |---|---:|---:|---:|---|
