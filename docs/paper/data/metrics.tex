@@ -194,6 +194,9 @@
 \newcommand{\RsevenZipEnergy}{0.593}% [exploratory] J per audio-s
 \newcommand{\ScalarDiffs}{0}% [exploratory] utterances with a differing transcript
 \newcommand{\ScalarUtts}{730}% [exploratory] panel utterances compared
+\newcommand{\VerFiveSleepSilencePct}{$-$60.0}% [exploratory] %
+\newcommand{\VerFiveSleepSparsePct}{$-$31.9}% [exploratory] %
+\newcommand{\VerFiveWakeMs}{23.4}% [exploratory] ms
 \newcommand{\VfDiagInteriorPct}{86.8}% [exploratory] % of residual positions
 \newcommand{\VsChunkOne}{160}% [exploratory] ms
 \newcommand{\VsCpuPctOne}{45}% [exploratory] %
@@ -216,17 +219,14 @@
 \newcommand{\VsixMacFinBaseEnergyMj}{153.2}% [exploratory] mJ/audio-s
 \newcommand{\VsixMacFinBaseRssMb}{647}% [exploratory] MB
 \newcommand{\VsixMacFinBlocks}{8}% [exploratory] blocks
-\newcommand{\VsixMacFinCpuX}{0.547}% [exploratory] ratio
 \newcommand{\VsixMacFinEnergyMj}{85.8}% [exploratory] mJ/audio-s
 \newcommand{\VsixMacFinEnergyUb}{0.564}% [exploratory] ratio
 \newcommand{\VsixMacFinEnergyX}{0.559}% [exploratory] ratio
 \newcommand{\VsixMacFinRssMb}{447}% [exploratory] MB
 \newcommand{\VsixMacFinRssSavedMb}{200}% [exploratory] MB
-\newcommand{\VsixMacLiveBaseRssMb}{374}% [exploratory] MB
 \newcommand{\VsixMacLiveBlocks}{10}% [exploratory] blocks
 \newcommand{\VsixMacLiveCpuX}{0.998}% [exploratory] ratio
 \newcommand{\VsixMacLiveEnergyX}{0.999}% [exploratory] ratio
-\newcommand{\VsixMacLiveRssMb}{373}% [exploratory] MB
 \newcommand{\VsixResampFinFourFourA}{4.22}% [exploratory] % WER
 \newcommand{\VsixResampFinFourFourB}{4.21}% [exploratory] % WER
 \newcommand{\VsixResampLiveFourEightA}{5.17}% [exploratory] % WER
@@ -237,6 +237,5 @@
 \newcommand{\VsixZenFinRssMb}{406}% [exploratory] MB
 \newcommand{\VsixZenLiveBlocks}{6}% [exploratory] blocks
 \newcommand{\VsixZenLiveCpuX}{0.995}% [exploratory] ratio
-\newcommand{\VsixZenLiveRssMb}{314}% [exploratory] MB
 
 \newcommand{\MoneyCaption}{Dev-clean WER against energy per audio-second (log $x$) on the 730-utterance DEV panel (400-utt clean split, $y$ zoomed to 8\%); large diamonds mark Isosyll only; names and fills show throughput, green fastest (AMD core-energy registers, idle floor subtracted, median over core-clean counterbalanced blocks; Isosyll from the R8/R9 full-panel blocks, others in separate sessions (the R7 matched campaign on the \RsevenClips-clip subset); the \VsEnergyPctOne\% callout is the paired R8 ratio to Zipformer INT8; not wall power). Isosyll final (utterance-end pass) and live (160\,ms chunk) use one \ColdHeadModel\,MB INT8 artifact each, timed with Zipformer INT8 in the same quiet blocks; circles stream, squares are offline whole-clip, \S\ marks timing on a 73-clip subset only, and \ddag\ marks interim timing on a shared host.}

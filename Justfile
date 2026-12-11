@@ -178,7 +178,7 @@ paper-refresh: paper
     (cd python/ultra && "$pybin" -m pytest -q tests/test_paper_data.py tests/test_paper_evidence.py tests/test_paper_claims.py)
     echo "paper-refresh: docs/paper/paper.pdf, docs/paper/money.png and the README block are current"
 
-# Build the two-page CEO and CTO briefs (docs/briefs/isosyll-v4-*-brief.pdf, committed). Numbers come
+# Build the two-page CEO and CTO briefs (docs/briefs/isosyll-*-brief.pdf, committed). Numbers come
 # from docs/paper/data/metrics.tex. Fails unless each PDF is exactly 2 pages with Type 1 fonts only
 # and no overfull boxes. `just briefs --check` verifies the committed PDFs are current.
 briefs *args:

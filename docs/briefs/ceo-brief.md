@@ -1,6 +1,6 @@
 # Isosyll v6.0.0 — Executive Brief
 
-> **Download formatted 2-page PDF:** [**`isosyll-v4-ceo-brief.pdf`**](isosyll-v4-ceo-brief.pdf) *(publication layout with the throughput-colormap hero chart and directional heat-map scoreboard)*
+> **Download formatted 2-page PDF:** [**`isosyll-ceo-brief.pdf`**](isosyll-ceo-brief.pdf) *(publication layout with the throughput-colormap hero chart and directional heat-map scoreboard)*
 
 **Always Listening, Barely Computing: Speech Recognition on One CPU Core**
 

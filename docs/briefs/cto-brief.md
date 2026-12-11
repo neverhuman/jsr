@@ -1,6 +1,6 @@
 # Isosyll v6.0.0 — Technical & Architecture Brief
 
-> **Download formatted 2-page PDF:** [**`isosyll-v4-cto-brief.pdf`**](isosyll-v4-cto-brief.pdf) *(publication layout with the throughput-colormap hero chart, v6.0.0 engine deep dive, and directional heat-map comparison table)*
+> **Download formatted 2-page PDF:** [**`isosyll-cto-brief.pdf`**](isosyll-cto-brief.pdf) *(publication layout with the throughput-colormap hero chart, v6.0.0 engine deep dive, and directional heat-map comparison table)*
 
 **A Bit-Exact Streaming Speech Recognizer in One Pure-Rust Binary**
 
