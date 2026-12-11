@@ -1,0 +1,84 @@
+{
+ "isosyll_sha256": "938cff87aa1b921d7a72007d9a55840f61539b018d3bdba3f75b4c38be928be0",
+ "model_manifest_sha256": "23853096d190dbce784440c7b67a6b0b3fac0d5e87c9594daf7d8195de2156ee",
+ "normalisers": {
+  "whisper": "whisper_normalizer EnglishTextNormalizer",
+  "v1": "ultra-en-wer-norm/v1"
+ },
+ "sets": {
+  "ami": {
+   "refs_sha256": "c90cbb5d39e68ce3b3f4d5b15b541f8409b5e3976a5edadedca4e1c23bd39c55",
+   "utterances": 9867,
+   "audio_hours": 6.7620806770833335,
+   "final_cpu_s_per_audio_s": 0.32181251986494225,
+   "final_empty_ref": {
+    "utterances": 838,
+    "with_output": 116,
+    "words": 153
+   },
+   "live_cpu_s_per_audio_s": 1.385741707279359,
+   "live_empty_ref": {
+    "utterances": 838,
+    "with_output": 28,
+    "words": 47
+   },
+   "v1": {
+    "a_pooled": 0.44788108207921706,
+    "b_pooled": 0.49210599205982825,
+    "a_macro": 0.44788108207921706,
+    "b_macro": 0.49210599205982825,
+    "delta": 0.04422490998061118,
+    "lower": 0.037133907119613174,
+    "upper": 0.05086498563676989,
+    "utterances": 9867
+   },
+   "whisper": {
+    "a_pooled": 0.4256533369915632,
+    "b_pooled": 0.4730228410727759,
+    "a_macro": 0.4256533369915632,
+    "b_macro": 0.4730228410727759,
+    "delta": 0.04736950408121271,
+    "lower": 0.03993560518946415,
+    "upper": 0.05432564170288379,
+    "utterances": 9029
+   }
+  },
+  "voxpopuli": {
+   "refs_sha256": "e926b8031dab222610edc76f015abf6a9599dfad327da448cbe8ac8a64f366de",
+   "utterances": 889,
+   "audio_hours": 2.3781637673611113,
+   "final_cpu_s_per_audio_s": 0.3746786636190983,
+   "final_empty_ref": {
+    "utterances": 0,
+    "with_output": 0,
+    "words": 0
+   },
+   "live_cpu_s_per_audio_s": 1.203574481078871,
+   "live_empty_ref": {
+    "utterances": 0,
+    "with_output": 0,
+    "words": 0
+   },
+   "v1": {
+    "a_pooled": 0.1837959489872468,
+    "b_pooled": 0.21910165041260315,
+    "a_macro": 0.1837959489872468,
+    "b_macro": 0.21910165041260315,
+    "delta": 0.035305701425356356,
+    "lower": 0.035305701425356356,
+    "upper": 0.035305701425356356,
+    "utterances": 889
+   },
+   "whisper": {
+    "a_pooled": 0.17926269461927974,
+    "b_pooled": 0.21499219156689225,
+    "a_macro": 0.17926269461927974,
+    "b_macro": 0.21499219156689225,
+    "delta": 0.035729496947612516,
+    "lower": 0.035729496947612516,
+    "upper": 0.035729496947612516,
+    "utterances": 889
+   }
+  }
+ }
+}

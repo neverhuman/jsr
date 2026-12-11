@@ -53,6 +53,22 @@ d12cf94a7aa5686bd662b50f29f4974319ed274f68e653c181536ac587b9a2ff  test-clean.npz
 
 - **Caveat:** AMI has only 16 clusters, so its intervals will be wide. That is honest, not a defect.
 
+## O15 breach and ruling (2026-12-11)
+- **Breach:** H304 read both sets' texts directly (no `bench-freeze-v1`, not via `load_split`); see `docs/ultra/LOOKS.jsonl`.
+- **Ruling** (owner-delegated: "act like an owner and do what is best"; recommendation adopted by claude-v6):
+  - **Opened halves, direction-setting only:** AMI meetings EN2002/ES2004/IS1009 and 240 VoxPopuli sessions (H304 `PREREG.md`). Never used to select, tune or gate a model.
+  - **Unread halves stay sealed** for the one `bench-freeze-v1` read: AMI TS3003 (2,776 utts) and 249 VoxPopuli sessions (953 utts). Their texts were removed from disk; the refs hashes are in H304 `PREREG.md`.
+  - **A full-set O15 leaderboard claim is no longer clean.** Report the sealed halves as such.
+
+## Real-world dev (selection) sets, H304 (evaluation-only, not training), 2026-12-11
+- **ami-dev:** AMI IHM validation, `edinburghcstr/ami` @ `46f28f2503e2ec48f8867a84eef356c70476beab`, `ihm/validation-*.parquet`, CC BY 4.0.
+  - 18 meetings (ES2011, IB4001-4011, IS1008, TS3004), 21 speakers. No meeting shared with O15 AMI test.
+- **voxpopuli-dev:** VoxPopuli EN validation, `facebook/voxpopuli` @ `42f01879c780b4a2e90ec0b4f616c2ece526e4f1`, `en/validation-*.parquet`, CC0 1.0 + Europarl legal notice.
+  - 1,753 utts, with speaker ids and accent labels. No utterance shared with O15 VoxPopuli test.
+- **Use:** selection and gating for real-world WER (W2-W5); primary metric under the Open ASR Leaderboard normaliser (H304 `PREREG.md`).
+  - Training on these splits is **not** approved. AMI *train* would need its own record.
+- **Built by** `research/H304_realworld_w1/tools/prepare_dev.py` into `/mnt/xbabe3-external/jsr/realworld_dev/<set>/`.
+
 ## Libri-Light small + medium: TRAIN audio, pseudo-labelled (ULTRA v3.0.0 / v3.0.1), recorded 2026-11-23
 - **Source:** the Libri-Light `small` and `medium` archives (facebookresearch/libri-light, `data_preparation/README.md`), which are LibriVox audiobook recordings.
 - **Rights:**
