@@ -39,6 +39,7 @@ RESEARCH_RESAMP_44F = RESEARCH_V60 / "x86_zen2" / "cmp-44100-final.md"
 RESEARCH_RESAMP_48F = RESEARCH_V60 / "x86_zen2" / "cmp-48000-final.md"
 RESEARCH_RESAMP_48L = RESEARCH_V60 / "x86_zen2" / "cmp-48000-live.md"
 RESEARCH_G10 = Path("research/H303_v6_program/g10/g10_parity.json")
+RELEASE_V50_DOC = Path("docs/ultra/releases/v5.0.0.md")
 VS_V60 = RAW / "versus" / "v600"
 VS_V42 = RAW / "versus" / "v420"
 VS_V41 = RAW / "versus" / "v410"
@@ -960,6 +961,53 @@ def add_cost60(root: Path, rec) -> None:
                 workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
                 workload_digest=DIGEST,
                 source=rel.as_posix(),
+            )
+
+
+    # 7. v5.0.0 speech-gated sleep summary (from committed release record docs/ultra/releases/v5.0.0.md)
+    p_v50 = root / RELEASE_V50_DOC
+    if p_v50.is_file():
+        v50_txt = p_v50.read_text(encoding="utf-8")
+        m_sil = re.search(r"\*\*Silence:\*\*.*?\*\*([−-]?\d+\.\d+)%\*\*", v50_txt)
+        m_spa = re.search(r"\*\*Sparse speech:\*\*.*?\*\*([−-]?\d+\.\d+)%\*\*", v50_txt)
+        m_wake = re.search(r"p95 = (\d+\.\d+) ms", v50_txt)
+        if m_sil and m_spa and m_wake:
+            sil_v = -abs(float(m_sil.group(1).replace("−", "-")))
+            spa_v = -abs(float(m_spa.group(1).replace("−", "-")))
+            wake_v = float(m_wake.group(1))
+            src = RELEASE_V50_DOC.as_posix()
+            rec.add(
+                "VerFiveSleepSilencePct",
+                tex(_sg(sil_v, 1)),
+                raw=sil_v,
+                unit="%",
+                label="exploratory",
+                configuration="v5.0.0 Sentinel0/Earshot speech-gated sleep app CPU energy change on silence (M4 Max, 30 paired runs)",
+                workload="60 s silence windows, 5 counterbalanced AB/BA pairs",
+                workload_digest="v5.0.0-m4max-sleep",
+                source=src,
+            )
+            rec.add(
+                "VerFiveSleepSparsePct",
+                tex(_sg(spa_v, 1)),
+                raw=spa_v,
+                unit="%",
+                label="exploratory",
+                configuration="v5.0.0 Sentinel0/Earshot speech-gated sleep app CPU energy change on sparse speech (M4 Max, 30 paired runs)",
+                workload="60 s sparse-speech windows, 5 counterbalanced AB/BA pairs",
+                workload_digest="v5.0.0-m4max-sleep",
+                source=src,
+            )
+            rec.add(
+                "VerFiveWakeMs",
+                fmt(wake_v, 1),
+                raw=wake_v,
+                unit="ms",
+                label="exploratory",
+                configuration="v5.0.0 added time to first meaningful partial on wake (p95, 20 paired witnesses)",
+                workload="20 paired speech wake witnesses (M4 Max)",
+                workload_digest="v5.0.0-m4max-sleep",
+                source=src,
             )
 
 

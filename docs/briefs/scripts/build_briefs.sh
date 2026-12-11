@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministically build (or --check) the Isosyll v4.0.0 CEO and CTO PDF briefs.
+# Deterministically build (or --check) the Isosyll CEO and CTO PDF briefs.
 #
 # Run from the repository root (or via `just briefs`). Every measured number is a macro from
 # docs/paper/data/metrics.tex, which the briefs \input directly. The build fails on:
@@ -111,5 +111,5 @@ compile_one() {
   fi
 }
 
-compile_one "ceo-brief" "isosyll-v4-ceo-brief.pdf"
-compile_one "cto-brief" "isosyll-v4-cto-brief.pdf"
+compile_one "ceo-brief" "isosyll-ceo-brief.pdf"
+compile_one "cto-brief" "isosyll-cto-brief.pdf"

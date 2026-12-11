@@ -37,35 +37,35 @@ Zipformer's (\VsDeltaTwo\pp, bounds \VsLoTwo{} to \VsHiTwo\pp; lower on C at \Fi
 
 \para{What v6.0.0 changes (engine major on unchanged signed weights).}
 Release v6.0.0 ships the v6 engine on the unchanged signed v4.2.0 INT8 archive (\VsixGtenUtts/\VsixGtenUtts{}
-identical 16\,kHz text; DEV accuracy equals v4.2.0). Table~\ref{tab:v6engine} reports paired v6.0.0 vs.\ v5.2.0
-measurements on Apple \mbox{M3 Ultra} (OS process-energy estimate via \texttt{proc\_pid\_rusage}, never mixed with Zen~2 core-MSR energy)
+identical 16\,kHz text; DEV accuracy equals v4.2.0). Table~\ref{tab:v6engine} tracks v4.1 $\to$ v6.0 and paired v6.0.0 vs.\ v5.2.0
+measurements on Apple \mbox{M3 Ultra} (OS process energy via \texttt{proc\_pid\_rusage}, separate from core-MSR energy)
 and pinned Zen~2: commit-only final cuts \mbox{M3 Ultra} process energy to \VsixMacFinEnergyX$\times$ (ub \VsixMacFinEnergyUb;
-\VsixMacFinEnergyMj{} vs.\ \VsixMacFinBaseEnergyMj\,mJ/audio-s) and footprint by \VsixMacFinRssSavedMb\,MB (\VsixMacFinBlocks{} blocks),
-and Zen~2 final CPU to \VsixZenFinCpuX$\times$ (\VsixZenFinBlocks{} blocks). Live stays at parity (\VsixMacLiveEnergyX$\times$ energy,
-\VsixMacLiveCpuX$\times$ CPU over \VsixMacLiveBlocks{} \mbox{M3 Ultra} blocks; \VsixZenLiveCpuX$\times$ CPU over \VsixZenLiveBlocks{} Zen~2 blocks).
-Against v4.1.0 final, the underlying v4.2.0 final pass is \FinPanelPrevDelta\pp on the panel (\FinPanelPrevLo{} to \FinPanelPrevHi)
+\VsixMacFinEnergyMj{} vs.\ \VsixMacFinBaseEnergyMj\,mJ/audio-s) and footprint by \VsixMacFinRssSavedMb\,MB,
+and Zen~2 final CPU to \VsixZenFinCpuX$\times$; live stays at parity (\VsixMacLiveEnergyX$\times$ energy, \VsixMacLiveCpuX$\times$ CPU on \mbox{M3 Ultra};
+\VsixZenLiveCpuX$\times$ CPU on Zen~2). Against v4.1.0 final, the underlying v4.2.0 pass is \FinPanelPrevDelta\pp on the panel (\FinPanelPrevLo{} to \FinPanelPrevHi)
 and \FinCPrevDelta\pp on C (\FinCPrevLo{} to \FinCPrevHi; clean \FinPrevCClean$\to$\FinCClean\%); its gated beam-48 re-search is
-\FinSBaseDelta\pp on S (\FinSBaseLo{} to \FinSBaseHi), costing \FinGateCpuPct\% CPU and \FinGateEnergyPct\% energy at its
-+\FinGateBudgetPct\% budget in R9 (whole pass \FinCostCpuPct\% CPU, \FinCostEnergyPct\% energy vs.\ v4.1.0).
+\FinSBaseDelta\pp on S (\FinSBaseLo{} to \FinSBaseHi), costing \FinGateCpuPct\% CPU (\FinGateEnergyPct\% energy) at its
++\FinGateBudgetPct\% R9 budget (whole pass \FinCostCpuPct\% CPU, \FinCostEnergyPct\% energy vs.\ v4.1.0).
 
-\begin{table}[t]
+\begin{table*}[t]
 \centering
-\caption{\textbf{v6.0.0 engine vs.\ v5.2.0 on unchanged signed v4.2.0 weights} (730-utt panel, \VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text). Apple \mbox{M3 Ultra} uses OS process-energy estimates (\texttt{proc\_pid\_rusage}), never core-MSR energy.}
+\caption{\textbf{Release evolution (v4.1 $\to$ v6.0) and v6.0.0 paired verification} (730-utt panel and full DEV; accuracy matches v4.2.0, \VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text; Apple silicon uses \texttt{proc\_pid\_rusage} OS process energy, never core-MSR).}
 \label{tab:v6engine}
 \scriptsize
-\setlength{\tabcolsep}{2.6pt}
-\begin{tabular}{@{}lrrrr@{}}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llll@{}}
 \toprule
-Platform / mode & Blk & Energy & CPU & Mem.\ (MB) \\
+Release / platform & Full DEV (L / F) & Measured efficiency highlight & Memory / notes \\
 \midrule
-\mbox{M3 Ultra} final (OS) & \VsixMacFinBlocks & \textbf{\VsixMacFinEnergyX$\times$} & \VsixMacFinCpuX$\times$ & \VsixMacFinRssMb/\VsixMacFinBaseRssMb \\
-\mbox{M3 Ultra} live (OS) & \VsixMacLiveBlocks & \VsixMacLiveEnergyX$\times$ & \VsixMacLiveCpuX$\times$ & \VsixMacLiveRssMb/\VsixMacLiveBaseRssMb \\
-Zen~2 final (paired) & \VsixZenFinBlocks & -- & \textbf{\VsixZenFinCpuX$\times$} & \VsixZenFinRssMb/\VsixZenFinBaseRssMb \\
-Zen~2 live (paired) & \VsixZenLiveBlocks & -- & \VsixZenLiveCpuX$\times$ & \VsixZenLiveRssMb \\
+v4.1.0 (live LM, Zen~2 R8) & \LookLiveFullWer\% / \LookFinalFullWer\% & \ColdLiveSpeed$\times$ live, \ColdLiveWatts\,J/audio-s (\VsEnergyPctOne\% of Zipformer) & \ColdLiveRss\,MB live \\
+v4.2.0 (final pass, Zen~2 R9) & \LookLiveFullWer\% / \FinFullWer\% & \ColdHeadSpeed$\times$ final, \ColdHeadWatts\,J/audio-s (\FinFullClean\% full-DEV clean) & \ColdHeadRss\,MB final \\
+v5.0.0 (TUI + sleep, M4 Max) & \LookLiveFullWer\% / \FinFullWer\% & \VerFiveSleepSilencePct\% silence, \VerFiveSleepSparsePct\% sparse speech (30 paired runs) & \VerFiveWakeMs\,ms p95 wake \\
+v6.0.0 \mbox{M3 Ultra} (fin / live) & \LookLiveFullWer\% / \FinFullWer\% & \textbf{\VsixMacFinEnergyX$\times$} OS energy (\VsixMacFinBlocks\,blk) / \VsixMacLiveEnergyX$\times$ live (\VsixMacLiveBlocks\,blk) & \VsixMacFinRssMb{} vs.\ \VsixMacFinBaseRssMb\,MB \\
+v6.0.0 Zen~2 paired (fin / live) & \LookLiveFullWer\% / \FinFullWer\% & \textbf{\VsixZenFinCpuX$\times$} final CPU (\VsixZenFinBlocks\,blk) / \VsixZenLiveCpuX$\times$ live (\VsixZenLiveBlocks\,blk) & \VsixZenFinRssMb{} vs.\ \VsixZenFinBaseRssMb\,MB \\
 \bottomrule
 \end{tabular}
-\vspace{-4pt}
-\end{table}
+\vspace{-6pt}
+\end{table*}
 
 On full LibriSpeech DEV (\RelFullUtts{} utterances, which contains the selection half and is therefore
 descriptive), \ultra{} live reaches \LookLiveFullClean\% dev-clean, \LookLiveFullOther\% dev-other
