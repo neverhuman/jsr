@@ -1,0 +1,129 @@
+{
+  "schema": "ultra.score-report/v1",
+  "normaliser_id": "ultra-en-wer-norm/v1",
+  "normaliser_sha256": "988c59acad873bf0a0c50bdcf434dde0b5125cf51c2cef887bfc63f4f89113e8",
+  "weights": {
+    "voxpopuli": 1.0
+  },
+  "weights_sha256": "7eca3c3b22e6a24022552c33b8aa1582f8c514e681fd4b6d295c816469813c23",
+  "system_a": {
+    "utterances": 1753,
+    "datasets": {
+      "voxpopuli": {
+        "counts": {
+          "ref_words": 43892,
+          "hyp_words": 43839,
+          "matches": 36480,
+          "substitutions": 5641,
+          "deletions": 1771,
+          "insertions": 1718
+        },
+        "wer": 0.20801057140253348,
+        "utterances": 1753,
+        "speakers": 71,
+        "silence": {
+          "utterances": 0,
+          "inserted_words": 0,
+          "false_transcript_utterances": 0,
+          "seconds": null,
+          "insertions_per_hour": null,
+          "false_transcripts_per_hour": null
+        }
+      }
+    },
+    "pooled_wer": 0.20801057140253348,
+    "macro_wer": 0.20801057140253348
+  },
+  "system_b": {
+    "utterances": 1753,
+    "datasets": {
+      "voxpopuli": {
+        "counts": {
+          "ref_words": 43892,
+          "hyp_words": 43839,
+          "matches": 36480,
+          "substitutions": 5641,
+          "deletions": 1771,
+          "insertions": 1718
+        },
+        "wer": 0.20801057140253348,
+        "utterances": 1753,
+        "speakers": 71,
+        "silence": {
+          "utterances": 0,
+          "inserted_words": 0,
+          "false_transcript_utterances": 0,
+          "seconds": null,
+          "insertions_per_hour": null,
+          "false_transcripts_per_hour": null
+        }
+      }
+    },
+    "pooled_wer": 0.20801057140253348,
+    "macro_wer": 0.20801057140253348
+  },
+  "comparison": {
+    "macro_delta": {
+      "observed_a": 0.20801057140253348,
+      "observed_b": 0.20801057140253348,
+      "delta": 0.0,
+      "relative_delta": 0.0,
+      "lower": 0.0,
+      "upper": 0.0,
+      "replicates": 10000,
+      "seed": 20260101,
+      "alpha": 0.05,
+      "strata": [
+        {
+          "dataset": "voxpopuli",
+          "clusters": 71,
+          "den": 43892,
+          "sparse": false
+        }
+      ],
+      "limited": false
+    },
+    "pooled_delta": {
+      "observed_a": 0.20801057140253348,
+      "observed_b": 0.20801057140253348,
+      "delta": 0.0,
+      "relative_delta": 0.0,
+      "lower": 0.0,
+      "upper": 0.0,
+      "replicates": 10000,
+      "seed": 20260101,
+      "alpha": 0.05,
+      "strata": [
+        {
+          "dataset": "voxpopuli",
+          "clusters": 71,
+          "den": 43892,
+          "sparse": false
+        }
+      ],
+      "limited": false
+    },
+    "per_dataset": {
+      "voxpopuli": {
+        "observed_a": 0.20801057140253348,
+        "observed_b": 0.20801057140253348,
+        "delta": 0.0,
+        "relative_delta": 0.0,
+        "lower": 0.0,
+        "upper": 0.0,
+        "replicates": 10000,
+        "seed": 20260101,
+        "alpha": 0.05,
+        "strata": [
+          {
+            "dataset": "voxpopuli",
+            "clusters": 71,
+            "den": 43892,
+            "sparse": false
+          }
+        ],
+        "limited": false
+      }
+    }
+  }
+}
