@@ -119,7 +119,7 @@ impl Engine {
                     .map(|d| d.beam.get_or_insert_with(|| crate::beam::BeamState::new(m)))
                     .collect();
                 let lm_ref = self.lm.as_ref().map(|(l, c)| (l.as_ref(), *c));
-                crate::beam::beam_chunk_with_lm(
+                crate::beam::beam_chunk_with_lm_and_bias(
                     m,
                     self.isa,
                     self.precision,
@@ -127,6 +127,7 @@ impl Engine {
                     self.beam_max_symbols,
                     self.beam_margin,
                     lm_ref,
+                    self.context_bias.as_deref(),
                     &mut bs,
                     &ws.ns,
                     &ws.enc_out,
@@ -282,7 +283,7 @@ impl Engine {
         let mut offset = 0;
         for &n in &cache.steps {
             let end = offset + n * self.model.arch.joiner;
-            crate::beam::beam_chunk_with_lm(
+            crate::beam::beam_chunk_with_lm_and_bias(
                 &self.model,
                 self.isa,
                 self.precision,
@@ -290,6 +291,7 @@ impl Engine {
                 self.beam_max_symbols,
                 self.beam_margin,
                 lm,
+                self.context_bias.as_deref(),
                 &mut [&mut beam],
                 &[n],
                 &cache.frames[offset..end],

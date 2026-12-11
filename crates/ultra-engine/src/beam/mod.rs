@@ -36,12 +36,12 @@ pub(crate) use state::Cand;
 use state::{expand_hyps_multi, expand_hyps_single, fill_joiner_hid, populate_cand_probs};
 pub use state::{BeamState, Hyp};
 
-pub use state::{beam_chunk, beam_chunk_with_opts};
+pub use state::{beam_chunk, beam_chunk_with_lm, beam_chunk_with_opts};
 
-/// Beam search over one chunk with optional pure-Rust token n-gram shallow fusion + LODR
-/// (`crate::lm::NgramLm`) and exact branch-and-bound pruning.
+/// Beam search over one chunk with optional token n-gram shallow fusion + LODR and optional
+/// Aho-Corasick context-biasing trie (`crate::lm::ContextBiasTrie`).
 #[allow(clippy::too_many_arguments)]
-pub fn beam_chunk_with_lm(
+pub fn beam_chunk_with_lm_and_bias(
     m: &Model,
     isa: Isa,
     prec: Precision,
@@ -49,11 +49,13 @@ pub fn beam_chunk_with_lm(
     max_symbols: usize,
     beam_margin: f32,
     lm: Option<(&crate::lm::NgramLm, crate::lm::LmConfig)>,
+    bias: Option<&crate::lm::ContextBiasTrie>,
     states: &mut [&mut BeamState],
     ns: &[usize],
     enc: &[f32],
     ws: &mut DecWorkspace,
 ) -> Result<(), EngineError> {
+    let bias = bias.filter(|b| !b.is_empty());
     let (jn, v, blank) = (m.arch.joiner, m.arch.vocab, m.arch.blank);
     let initial = &m.arch.ctx_init;
     let max_sym = max_symbols.max(1);
@@ -199,6 +201,8 @@ pub fn beam_chunk_with_lm(
                         beam_margin,
                         lm,
                         states[s].hyps[0].lm_ctx,
+                        bias,
+                        states[s].hyps[0].bias_node,
                     ) {
                         ws.beam_fallback.push(idx);
                     }
@@ -375,6 +379,7 @@ pub fn beam_chunk_with_lm(
                         )
                     };
                     let base = st.hyps[h].score;
+                    let bias_node = st.hyps[h].bias_node;
                     if let Some((ngram, cfg)) = lm {
                         let ctx = st.hyps[h].lm_ctx.expect("lm_ctx refreshed");
                         score_nonblank_lm(
@@ -388,14 +393,18 @@ pub fn beam_chunk_with_lm(
                             ngram,
                             cfg,
                             &ctx,
+                            bias,
+                            bias_node,
                             &mut ws.beam_cands,
                             &mut ws.beam_shortlist,
                             &mut ws.beam_ub_buf,
                         );
                     } else {
+                        let bias_ub = bias.map_or(0.0, |b| b.max_delta(bias_node));
                         let slack = 1e-3f32.max(base.abs() * 1e-5);
                         if ws.beam_cands.len() == beam
-                            && base + (max_nb - lse) < ws.beam_cands[beam - 1].score - slack
+                            && base + (max_nb - lse) + bias_ub
+                                < ws.beam_cands[beam - 1].score - slack
                         {
                             continue;
                         }
@@ -403,7 +412,11 @@ pub fn beam_chunk_with_lm(
                             if k == blank {
                                 continue;
                             }
-                            let score = base + (x - lse);
+                            let score = if let Some(b) = bias {
+                                base + (x - lse) + b.step(bias_node, k).1
+                            } else {
+                                base + (x - lse)
+                            };
                             if ws.beam_cands.len() == beam && score < ws.beam_cands[beam - 1].score
                             {
                                 continue;
@@ -431,7 +444,7 @@ pub fn beam_chunk_with_lm(
                         continue;
                     }
                     populate_cand_probs(ws, blank, v, map_base, fb_base);
-                    expand_hyps_single(st, blank, nh, ws);
+                    expand_hyps_single(st, blank, nh, bias, ws);
                 } else {
                     if round == 0 && all_blank_distinct {
                         update_hyps_all_blank_inplace(
@@ -443,7 +456,7 @@ pub fn beam_chunk_with_lm(
                         continue;
                     }
                     populate_cand_probs(ws, blank, v, map_base, fb_base);
-                    expand_hyps_multi(st, s, blank, nh, ws);
+                    expand_hyps_multi(st, s, blank, nh, bias, ws);
                     if !st.hyps.is_empty() && round + 1 < max_sym {
                         ws.beam_next_active.push(s);
                     }

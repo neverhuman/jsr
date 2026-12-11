@@ -56,6 +56,10 @@ OPTIONS:
     --model DIR         model directory (see `isosyll --help` for the search order)
     --threads N         matrix-multiply threads (default 1, the measured setting)
     --rms-norm          final mode only: whole-segment RMS gain before the commit pass
+    --vocab FILE        opt-in phrase bias list (one phrase per line, optional TAB bonus)
+    --vocab-bonus F     default log-prob bonus for --vocab entries (default 1.25)
+    --session-bias      opt-in session lexical memory across utterances in one invocation
+    --session-bias-bonus F  log-prob bonus for recurring session words (default 0.75)
     -h, --help          show this help
 
 Output is one line of text per file, prefixed with `<path>TAB` when several files are given.
@@ -223,6 +227,42 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
             Dec::Live(Box::new(d))
         }
     };
+    let static_phrases: Vec<(String, f32)> = if let Some(vpath) = &a.vocab {
+        ultra_engine::ContextBiasTrie::parse_vocab_file(vpath, a.vocab_bonus)
+            .map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    if !static_phrases.is_empty() {
+        let model = match &dec {
+            Dec::Final(d) => d.model(),
+            Dec::Live(d) => d.model(),
+        };
+        let trie = ultra_engine::ContextBiasTrie::from_phrases(model, &static_phrases)
+            .map_err(|e| e.to_string())?;
+        if !trie.is_empty() {
+            let arc = std::sync::Arc::new(trie);
+            match &mut dec {
+                Dec::Final(d) => d.set_context_bias(Some(arc)),
+                Dec::Live(d) => d.set_context_bias(Some(arc)),
+            }
+        }
+    }
+    let mut session_mem = if a.session_bias {
+        Some(
+            ultra_engine::commit::SessionLexicalMemory::new(
+                ultra_engine::commit::SessionLexicalConfig {
+                    enabled: true,
+                    bias_bonus: a.session_bias_bonus,
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
+    let mut last_session_map = std::collections::BTreeMap::new();
     let stdout = std::io::stdout();
     for f in &a.files {
         let pcm = read_pcm(f)?;
@@ -231,6 +271,26 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
             Dec::Final(d) => (d.decode(&pcm)?, String::new()),
             Dec::Live(d) => d.decode_with_phones(&pcm)?,
         };
+        if let Some(mem) = &mut session_mem {
+            mem.observe_committed_segment(&text, None, true);
+            let cur_map = mem.bias_map();
+            if cur_map != last_session_map {
+                let mut merged = static_phrases.clone();
+                merged.extend(cur_map.iter().map(|(k, &v)| (k.clone(), v)));
+                last_session_map = cur_map;
+                let model = match &dec {
+                    Dec::Final(d) => d.model(),
+                    Dec::Live(d) => d.model(),
+                };
+                let trie = ultra_engine::ContextBiasTrie::from_phrases(model, &merged)
+                    .map_err(|e| e.to_string())?;
+                let opt = (!trie.is_empty()).then(|| std::sync::Arc::new(trie));
+                match &mut dec {
+                    Dec::Final(d) => d.set_context_bias(opt),
+                    Dec::Live(d) => d.set_context_bias(opt),
+                }
+            }
+        }
         let wall_s = t0.elapsed().as_secs_f64();
         let audio_s = pcm.len() as f64 / 16_000.0;
         let line = if a.json {

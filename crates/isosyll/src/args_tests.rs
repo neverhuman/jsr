@@ -324,3 +324,27 @@ fn phonemes_flag_defaults_off_for_tui_and_parses_explicit_modes() {
     };
     assert_eq!(tr_off.phonemes, AutoOff::Off);
 }
+
+#[test]
+fn transcribe_context_bias_flags_default_off_and_validate() {
+    let Ok(Command::Transcribe(def)) = p("transcribe --mode live a.wav") else {
+        panic!("default")
+    };
+    assert!(def.vocab.is_none());
+    assert!((def.vocab_bonus - 1.25).abs() < 1e-6);
+    assert!(!def.session_bias);
+    assert!((def.session_bias_bonus - 0.75).abs() < 1e-6);
+
+    let Ok(Command::Transcribe(on)) = p(
+        "transcribe --mode live --vocab domain.txt --vocab-bonus 1.1 --session-bias --session-bias-bonus 0.6 a.wav",
+    ) else {
+        panic!("context bias on")
+    };
+    assert_eq!(on.vocab, Some(PathBuf::from("domain.txt")));
+    assert!((on.vocab_bonus - 1.1).abs() < 1e-6);
+    assert!(on.session_bias);
+    assert!((on.session_bias_bonus - 0.6).abs() < 1e-6);
+
+    assert!(p("transcribe --vocab-bonus -0.1 a.wav").is_err());
+    assert!(p("transcribe --session-bias-bonus nan a.wav").is_err());
+}

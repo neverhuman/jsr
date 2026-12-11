@@ -13,6 +13,7 @@
 
 mod arpa;
 mod bitvec;
+pub mod context_bias;
 pub mod ffnn;
 mod ffnn_io;
 pub mod ilme;
@@ -22,6 +23,7 @@ mod tf_rescore_io;
 mod tf_rescore_trie;
 pub mod traits;
 
+pub use context_bias::ContextBiasTrie;
 pub use ffnn::{FfnnActivation, FfnnLm};
 pub use ilme::{IlmeArtifact, StatelessIlme, ILME_SCHEMA};
 pub use tf_rescore::{

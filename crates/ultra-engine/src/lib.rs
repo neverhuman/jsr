@@ -48,8 +48,8 @@ pub use decode_config::{EffectiveDecodeConfig, SessionBiasPolicy};
 pub use engine::{DecodeProgress, Engine, EngineStream, Precision, Workspace};
 pub use kernels::Isa;
 pub use lm::{
-    FfnnActivation, FfnnLm, LmConfig, NgramLm, TfConfig, TfDirection, TfRescorer, TfScore,
-    TfWorkspace, TokenLm,
+    ContextBiasTrie, FfnnActivation, FfnnLm, LmConfig, NgramLm, TfConfig, TfDirection, TfRescorer,
+    TfScore, TfWorkspace, TokenLm,
 };
 pub use model::{Arch, LoadedAssetsIdentity, Model};
 pub use peek::{PeekConfig, PeekEvent, PeekSession, PeekStats};

@@ -35,6 +35,10 @@ pub struct TranscribeArgs {
     pub threads: usize,
     pub rms_norm: bool,
     pub phonemes: AutoOff,
+    pub vocab: Option<PathBuf>,
+    pub vocab_bonus: f32,
+    pub session_bias: bool,
+    pub session_bias_bonus: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -367,6 +371,10 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
         threads: 1,
         rms_norm: false,
         phonemes: AutoOff::Auto,
+        vocab: None,
+        vocab_bonus: 1.25,
+        session_bias: false,
+        session_bias_bonus: 0.75,
     };
     let mut only_files = false;
     while let Some(raw) = c.next() {
@@ -408,6 +416,26 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
             }
             "--no-phonemes" => a.phonemes = AutoOff::Off,
             "--model" => a.model = Some(PathBuf::from(val(c)?)),
+            "--vocab" => a.vocab = Some(PathBuf::from(val(c)?)),
+            "--vocab-bonus" => {
+                let v = val(c)?;
+                a.vocab_bonus = v
+                    .parse::<f32>()
+                    .map_err(|_| format!("--vocab-bonus: invalid value '{v}'"))?;
+                if !a.vocab_bonus.is_finite() || a.vocab_bonus < 0.0 {
+                    return Err("--vocab-bonus must be a finite number >= 0".into());
+                }
+            }
+            "--session-bias" => a.session_bias = true,
+            "--session-bias-bonus" => {
+                let v = val(c)?;
+                a.session_bias_bonus = v
+                    .parse::<f32>()
+                    .map_err(|_| format!("--session-bias-bonus: invalid value '{v}'"))?;
+                if !a.session_bias_bonus.is_finite() || a.session_bias_bonus < 0.0 {
+                    return Err("--session-bias-bonus must be a finite number >= 0".into());
+                }
+            }
             "--threads" => {
                 let v = val(c)?;
                 a.threads = v
