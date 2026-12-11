@@ -334,6 +334,24 @@ impl super::CommitPassSession {
     pub fn arch_summary(&self) -> crate::telemetry::ArchSummary {
         self.provisional_engine.arch_summary()
     }
+
+    /// Attach or clear a live/commit beam-search [`crate::lm::ContextBiasTrie`] on both passes.
+    pub fn set_context_bias(&mut self, bias: Option<std::sync::Arc<crate::lm::ContextBiasTrie>>) {
+        self.provisional_engine.set_context_bias(bias.clone());
+        self.commit_engine.set_context_bias(bias);
+    }
+
+    /// Recompile active words from [`SessionLexicalMemory`] and apply to both passes.
+    pub fn refresh_session_bias(
+        &mut self,
+        mem: &SessionLexicalMemory,
+    ) -> Result<usize, EngineError> {
+        let trie = crate::lm::ContextBiasTrie::from_session_memory(&self.commit_engine.model, mem)?
+            .map(std::sync::Arc::new);
+        let n = trie.as_ref().map_or(0, |t| t.num_phrases());
+        self.set_context_bias(trie);
+        Ok(n)
+    }
 }
 
 fn encoder_source_range(

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::beam_chunk_with_lm;
+use super::beam_chunk_with_lm_and_bias;
 use super::score::merge_hyp;
 use crate::decoder::DecWorkspace;
 use crate::encoder::Precision;
@@ -26,6 +26,7 @@ pub struct Hyp {
     pub(crate) dec: Arc<Vec<f32>>,
     pub(crate) dec_ok: bool,
     pub(crate) lm_ctx: Option<crate::lm::LmCtx>,
+    pub(crate) bias_node: u32,
 }
 
 /// Per-stream beam state.
@@ -47,6 +48,7 @@ impl BeamState {
                 dec: Arc::new(vec![0.0; m.arch.joiner]),
                 dec_ok: false,
                 lm_ctx: None,
+                bias_node: 0,
             }],
             last_non_blank_step: false,
         }
@@ -96,6 +98,7 @@ impl BeamState {
             dec: Arc::new(vec![0.0; m.arch.joiner]),
             dec_ok: false,
             lm_ctx: None,
+            bias_node: 0,
         });
     }
 }
@@ -163,6 +166,7 @@ pub(super) fn expand_hyps_single(
     st: &mut BeamState,
     blank: usize,
     nh: usize,
+    bias: Option<&crate::lm::ContextBiasTrie>,
     ws: &mut DecWorkspace,
 ) {
     ws.beam_refcounts.clear();
@@ -188,11 +192,12 @@ pub(super) fn expand_hyps_single(
                 }
                 parent.dec_ok = false;
                 parent.lm_ctx = None;
+                parent.bias_node = bias.map_or(0, |b| b.step(parent.bias_node, c.k).0);
             }
             parent
         } else {
             let parent = ws.beam_old_hyps[c.h].as_ref().expect("shared parent");
-            let (tokens, token_p_q16, dec_ok, lm_ctx) = if c.k == blank {
+            let (tokens, token_p_q16, dec_ok, lm_ctx, bias_node) = if c.k == blank {
                 (
                     parent.tokens.clone(),
                     if track {
@@ -202,6 +207,7 @@ pub(super) fn expand_hyps_single(
                     },
                     parent.dec_ok,
                     parent.lm_ctx,
+                    parent.bias_node,
                 )
             } else {
                 let mut tk = Vec::with_capacity(parent.tokens.len() + 1);
@@ -215,7 +221,8 @@ pub(super) fn expand_hyps_single(
                 } else {
                     Vec::new()
                 };
-                (tk, tp, false, None)
+                let next_bias = bias.map_or(0, |b| b.step(parent.bias_node, c.k).0);
+                (tk, tp, false, None, next_bias)
             };
             Hyp {
                 tokens,
@@ -225,6 +232,7 @@ pub(super) fn expand_hyps_single(
                 dec: Arc::clone(&parent.dec),
                 dec_ok,
                 lm_ctx,
+                bias_node,
             }
         };
         merge_hyp(&mut ws.beam_scratch_hyps, hy);
@@ -238,6 +246,7 @@ pub(super) fn expand_hyps_multi(
     s: usize,
     blank: usize,
     nh: usize,
+    bias: Option<&crate::lm::ContextBiasTrie>,
     ws: &mut DecWorkspace,
 ) {
     ws.beam_refcounts.clear();
@@ -272,6 +281,7 @@ pub(super) fn expand_hyps_multi(
                     dec: Arc::clone(&parent.dec),
                     dec_ok: parent.dec_ok,
                     lm_ctx: parent.lm_ctx,
+                    bias_node: parent.bias_node,
                 }
             };
             merge_hyp(&mut ws.beam_done[s], hy);
@@ -285,6 +295,7 @@ pub(super) fn expand_hyps_multi(
                 parent.score = c.score;
                 parent.dec_ok = false;
                 parent.lm_ctx = None;
+                parent.bias_node = bias.map_or(0, |b| b.step(parent.bias_node, c.k).0);
                 parent
             } else {
                 let parent = ws.beam_old_hyps[c.h].as_ref().expect("shared parent");
@@ -299,6 +310,7 @@ pub(super) fn expand_hyps_multi(
                 } else {
                     Vec::new()
                 };
+                let next_bias = bias.map_or(0, |b| b.step(parent.bias_node, c.k).0);
                 Hyp {
                     tokens: tk,
                     token_p_q16: tp,
@@ -307,6 +319,7 @@ pub(super) fn expand_hyps_multi(
                     dec: Arc::clone(&parent.dec),
                     dec_ok: false,
                     lm_ctx: None,
+                    bias_node: next_bias,
                 }
             };
             merge_hyp(&mut ws.beam_scratch_hyps, hy);
@@ -352,6 +365,38 @@ pub fn beam_chunk_with_opts(
         beam,
         max_symbols,
         beam_margin,
+        None,
+        states,
+        ns,
+        enc,
+        ws,
+    )
+}
+
+/// Beam search over one chunk with optional pure-Rust token n-gram shallow fusion + LODR
+/// (`crate::lm::NgramLm`) and exact branch-and-bound pruning.
+#[allow(clippy::too_many_arguments)]
+pub fn beam_chunk_with_lm(
+    m: &Model,
+    isa: Isa,
+    prec: Precision,
+    beam: usize,
+    max_symbols: usize,
+    beam_margin: f32,
+    lm: Option<(&crate::lm::NgramLm, crate::lm::LmConfig)>,
+    states: &mut [&mut BeamState],
+    ns: &[usize],
+    enc: &[f32],
+    ws: &mut DecWorkspace,
+) -> Result<(), EngineError> {
+    beam_chunk_with_lm_and_bias(
+        m,
+        isa,
+        prec,
+        beam,
+        max_symbols,
+        beam_margin,
+        lm,
         None,
         states,
         ns,

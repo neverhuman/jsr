@@ -79,6 +79,7 @@ pub(super) fn push_cand(cands: &mut Vec<Cand>, beam: usize, c: Cand) {
 /// Evaluate exact `best_nb` for the `beam_margin` blank-dominance gate, using O(1) `max_nb`
 /// and `lodr_row_min` fast-path before touching the dense LODR row.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn is_confident_blank_margin(
     row: &[f32],
     max_nb: f32,
@@ -87,16 +88,28 @@ pub(super) fn is_confident_blank_margin(
     beam_margin: f32,
     lm: Option<(&crate::lm::NgramLm, crate::lm::LmConfig)>,
     ctx0: Option<crate::lm::LmCtx>,
+    bias: Option<&crate::lm::ContextBiasTrie>,
+    bias_node: u32,
 ) -> bool {
     let zb = row[blank] - blank_pen;
     if !zb.is_finite() || !max_nb.is_finite() {
         return false;
     }
+    let bias_ub = bias.map_or(0.0, |b| b.max_delta(bias_node));
     let Some((ngram, cfg)) = lm else {
-        return (zb - max_nb) > beam_margin;
+        let best_nb = if bias.is_some() {
+            max_nb + bias_ub
+        } else {
+            max_nb
+        };
+        return best_nb.is_finite() && (zb - best_nb) > beam_margin;
     };
     let ctx = ctx0.expect("lm_ctx refreshed");
-    let lm_ub = cfg.lm_weight * ctx.max_logp_ub;
+    let lm_ub = if bias.is_some() {
+        cfg.lm_weight * ctx.max_logp_ub + bias_ub
+    } else {
+        cfg.lm_weight * ctx.max_logp_ub
+    };
     let lodr_w = cfg.lodr_weight;
     if lodr_w == 0.0 || !ngram.has_lodr() {
         let best_nb = max_nb + lm_ub;
@@ -160,13 +173,19 @@ pub(super) fn score_nonblank_lm(
     ngram: &crate::lm::NgramLm,
     cfg: crate::lm::LmConfig,
     ctx: &crate::lm::LmCtx,
+    bias: Option<&crate::lm::ContextBiasTrie>,
+    bias_node: u32,
     cands: &mut Vec<Cand>,
     shortlist: &mut Vec<(f32, usize)>,
     ub_buf: &mut Vec<f32>,
 ) {
     let lm_w = cfg.lm_weight;
     let lodr_w = cfg.lodr_weight;
-    let lm_ub_term = lm_w * ctx.max_logp_ub;
+    let lm_ub_term = if let Some(b) = bias {
+        lm_w * ctx.max_logp_ub + b.max_delta(bias_node)
+    } else {
+        lm_w * ctx.max_logp_ub
+    };
     let lodr_row = if lodr_w > 0.0 {
         ngram.lodr_row(ctx)
     } else {
@@ -186,7 +205,7 @@ pub(super) fn score_nonblank_lm(
             return;
         }
         let x_thresh = (cutoff - base + lse - lm_ub_term + lodr_w * row_min_lodr) - slack;
-        if lm_w == 0.0 {
+        if lm_w == 0.0 && bias.is_none() {
             for (k, &x) in row.iter().enumerate() {
                 if k == blank || x < x_thresh {
                     continue;
@@ -233,7 +252,15 @@ pub(super) fn score_nonblank_lm(
             if ub + lm_ub_term < cands[beam - 1].score {
                 break;
             }
-            let score = ub + lm_w * ngram.lm_logp(ctx, k);
+            let score = if let Some(b) = bias {
+                let mut s = ub;
+                if lm_w != 0.0 {
+                    s += lm_w * ngram.lm_logp(ctx, k);
+                }
+                s + b.step(bias_node, k).1
+            } else {
+                ub + lm_w * ngram.lm_logp(ctx, k)
+            };
             if score >= cands[beam - 1].score {
                 push_cand(cands, beam, Cand { score, h, k });
             }
@@ -242,7 +269,7 @@ pub(super) fn score_nonblank_lm(
     }
 
     // `cands.len() < beam` (e.g. `nh == 1` after initial start or blank-margin collapse).
-    if lm_w == 0.0 {
+    if lm_w == 0.0 && bias.is_none() {
         for (k, &x) in row.iter().enumerate() {
             if k == blank {
                 continue;
@@ -302,7 +329,15 @@ pub(super) fn score_nonblank_lm(
         if cands.len() == beam && ub + lm_ub_term < cands[beam - 1].score {
             continue;
         }
-        let score = ub + lm_w * ngram.lm_logp(ctx, k);
+        let score = if let Some(b) = bias {
+            let mut s = ub;
+            if lm_w != 0.0 {
+                s += lm_w * ngram.lm_logp(ctx, k);
+            }
+            s + b.step(bias_node, k).1
+        } else {
+            ub + lm_w * ngram.lm_logp(ctx, k)
+        };
         if cands.len() < beam || score >= cands[beam - 1].score {
             push_cand(cands, beam, Cand { score, h, k });
         }
@@ -331,7 +366,15 @@ pub(super) fn score_nonblank_lm(
         if cands.len() == beam && ub + lm_ub_term < cands[beam - 1].score {
             break;
         }
-        let score = ub + lm_w * ngram.lm_logp(ctx, k);
+        let score = if let Some(b) = bias {
+            let mut s = ub;
+            if lm_w != 0.0 {
+                s += lm_w * ngram.lm_logp(ctx, k);
+            }
+            s + b.step(bias_node, k).1
+        } else {
+            ub + lm_w * ngram.lm_logp(ctx, k)
+        };
         if cands.len() < beam || score >= cands[beam - 1].score {
             push_cand(cands, beam, Cand { score, h, k });
         }

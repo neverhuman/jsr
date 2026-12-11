@@ -22,7 +22,9 @@ use ultra_engine::commit::{
     CommitConfig, CommitContentReranker, CommitLmConfig, CommitPassSession, CommitTfRescoreConfig,
     CommitWideGate, DEFAULT_MAX_PCM_SAMPLES, DEFAULT_SAMPLE_RATE,
 };
-use ultra_engine::{Engine, EngineError, Isa, LmConfig, Model, NgramLm, Precision, Workspace};
+use ultra_engine::{
+    ContextBiasTrie, Engine, EngineError, Isa, LmConfig, Model, NgramLm, Precision, Workspace,
+};
 
 use crate::model::ModelDir;
 use crate::segment::plan_cuts;
@@ -184,6 +186,14 @@ impl LiveDecoder {
         self.engine.set_phonemes_enabled(on);
     }
 
+    pub fn model(&self) -> &Arc<Model> {
+        &self.engine.model
+    }
+
+    pub fn set_context_bias(&mut self, bias: Option<Arc<ContextBiasTrie>>) {
+        self.engine.set_context_bias(bias);
+    }
+
     pub fn decode(&mut self, pcm: &[i16]) -> Result<String, String> {
         self.decode_with_phones(pcm).map(|(text, _)| text)
     }
@@ -290,6 +300,14 @@ impl FinalDecoder {
             .map_err(e2s)?
             .with_wide_gate(Some(wide_gate()));
         Ok(Self { sess })
+    }
+
+    pub fn model(&self) -> &Arc<Model> {
+        &self.sess.commit_engine().model
+    }
+
+    pub fn set_context_bias(&mut self, bias: Option<Arc<ContextBiasTrie>>) {
+        self.sess.set_context_bias(bias);
     }
 
     /// Single commit pass (byte-identical to `ultra-engine-commit` for audio within the limit).

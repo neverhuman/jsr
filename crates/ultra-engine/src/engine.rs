@@ -52,6 +52,8 @@ pub struct Engine {
     /// Optional pure-Rust token n-gram LM + LODR bigram for shallow fusion inside beam search
     /// (`None` default = 0-ULP bit-identical no-op).
     pub lm: Option<(Arc<crate::lm::NgramLm>, crate::lm::LmConfig)>,
+    /// Optional Aho-Corasick BPE context-biasing trie (`None` default = 0-ULP bit-identical no-op).
+    pub context_bias: Option<Arc<crate::lm::ContextBiasTrie>>,
     /// Optional always-on endpoint-and-reset timeout in milliseconds (`0` default = off,
     /// 0-ULP bit-identical). After `>= endpoint_reset_ms` of consecutive blank-only encoder frames,
     /// encoder caches and predictor context are reset so subsequent speech starts from a fresh state.
@@ -121,6 +123,7 @@ impl Engine {
             beam_margin: 0.0,
             kv_int8: false,
             lm: None,
+            context_bias: None,
             endpoint_reset_ms: 0,
             endpoint_replay_ms: 0,
             live_only,
@@ -165,11 +168,23 @@ impl Engine {
         self
     }
 
+    /// Attach or clear an opt-in Aho-Corasick context-biasing trie (`None` = off, 0-ULP no-op).
+    pub fn with_context_bias(mut self, bias: Option<Arc<crate::lm::ContextBiasTrie>>) -> Self {
+        self.context_bias = bias.filter(|b| !b.is_empty());
+        self
+    }
+
+    /// Runtime toggle/update for the opt-in context-biasing trie (e.g. from session lexical memory).
+    pub fn set_context_bias(&mut self, bias: Option<Arc<crate::lm::ContextBiasTrie>>) {
+        self.context_bias = bias.filter(|b| !b.is_empty());
+    }
+
     /// Returns `true` when decoding runs through [`crate::beam::BeamState`]: either multi-beam
-    /// (`beam > 1`) OR width-1 fused greedy LM/LODR (`beam == 1 && lm.is_some()`, `T9`).
+    /// (`beam > 1`), width-1 fused greedy LM/LODR (`beam == 1 && lm.is_some()`, `T9`), or
+    /// active context biasing (`context_bias.is_some()`).
     #[inline]
     pub fn uses_beam_state(&self) -> bool {
-        self.beam > 1 || self.lm.is_some()
+        self.beam > 1 || self.lm.is_some() || self.context_bias.is_some()
     }
 
     /// Resolve the shared, hashable runtime decode policy (`F01` / `F10`).
