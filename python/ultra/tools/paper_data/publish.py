@@ -154,22 +154,22 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
                 f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
                 f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('LookLiveFullWer')}%** full DEV / "
                 f"**{v('LookLiveFullClean')}%** full-DEV dev-clean, **{fmt(live['rss_mb'], 0)} MB** RAM): **{speed_x}×** the paired "
-                f"throughput of Zipformer INT8 at **{energy_pct}%** of its energy per audio-second (paired R8 full-panel blocks; **v6.0.0** keeps live at **{v('VsixMacLiveEnergyX')}×** energy parity on Apple M3 Ultra and **{v('VsixZenLiveCpuX')}×** CPU on paired Zen 2)."
+                f"throughput of Zipformer INT8 at **{energy_pct}%** of its energy per audio-second (paired R8 full-panel blocks; **v6.0.0** holds live at **{v('VsixMacLiveEnergyX')}×** parity on Apple M3 Ultra and **{v('VsixZenLiveCpuX')}×** CPU on paired Zen 2, and **v6.1.0** measures **{v('VsixOneMacLiveEnergyX')}×** vs. v6.0.0 across {v('VsixOneMacLiveBlocks')} paired Apple M3 Ultra blocks)."
             ),
             (
                 f"- **Lowest clean WER among timed CPU recognizers at ≥14× real time.** The utterance-end final pass (the `isosyll transcribe` default) reaches "
                 f"**{fmt(fin['wer_clean'], 2)}%** panel dev-clean vs. Zipformer INT8 **{fmt(z['wer_clean'], 2)}%**, and **{v('FinFullClean')}%** vs. "
                 f"**{v('FinFullZipClean')}%** on full DEV, at **{fmt(fin['speed'], 1)}×** real time and **{fmt(fin['watts'], 3)} J/audio-s** in R9 "
                 f"(**{fmt(fin['wer'], 2)}%** pooled panel, **{v('FinFullWer')}%** full DEV). "
-                f"In **v6.0.0**, running final mode commit-only on the unchanged signed v4.2.0 INT8 weights (**{v('VsixGtenUtts')}/{v('VsixGtenUtts')}** byte-identical 16 kHz text) cuts final cost to **{v('VsixMacFinEnergyX')}×** OS process energy and **{v('VsixMacFinRssMb')} vs. {v('VsixMacFinBaseRssMb')} MB** footprint on Apple M3 Ultra (**{v('VsixZenFinCpuX')}×** CPU on paired Zen 2 blocks; quiet-host R12 core-MSR rerun pending). "
+                f"In **v6.0.0 → v6.1.0**, running final mode commit-only on the unchanged signed INT8 weights (**{v('VsixGtenUtts')}/{v('VsixGtenUtts')}** byte-identical 16 kHz text) cuts final cost to **{v('VsixMacFinEnergyX')}×** (v6.0) × **{v('VsixOneMacFinEnergyX')}×** (v6.1) OS process energy and **{v('VsixMacFinRssMb')} vs. {v('VsixMacFinBaseRssMb')} MB** footprint on Apple M3 Ultra (**{v('VsixZenFinCpuX')}×** CPU on paired Zen 2 blocks). "
                 f"On the unselected DEV C-half it is {_bounds(fin_c, True, True)} vs. Zipformer INT8 and {_bounds(fin_prev_c, True, True)} vs. "
                 f"v4.1.0 final; it costs **{v('FinCostCpuPct')}%** CPU vs. v4.1.0 final (its beam-48 confidence gate "
                 f"**{v('FinGateCpuPct')}%**, at its {v('FinGateBudgetPct')}% budget, locked by owner choice; paired R9 full-panel blocks). "
                 "It is not the lowest clean WER of every timed CPU recognizer: larger, slower models (Parakeet, Nemotron 560) score lower on this split at several times the energy."
             ),
             (
-                "- **Two small artifacts.** A 60 MB INT8 model per mode (signed v4.2.0 weights shipped unchanged in v6.0.0), "
-                "same architecture and engine, plus v6.0.0 native W4/mixed W4+INT8 kernels and Kaiser polyphase resampler; streaming keeps the v4.1.0 commit pass."
+                f"- **Two small artifacts.** A 60 MB INT8 model per mode (signed v4.2.0 weights shipped unchanged in v6.0.0/v6.1.0), "
+                f"native W4/mixed W4+INT8 kernels, Kaiser polyphase resampler (**−19%** 48 kHz live CPU), and v6.1.0 opt-in `--vocab` context biasing (**{v('VsixOneVocabDelta')} [{v('VsixOneVocabLo')}, {v('VsixOneVocabHi')}] pp** on `realworld_dev/voxpopuli`, `0/1,753` default-off parity)."
             ),
             (
                 f"- **Bit-exact pure-Rust engine.** No external runtime or BLAS (AVX2, AVX-512 VNNI, ARM NEON, scalar), "
@@ -196,7 +196,7 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
         f"![{PAPER_TITLE}. Dev-clean WER vs. energy per audio-second (log) for all 12 timed public CPU speech recognizers and Isosyll final and live on the "
         "730-utterance LibriSpeech DEV panel (400-utt clean split); large diamonds mark Isosyll only, names colored by single-core throughput](docs/paper/money.png)",
         "",
-        f"**Figure 1.** {facts['figure']} [Paper](docs/paper/paper.pdf) · [v6.0.0 release record](docs/ultra/releases/v6.0.0.md)" + ("" if is_v6 else f" · [v4.2.0 weights record](docs/ultra/releases/{rel_tag}.md)") + ".",
+        f"**Figure 1.** {facts['figure']} [Paper](docs/paper/paper.pdf) · [v6.1.0 release record](docs/ultra/releases/v6.1.0.md) · [v4.2.0 weights record](docs/ultra/releases/{rel_tag}.md).",
         "",
         *bullets,
         "",
@@ -205,8 +205,8 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
     ]
     ours_rows = [("LiveLm", "**Isosyll live (160 ms, +LM)**", "Ours · streaming")]
     if HERO_SHOW_FINAL:
-        fin_row_label = "**Isosyll v6.0.0 final**" if is_v6 else "**Isosyll v4.2.0 final**"
-        fin_row_cls = "Ours · commit-only final" if is_v6 else "Ours · utterance-end pass"
+        fin_row_label = "**Isosyll v6.1.0 final**"
+        fin_row_cls = "Ours · commit-only final" if is_v6 else "Ours · utterance-end pass (R9)"
         ours_rows.insert(0, ("Final", fin_row_label, fin_row_cls))
     for key, label, cls in ours_rows:
         o = d[key]

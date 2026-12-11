@@ -1,4 +1,4 @@
-% Isosyll v6.0.0 — Executive Brief (CEOs, product leaders & operations executives)
+% Isosyll v6.1.0 — Executive Brief (CEOs, product leaders & operations executives)
 % Strict 2-page US Letter PDF. Every measured number is a macro from the paper's generated
 % docs/paper/data/metrics.tex; heatmap cell colours come from docs/paper/data/cold_dev.csv.
 \documentclass[letterpaper]{article}
@@ -9,7 +9,7 @@
 
 \renewcommand{\briefrunningtitle}{Executive Brief}
 \hypersetup{
-  pdftitle={Isosyll v6.0.0 — Executive Brief},
+  pdftitle={Isosyll v6.1.0 — Executive Brief},
   pdfauthor={NEVERHUMAN Research},
   pdfsubject={An always-listening speech recognizer on one CPU core},
   pdfkeywords={Isosyll, speech recognition, streaming ASR, on-device, energy, CPU}
@@ -30,7 +30,7 @@
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{navy}{\VsixMacFinEnergyX\x}{v6.0.0 Final Energy vs.\ v5.2.0}{Commit-only final cuts Apple \mbox{M3 Ultra} OS process energy to \VsixMacFinEnergyX\x{} (\VsixMacFinRssMb{} vs.\ \VsixMacFinBaseRssMb\,MB); Zen~2 final CPU \VsixZenFinCpuX\x.}
+  \kpicard{navy}{\VsixMacFinEnergyX\x}{v6 Final Energy vs.\ v5.2}{Commit-only final cuts Apple \mbox{M3 Ultra} OS energy to \VsixMacFinEnergyX\x{} (v6.1: \VsixOneMacFinEnergyX\x{} vs.\ v6.0; \VsixMacFinRssMb{} vs.\ \VsixMacFinBaseRssMb\,MB); Zen~2 CPU \VsixZenFinCpuX\x.}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
@@ -57,7 +57,7 @@
 \end{minipage}\hfill
 \begin{minipage}[t]{0.486\textwidth}
   \vspace{0pt}
-  \colheading{What Isosyll v6.0.0 Changes: Fast Live, Half-Cost Final}
+  \colheading{What Isosyll v6.1.0 Changes: Fast Live, Half-Cost Final}
   {\fontsize{8.25}{10.2}\selectfont
   \textbf{Isosyll} writes words as a person talks at \textbf{\ColdLiveSpeed\x{} real time} --- an hour of speech in under two minutes --- using \ColdHeadCorePct\% of one CPU core and \ColdLiveRss\,MB RAM (\textbf{\VsSpeedXOne\x{} Zipformer INT8's speed at \VsEnergyPctOne\% of its core energy}).
 

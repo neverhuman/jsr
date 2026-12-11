@@ -1,4 +1,4 @@
-# Isosyll v6.0.0 — Technical & Architecture Brief
+# Isosyll v6.1.0 — Technical & Architecture Brief
 
 > **Download formatted 2-page PDF:** [**`isosyll-cto-brief.pdf`**](isosyll-cto-brief.pdf) *(publication layout with the throughput-colormap hero chart, v6.0.0 engine deep dive, and directional heat-map comparison table)*
 
@@ -8,7 +8,7 @@
 
 ## 1. Executive Technical Summary
 
-- **One binary, zero ML runtime:** `isosyll` v6.0.0 is a pure-Rust executable with no Python, PyTorch, ONNX Runtime, or BLAS for Linux x86-64 (glibc primary + static musl fallback), Linux arm64, and Apple-silicon macOS. It ships the new v6 engine on the unchanged signed v4.2.0 INT8 model bundle (`60 MB` per mode, `730/730` byte-identical 16 kHz text).
+- **One binary, zero ML runtime:** `isosyll` v6.1.0 is a pure-Rust executable with no Python, PyTorch, ONNX Runtime, or BLAS for Linux x86-64 (glibc primary + static musl fallback), Linux arm64, and Apple-silicon macOS. It ships the v6.1 runtime (`--vocab` context biasing, `0.985×` live / `0.987×` final Apple M3 Ultra energy vs. v6.0.0) on the unchanged signed INT8 model bundle (`60 MB` per mode, `730/730` byte-identical 16 kHz text).
 - **Commit-only final pass (W0.1):** file-mode `isosyll transcribe` drops the discarded provisional `c=4` pass, cutting final cost to **0.559× OS process energy** (ub `0.564`, `85.8 vs. 153.2 mJ/audio-s`) and **447 vs. 647 MB** footprint (`−200 MB`) over 8 paired blocks on Apple M3 Ultra, and **0.558× CPU** (`416 vs. 442 MB` RSS) over 4 paired Zen 2 blocks.
 - **Live parity & paired edge vs. Zipformer INT8:** live (160 ms, beam 12 + compact M5 LM) runs at **31.5× real time** (3.2% of one Zen 2 core), **5.08%** panel WER (`3.08%` dev-clean / `5.32%` full DEV), **328 MB** RSS, and **0.331 J/audio-s** (**2.2×** Zipformer's throughput at **57%** of its core energy; **0.999×** energy / **0.998×** CPU parity vs. v5.2.0 over 10 paired Apple M3 Ultra blocks).
 - **Native 4-bit & exact resampler:** opt-in mid-rise W4 and mixed W4/INT8 (`arch.json int8.w4_layers`) with bit-exact AVX2 (`vpmaddubsw`), ARM NEON (`sdot`), and `i8mm` (`usmmla`/`usdot`) kernels (`730/730` G10 parity across glibc, musl, and NEON), plus a Kaiser rational-polyphase resampler (`−19%` CPU at 48 kHz live, equal-or-better WER).
@@ -58,4 +58,4 @@ isosyll transcribe --mode live meeting.wav
 > - **In-domain read English:** LibriSpeech DEV is in-domain for both Isosyll and Zipformer; conversational, accented, or noisy speech may rank differently.
 > - **Scope of claims:** Zen 2 core-MSR J/s and Apple M3 Ultra `proc_pid_rusage` OS estimates are reported separately; neither is wall power; no latency figures are claimed.
 
-**Read next:** [CEO Executive Brief](ceo-brief.md) · [Paper (PDF)](../paper/paper.pdf) · [v6.0.0 Release Record](../ultra/releases/v6.0.0.md) · [Measurement Data](../paper/data/)
+**Read next:** [CEO Executive Brief](ceo-brief.md) · [Paper (PDF)](../paper/paper.pdf) · [v6.1.0 Release Record](../ultra/releases/v6.1.0.md) · [Measurement Data](../paper/data/)

@@ -39,6 +39,8 @@ RESEARCH_RESAMP_44F = RESEARCH_V60 / "x86_zen2" / "cmp-44100-final.md"
 RESEARCH_RESAMP_48F = RESEARCH_V60 / "x86_zen2" / "cmp-48000-final.md"
 RESEARCH_RESAMP_48L = RESEARCH_V60 / "x86_zen2" / "cmp-48000-live.md"
 RESEARCH_G10 = Path("research/H303_v6_program/g10/g10_parity.json")
+RESEARCH_V61_MAC = Path("research/H306_w3_conversational/results/r13mac_v61/r13mac_8block_analysis.json")
+RESEARCH_V61_VOCAB = Path("research/H307_w4_context_bias/results/voxpopuli_live_vocab125.score.json")
 RELEASE_V50_DOC = Path("docs/ultra/releases/v5.0.0.md")
 VS_V60 = RAW / "versus" / "v600"
 VS_V42 = RAW / "versus" / "v420"
@@ -1007,6 +1009,64 @@ def add_cost60(root: Path, rec) -> None:
                 configuration="v5.0.0 added time to first meaningful partial on wake (p95, 20 paired witnesses)",
                 workload="20 paired speech wake witnesses (M4 Max)",
                 workload_digest="v5.0.0-m4max-sleep",
+                source=src,
+            )
+
+    # 8. v6.1.0 8-block Apple M3 Ultra energy gate (r13mac_v61) and opt-in --vocab context biasing (H307)
+    p_v61_mac = root / RESEARCH_V61_MAC
+    if p_v61_mac.is_file():
+        m61 = json.loads(p_v61_mac.read_text(encoding="utf-8"))
+        src = RESEARCH_V61_MAC.as_posix()
+        live61, fin61 = m61["modes"]["live"], m61["modes"]["final"]
+        for key, val, raw, unit, desc in (
+            ("VsixOneMacLiveEnergyX", fmt(live61["median_e_ratio"], 3), live61["median_e_ratio"], "ratio",
+             "v6.1.0 live vs v6.0.0 Apple M3 Ultra OS process energy ratio (8 paired blocks)"),
+            ("VsixOneMacLiveCpuX", fmt(live61["median_c_ratio"], 3), live61["median_c_ratio"], "ratio",
+             "v6.1.0 live vs v6.0.0 Apple M3 Ultra CPU ratio (8 paired blocks)"),
+            ("VsixOneMacLiveBlocks", str(live61["n_blocks"]), live61["n_blocks"], "blocks",
+             "v6.1.0 live Apple M3 Ultra paired energy blocks"),
+            ("VsixOneMacFinEnergyX", fmt(fin61["median_e_ratio"], 3), fin61["median_e_ratio"], "ratio",
+             "v6.1.0 final vs v6.0.0 Apple M3 Ultra OS process energy ratio (8 paired blocks)"),
+            ("VsixOneMacFinCpuX", fmt(fin61["median_c_ratio"], 3), fin61["median_c_ratio"], "ratio",
+             "v6.1.0 final vs v6.0.0 Apple M3 Ultra CPU ratio (8 paired blocks)"),
+            ("VsixOneMacFinBlocks", str(fin61["n_blocks"]), fin61["n_blocks"], "blocks",
+             "v6.1.0 final Apple M3 Ultra paired energy blocks"),
+        ):
+            rec.add(
+                key,
+                val,
+                raw=raw,
+                unit=unit,
+                label="exploratory",
+                configuration=desc,
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+
+    p_v61_voc = root / RESEARCH_V61_VOCAB
+    if p_v61_voc.is_file():
+        v61 = json.loads(p_v61_voc.read_text(encoding="utf-8"))
+        src = RESEARCH_V61_VOCAB.as_posix()
+        md = v61["comparison"]["macro_delta"]
+        d_pp, lo_pp, hi_pp = 100.0 * md["delta"], 100.0 * md["lower"], 100.0 * md["upper"]
+        a_wer, b_wer = 100.0 * md["observed_a"], 100.0 * md["observed_b"]
+        for key, val, raw, unit, desc in (
+            ("VsixOneVocabDelta", tex(_sg(d_pp, 2)), d_pp, "pp", "v6.1.0 --vocab live WER delta on realworld_dev/voxpopuli"),
+            ("VsixOneVocabLo", tex(_sg(lo_pp, 2)), lo_pp, "pp", "v6.1.0 --vocab 95% lower bound on realworld_dev/voxpopuli"),
+            ("VsixOneVocabHi", tex(_sg(hi_pp, 2)), hi_pp, "pp", "v6.1.0 --vocab 95% upper bound on realworld_dev/voxpopuli"),
+            ("VsixOneVocabBaseWer", fmt(a_wer, 2), a_wer, "% WER", "v6.0.0 live WER on realworld_dev/voxpopuli (1,753 utt)"),
+            ("VsixOneVocabBiasWer", fmt(b_wer, 2), b_wer, "% WER", "v6.1.0 --vocab live WER on realworld_dev/voxpopuli (1,753 utt)"),
+        ):
+            rec.add(
+                key,
+                val,
+                raw=raw,
+                unit=unit,
+                label="exploratory",
+                configuration=desc,
+                workload="realworld_dev/voxpopuli (1,753 utt, 71 speakers)",
+                workload_digest="2ecbdb449b2832510539c540477e8344c2e3dd62b81f32f8a82aeefdf48376ed",
                 source=src,
             )
 

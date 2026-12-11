@@ -96,7 +96,7 @@ def test_no_legacy_models_or_reports_in_hero_readme_or_paper():
     assert rec["ColdCompletePanelCount"]["raw"] == 17
     assert rec["ColdHeadWerRank"]["raw"] == RANK42, f"expected v4.2.0 final rank {RANK42}, got {rec['ColdHeadWerRank']['raw']}"
     readme_txt = (pd.REPO / "README.md").read_text(encoding="utf-8")
-    for must in ("| **Isosyll live (160 ms, +LM)** |", "| **Isosyll v4.2.0 final** |",
+    for must in ("| **Isosyll live (160 ms, +LM)** |", "| **Isosyll v6.1.0 final** |",
                  "| Zipformer INT8 (320 ms) |", "| Moonshine Tiny Streaming |", "| Vosk Small |",
                  "| Nemotron 0.6B (560 ms) § |", "| Parakeet TDT v3 (onnx-asr) |", "| Whisper.cpp Tiny § |",
                  "31.5×", "0.331", "5.08",
