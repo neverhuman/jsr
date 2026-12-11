@@ -248,3 +248,174 @@ pub(crate) fn layer_norm(x: &[f32], d: usize, g: &[f32], b: &[f32], out: &mut [f
         }
     }
 }
+
+fn finish_range_neon(
+    lo0: float32x4_t,
+    lo1: float32x4_t,
+    hi0: float32x4_t,
+    hi1: float32x4_t,
+    tail: &[f32],
+) -> (f32, f32) {
+    // ARM64 `fmin` / `fmax` / `fminv` / `fmaxv` propagate NaN natively, and `scalar::row_params`
+    // rejects non-finite (`NaN` / `±Inf`) bounds, so no separate `bad` vector is needed.
+    // SAFETY: register-only NEON ops.
+    let (l4, h4) = unsafe {
+        (
+            vminvq_f32(vminq_f32(lo0, lo1)),
+            vmaxvq_f32(vmaxq_f32(hi0, hi1)),
+        )
+    };
+    let (tl, th) = scalar::row_range(tail);
+    if l4.is_nan() || h4.is_nan() || tl.is_nan() {
+        return (f32::NAN, f32::NAN);
+    }
+    (l4.min(tl), h4.max(th))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_norm_quantize_neon<const APPLY_SILU: bool>(
+    xr: &[f32],
+    mean: f32,
+    g: &[f32],
+    b: &[f32],
+    ln: &mut [f32],
+    out: &mut [i8],
+    qmax: f32,
+) -> (f32, f32) {
+    let d = xr.len();
+    let mv = V8::splat(mean);
+    let mut q = V8::zero();
+    for i in (0..d).step_by(8) {
+        let c = V8::load(xr, i).sub(mv);
+        q = c.fma(c, q);
+    }
+    let inv = V8::splat(1.0 / (q.hsum() / d as f32 + 1e-5).sqrt());
+    let one = V8::splat(1.0);
+    // SAFETY: register-only NEON splats.
+    let (mut lo0, mut lo1, mut hi0, mut hi1) = unsafe {
+        let inf = vdupq_n_f32(f32::INFINITY);
+        let ninf = vdupq_n_f32(f32::NEG_INFINITY);
+        (inf, inf, ninf, ninf)
+    };
+    for i in (0..d).step_by(8) {
+        let c = V8::load(xr, i).sub(mv);
+        let mut y = c.mul(inv).fma(V8::load(g, i), V8::load(b, i));
+        if APPLY_SILU {
+            y = y.div(one.add(exp8(neg8(y))));
+        }
+        y.store(ln, i);
+        // SAFETY: register-only NEON ops.
+        unsafe {
+            lo0 = vminq_f32(lo0, y.0);
+            lo1 = vminq_f32(lo1, y.1);
+            hi0 = vmaxq_f32(hi0, y.0);
+            hi1 = vmaxq_f32(hi1, y.1);
+        }
+    }
+    let (lo_s, hi_s) = finish_range_neon(lo0, lo1, hi0, hi1, &[]);
+    int8::quantize_from_range(ln, lo_s, hi_s, out, qmax)
+}
+
+pub(crate) fn norm_quantize_row(
+    xr: &[f32],
+    g: &[f32],
+    b: &[f32],
+    ln: &mut [f32],
+    out: &mut [i8],
+    qmax: f32,
+) -> (f32, f32) {
+    let d = xr.len();
+    assert!(g.len() == d && b.len() == d && ln.len() == d && out.len() == d);
+    if !d.is_multiple_of(8) {
+        scalar::layer_norm(xr, d, g, b, ln);
+        return int8::quantize_row(ln, out, qmax);
+    }
+    let mut s = V8::zero();
+    for i in (0..d).step_by(8) {
+        s = s.add(V8::load(xr, i));
+    }
+    let mean = s.hsum() / d as f32;
+    finish_norm_quantize_neon::<false>(xr, mean, g, b, ln, out, qmax)
+}
+
+pub(crate) fn norm_silu_quantize_row(
+    xr: &[f32],
+    g: &[f32],
+    b: &[f32],
+    ln: &mut [f32],
+    out: &mut [i8],
+    qmax: f32,
+) -> (f32, f32) {
+    let d = xr.len();
+    assert!(g.len() == d && b.len() == d && ln.len() == d && out.len() == d);
+    if !d.is_multiple_of(8) {
+        scalar::layer_norm(xr, d, g, b, ln);
+        scalar::silu_inplace(ln);
+        return int8::quantize_row(ln, out, qmax);
+    }
+    let mut s = V8::zero();
+    for i in (0..d).step_by(8) {
+        s = s.add(V8::load(xr, i));
+    }
+    let mean = s.hsum() / d as f32;
+    finish_norm_quantize_neon::<true>(xr, mean, g, b, ln, out, qmax)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_norm_quantize_row(
+    xr: &mut [f32],
+    yr: &[f32],
+    alpha: f32,
+    g: &[f32],
+    b: &[f32],
+    ln: &mut [f32],
+    out: &mut [i8],
+    qmax: f32,
+) -> (f32, f32) {
+    let d = xr.len();
+    assert!(yr.len() == d && g.len() == d && b.len() == d && ln.len() == d && out.len() == d);
+    if !d.is_multiple_of(8) {
+        scalar::axpy(alpha, yr, xr);
+        scalar::layer_norm(xr, d, g, b, ln);
+        return int8::quantize_row(ln, out, qmax);
+    }
+    let av = V8::splat(alpha);
+    let mut s = V8::zero();
+    for i in (0..d).step_by(8) {
+        let r = av.fma(V8::load(yr, i), V8::load(xr, i));
+        r.store(xr, i);
+        s = s.add(r);
+    }
+    let mean = s.hsum() / d as f32;
+    finish_norm_quantize_neon::<false>(xr, mean, g, b, ln, out, qmax)
+}
+
+pub(crate) fn silu_quantize_row(xr: &mut [f32], out: &mut [i8], qmax: f32) -> (f32, f32) {
+    let n = xr.len();
+    assert_eq!(n, out.len());
+    let one = V8::splat(1.0);
+    // SAFETY: register-only NEON splats.
+    let (mut lo0, mut lo1, mut hi0, mut hi1) = unsafe {
+        let inf = vdupq_n_f32(f32::INFINITY);
+        let ninf = vdupq_n_f32(f32::NEG_INFINITY);
+        (inf, inf, ninf, ninf)
+    };
+    let main = n - n % 8;
+    let mut i = 0;
+    while i < main {
+        let v = V8::load(xr, i);
+        let y = v.div(one.add(exp8(neg8(v))));
+        y.store(xr, i);
+        // SAFETY: register-only NEON ops.
+        unsafe {
+            lo0 = vminq_f32(lo0, y.0);
+            lo1 = vminq_f32(lo1, y.1);
+            hi0 = vmaxq_f32(hi0, y.0);
+            hi1 = vmaxq_f32(hi1, y.1);
+        }
+        i += 8;
+    }
+    scalar::silu_inplace(&mut xr[main..]);
+    let (lo_s, hi_s) = finish_range_neon(lo0, lo1, hi0, hi1, &xr[main..]);
+    int8::quantize_from_range(xr, lo_s, hi_s, out, qmax)
+}

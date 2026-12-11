@@ -2,10 +2,11 @@
 //! causal depthwise convolution with a state ring, FFN, optional post-norm), batched over
 //! the rows of several streams that share a rate group.
 
-use super::{grow, linear, norm, EncWorkspace, Precision, View};
+use super::{grow, linear, linear_prequant, norm, prequant_plan, EncWorkspace, Precision, View};
 use crate::kernels::{self, Isa};
 use crate::model::{Block, Linear, Model, Norm};
 use crate::prof::Phase;
+use crate::quant;
 
 /// Time `$e` into phase `$p` of `$prof` when profiling is on.
 macro_rules! timed {
@@ -17,15 +18,204 @@ macro_rules! timed {
     }};
 }
 
-/// The FFN on `ws.ln` (already `LN(x)`): leaves `FFN(LN(x))` in `ws.y` (the caller adds the
-/// half residual, fused with the next norm).
-fn ffn(isa: Isa, prec: Precision, w1: &Linear, w2: &Linear, ws: &mut EncWorkspace, rows: usize) {
-    let d = w2.n();
-    let h = grow(&mut ws.h, rows * w1.n());
-    linear(isa, prec, w1, &ws.ln[..rows * w1.k()], rows, h, &mut ws.q);
-    timed!(ws.q.prof, Phase::Act, kernels::silu_inplace(isa, h));
-    let y = grow(&mut ws.y, rows * d);
-    linear(isa, prec, w2, h, rows, y, &mut ws.q);
+/// Fused `ln = LN(x)` + `out = lin(ln)` with row-local L1 quantization on INT8/W4 layers
+/// (0-ULP bit-identical to `norm` followed by `linear`).
+#[allow(clippy::too_many_arguments)]
+fn norm_linear(
+    isa: Isa,
+    prec: Precision,
+    nm: &Norm,
+    lin: &Linear,
+    x: &[f32],
+    d: usize,
+    rows: usize,
+    ln_buf: &mut Vec<f32>,
+    out: &mut [f32],
+    q: &mut quant::QuantScratch,
+) {
+    if let Some((kp, want_abs)) = prequant_plan(isa, prec, lin, rows, q) {
+        let ln_row = grow(ln_buf, d);
+        let t = q.prof.start();
+        quant::prep_quant_scratch(rows, kp, q, want_abs);
+        let qmax = if q.act7 { 63 } else { 127 };
+        for r in 0..rows {
+            let xr = &x[r * d..(r + 1) * d];
+            let ar = &mut q.a[r * kp..(r + 1) * kp];
+            let abs_opt = if want_abs {
+                let aar = &mut q.a_abs[r * kp..(r + 1) * kp];
+                aar[d..].fill(0);
+                Some(&mut aar[..d])
+            } else {
+                None
+            };
+            (q.scale[r], q.center[r]) = kernels::norm_quantize_row(
+                isa,
+                xr,
+                &nm.g,
+                &nm.b,
+                ln_row,
+                &mut ar[..d],
+                abs_opt,
+                qmax,
+            );
+            ar[d..].fill(0);
+        }
+        q.prof.stop(Phase::Norm, t);
+        linear_prequant(isa, lin, rows, out, q);
+    } else {
+        let ln = grow(ln_buf, rows * d);
+        timed!(q.prof, Phase::Norm, norm(isa, nm, x, d, ln));
+        linear(isa, prec, lin, ln, rows, out, q);
+    }
+}
+
+/// Fused `x += alpha * y`, `ln = LN(x)`, `out = lin(ln)` with row-local L1 quantization
+/// (0-ULP bit-identical to `add_norm` followed by `linear`).
+#[allow(clippy::too_many_arguments)]
+fn add_norm_linear(
+    isa: Isa,
+    prec: Precision,
+    x: &mut [f32],
+    y: &[f32],
+    alpha: f32,
+    nm: &Norm,
+    lin: &Linear,
+    d: usize,
+    rows: usize,
+    ln_buf: &mut Vec<f32>,
+    out: &mut [f32],
+    q: &mut quant::QuantScratch,
+) {
+    if let Some((kp, want_abs)) = prequant_plan(isa, prec, lin, rows, q) {
+        let ln_row = grow(ln_buf, d);
+        let t = q.prof.start();
+        quant::prep_quant_scratch(rows, kp, q, want_abs);
+        let qmax = if q.act7 { 63 } else { 127 };
+        for r in 0..rows {
+            let xr = &mut x[r * d..(r + 1) * d];
+            let yr = &y[r * d..(r + 1) * d];
+            let ar = &mut q.a[r * kp..(r + 1) * kp];
+            let abs_opt = if want_abs {
+                let aar = &mut q.a_abs[r * kp..(r + 1) * kp];
+                aar[d..].fill(0);
+                Some(&mut aar[..d])
+            } else {
+                None
+            };
+            (q.scale[r], q.center[r]) = kernels::add_norm_quantize_row(
+                isa,
+                xr,
+                yr,
+                alpha,
+                &nm.g,
+                &nm.b,
+                ln_row,
+                &mut ar[..d],
+                abs_opt,
+                qmax,
+            );
+            ar[d..].fill(0);
+        }
+        q.prof.stop(Phase::Norm, t);
+        linear_prequant(isa, lin, rows, out, q);
+    } else {
+        let ln = grow(ln_buf, rows * d);
+        timed!(
+            q.prof,
+            Phase::Norm,
+            add_norm(isa, x, y, alpha, nm, ln, rows, d)
+        );
+        linear(isa, prec, lin, ln, rows, out, q);
+    }
+}
+
+/// Fused `silu_inplace(h)` + `out = lin(h)` with row-local L1 quantization on INT8/W4 layers
+/// (0-ULP bit-identical to `silu_inplace` followed by `linear`).
+fn silu_linear(
+    isa: Isa,
+    prec: Precision,
+    lin: &Linear,
+    h: &mut [f32],
+    rows: usize,
+    out: &mut [f32],
+    q: &mut quant::QuantScratch,
+) {
+    let k = lin.k();
+    if let Some((kp, want_abs)) = prequant_plan(isa, prec, lin, rows, q) {
+        let t = q.prof.start();
+        quant::prep_quant_scratch(rows, kp, q, want_abs);
+        let qmax = if q.act7 { 63 } else { 127 };
+        for r in 0..rows {
+            let hr = &mut h[r * k..(r + 1) * k];
+            let ar = &mut q.a[r * kp..(r + 1) * kp];
+            let abs_opt = if want_abs {
+                let aar = &mut q.a_abs[r * kp..(r + 1) * kp];
+                aar[k..].fill(0);
+                Some(&mut aar[..k])
+            } else {
+                None
+            };
+            (q.scale[r], q.center[r]) =
+                kernels::silu_quantize_row(isa, hr, &mut ar[..k], abs_opt, qmax);
+            ar[k..].fill(0);
+        }
+        q.prof.stop(Phase::Act, t);
+        linear_prequant(isa, lin, rows, out, q);
+    } else {
+        timed!(q.prof, Phase::Act, kernels::silu_inplace(isa, h));
+        linear(isa, prec, lin, h, rows, out, q);
+    }
+}
+
+/// Fused `ln = LN(x)` + `silu(ln)` + `out = lin(ln)` (conv `dnorm -> silu -> pw2`).
+#[allow(clippy::too_many_arguments)]
+fn norm_silu_linear(
+    isa: Isa,
+    prec: Precision,
+    nm: &Norm,
+    lin: &Linear,
+    x: &[f32],
+    d: usize,
+    rows: usize,
+    ln_buf: &mut Vec<f32>,
+    out: &mut [f32],
+    q: &mut quant::QuantScratch,
+) {
+    if let Some((kp, want_abs)) = prequant_plan(isa, prec, lin, rows, q) {
+        let ln_row = grow(ln_buf, d);
+        let t = q.prof.start();
+        quant::prep_quant_scratch(rows, kp, q, want_abs);
+        let qmax = if q.act7 { 63 } else { 127 };
+        for r in 0..rows {
+            let xr = &x[r * d..(r + 1) * d];
+            let ar = &mut q.a[r * kp..(r + 1) * kp];
+            let abs_opt = if want_abs {
+                let aar = &mut q.a_abs[r * kp..(r + 1) * kp];
+                aar[d..].fill(0);
+                Some(&mut aar[..d])
+            } else {
+                None
+            };
+            (q.scale[r], q.center[r]) = kernels::norm_silu_quantize_row(
+                isa,
+                xr,
+                &nm.g,
+                &nm.b,
+                ln_row,
+                &mut ar[..d],
+                abs_opt,
+                qmax,
+            );
+            ar[d..].fill(0);
+        }
+        q.prof.stop(Phase::Norm, t);
+        linear_prequant(isa, lin, rows, out, q);
+    } else {
+        let ln = grow(ln_buf, rows * d);
+        timed!(q.prof, Phase::Norm, norm(isa, nm, x, d, ln));
+        timed!(q.prof, Phase::Act, kernels::silu_inplace(isa, ln));
+        linear(isa, prec, lin, ln, rows, out, q);
+    }
 }
 
 /// `x += alpha * y`, then `ln = LN(x)`, one row at a time so each row is normalised while it
@@ -55,9 +245,8 @@ fn add_norm(
 /// `cs` holds the RoPE angle table of every row (`[cos | sin]`, `dh` values per row, rows in
 /// view order), computed once per step and rate group by [`rope_table`].
 ///
-/// Each residual add is fused with the norm that follows it ([`add_norm`]): FFN1's half
-/// residual with the attention norm, attention's with the convolution norm, the
-/// convolution's with FFN2's norm. The fused passes are profiled as `Norm`.
+/// Each residual add, LayerNorm, and SiLU is fused row-locally with the following INT8/W4
+/// activation quantisation (0-ULP bit-identical to the unfused steps).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn block(
     m: &Model,
@@ -74,35 +263,42 @@ pub(super) fn block(
 ) {
     let a = &m.arch;
     let d = a.d;
+    // FFN 1: norm -> w1 -> silu -> w2.
     {
-        let ln = grow(&mut ws.ln, rows * d);
-        timed!(
-            ws.q.prof,
-            Phase::Norm,
-            norm(isa, &b.ff1_norm, &ws.x[..rows * d], d, ln)
+        let h = grow(&mut ws.h, rows * b.ff1_w1.n());
+        norm_linear(
+            isa,
+            prec,
+            &b.ff1_norm,
+            &b.ff1_w1,
+            &ws.x[..rows * d],
+            d,
+            rows,
+            &mut ws.ln,
+            h,
+            &mut ws.q,
         );
+        let y = grow(&mut ws.y, rows * d);
+        silu_linear(isa, prec, &b.ff1_w2, h, rows, y, &mut ws.q);
     }
-    ffn(isa, prec, &b.ff1_w1, &b.ff1_w2, ws, rows);
 
-    // Attention.
+    // Attention: x += 0.5 * ff1_y, att_norm -> qkv -> attend -> att_out.
     {
-        let ln = grow(&mut ws.ln, rows * d);
-        timed!(
-            ws.q.prof,
-            Phase::Norm,
-            add_norm(
-                isa,
-                &mut ws.x[..rows * d],
-                &ws.y[..rows * d],
-                0.5,
-                &b.att_norm,
-                ln,
-                rows,
-                d
-            )
-        );
         let qkv = grow(&mut ws.h, rows * 3 * d);
-        linear(isa, prec, &b.qkv, ln, rows, qkv, &mut ws.q);
+        add_norm_linear(
+            isa,
+            prec,
+            &mut ws.x[..rows * d],
+            &ws.y[..rows * d],
+            0.5,
+            &b.att_norm,
+            &b.qkv,
+            d,
+            rows,
+            &mut ws.ln,
+            qkv,
+            &mut ws.q,
+        );
         let att = grow(&mut ws.h2, rows * d);
         let t_att = ws.q.prof.start();
         let tap_this = views.len() == 1
@@ -135,25 +331,23 @@ pub(super) fn block(
         linear(isa, prec, &b.att_out, att, rows, y, &mut ws.q);
     }
 
-    // Convolution module.
+    // Convolution module: x += att_y, conv_norm -> pw1 -> glu -> dw_conv -> dnorm+silu -> pw2.
     {
-        let ln = grow(&mut ws.ln, rows * d);
-        timed!(
-            ws.q.prof,
-            Phase::Norm,
-            add_norm(
-                isa,
-                &mut ws.x[..rows * d],
-                &ws.y[..rows * d],
-                1.0,
-                &b.conv_norm,
-                ln,
-                rows,
-                d
-            )
-        );
         let p1 = grow(&mut ws.h, rows * 2 * d);
-        linear(isa, prec, &b.pw1, ln, rows, p1, &mut ws.q);
+        add_norm_linear(
+            isa,
+            prec,
+            &mut ws.x[..rows * d],
+            &ws.y[..rows * d],
+            1.0,
+            &b.conv_norm,
+            &b.pw1,
+            d,
+            rows,
+            &mut ws.ln,
+            p1,
+            &mut ws.q,
+        );
         let g = grow(&mut ws.h2, rows * d);
         timed!(ws.q.prof, Phase::Act, kernels::glu(isa, p1, d, g));
         let y = grow(&mut ws.y, rows * d);
@@ -177,31 +371,43 @@ pub(super) fn block(
             r0 += j.n;
         }
         ws.q.prof.stop(Phase::Conv, t_conv);
-        let ln = grow(&mut ws.ln, rows * d);
-        timed!(ws.q.prof, Phase::Norm, norm(isa, &b.dnorm, y, d, ln));
-        timed!(ws.q.prof, Phase::Act, kernels::silu_inplace(isa, ln));
-        let y2 = grow(&mut ws.y, rows * d);
-        linear(isa, prec, &b.pw2, ln, rows, y2, &mut ws.q);
+        // `ws.y` holds depthwise conv output; write `pw2` into `ws.h2` (exact `rows * d`) and swap.
+        let y2 = grow(&mut ws.h2, rows * d);
+        norm_silu_linear(
+            isa,
+            prec,
+            &b.dnorm,
+            &b.pw2,
+            &ws.y[..rows * d],
+            d,
+            rows,
+            &mut ws.ln,
+            y2,
+            &mut ws.q,
+        );
+        std::mem::swap(&mut ws.y, &mut ws.h2);
     }
 
+    // FFN 2: x += conv_y, ff2_norm -> w1 -> silu -> w2 -> x += 0.5 * ff2_y.
     {
-        let ln = grow(&mut ws.ln, rows * d);
-        timed!(
-            ws.q.prof,
-            Phase::Norm,
-            add_norm(
-                isa,
-                &mut ws.x[..rows * d],
-                &ws.y[..rows * d],
-                1.0,
-                &b.ff2_norm,
-                ln,
-                rows,
-                d
-            )
+        let h = grow(&mut ws.h, rows * b.ff2_w1.n());
+        add_norm_linear(
+            isa,
+            prec,
+            &mut ws.x[..rows * d],
+            &ws.y[..rows * d],
+            1.0,
+            &b.ff2_norm,
+            &b.ff2_w1,
+            d,
+            rows,
+            &mut ws.ln,
+            h,
+            &mut ws.q,
         );
+        let y = grow(&mut ws.y, rows * d);
+        silu_linear(isa, prec, &b.ff2_w2, h, rows, y, &mut ws.q);
     }
-    ffn(isa, prec, &b.ff2_w1, &b.ff2_w2, ws, rows);
     timed!(
         ws.q.prof,
         Phase::Act,
