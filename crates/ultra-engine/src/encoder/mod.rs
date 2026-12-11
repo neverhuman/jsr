@@ -142,6 +142,56 @@ pub fn linear(
     }
 }
 
+/// Quantization plan when a linear layer can consume activations pre-quantized directly
+/// from L1 (fused LayerNorm/residual/SiLU + quantize). Returns `(kp, want_abs)` when `lin`
+/// dispatches to `linear_i8` or `linear_w4`; returns `None` for FP32 or T-LUT2 ternary.
+pub(super) fn prequant_plan(
+    isa: Isa,
+    prec: Precision,
+    lin: &Linear,
+    rows: usize,
+    q: &QuantScratch,
+) -> Option<(usize, bool)> {
+    let p = lin.q.as_ref()?;
+    if !(prec == Precision::Int8 || lin.qat_i8) {
+        return None;
+    }
+    if lin.t.is_some() && rows <= TLUT2_MAX_ROWS && !q.act7 {
+        return None;
+    }
+    match &lin.w4 {
+        Some(w4) if p.is_hollow() => {
+            assert!(
+                !q.act7,
+                "act7 needs the int8 oracle; do not slim W4 oracles"
+            );
+            Some((w4.kp(), false))
+        }
+        Some(w4) if !q.act7 && q.split.is_none() && quant::w4_kernel_wins(isa, rows) => {
+            Some((w4.kp(), false))
+        }
+        _ => Some((p.kp(), quant::linear_i8_wants_abs(isa, p, rows, q))),
+    }
+}
+
+/// Execute the GEMM for a layer whose activations were pre-quantized into `q` per [`prequant_plan`].
+pub(super) fn linear_prequant(
+    isa: Isa,
+    lin: &Linear,
+    rows: usize,
+    out: &mut [f32],
+    q: &mut QuantScratch,
+) {
+    let p = lin.q.as_ref().expect("prequant_plan checked lin.q");
+    match &lin.w4 {
+        Some(w4) if p.is_hollow() => quant::linear_w4_prequant(isa, w4, rows, out, q),
+        Some(w4) if !q.act7 && q.split.is_none() && quant::w4_kernel_wins(isa, rows) => {
+            quant::linear_w4_prequant(isa, w4, rows, out, q)
+        }
+        _ => quant::linear_i8_prequant(isa, p, rows, out, q),
+    }
+}
+
 pub(super) fn norm(isa: Isa, nm: &Norm, x: &[f32], d: usize, out: &mut [f32]) {
     kernels::layer_norm(isa, x, d, &nm.g, &nm.b, out);
 }

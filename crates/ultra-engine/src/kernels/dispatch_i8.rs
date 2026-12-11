@@ -354,3 +354,180 @@ pub fn stem_c1_pos(isa: Isa, out: &mut [f32], bias: &[f32], w: &[f32], x9: [f32;
         }
     }
 }
+
+/// Fused single-row LayerNorm + centered int8 quantization (0-ULP bit-identical to
+/// `layer_norm` followed by `quantize_row_q` / `quantize_row_with_abs`).
+#[allow(clippy::too_many_arguments)]
+pub fn norm_quantize_row(
+    isa: Isa,
+    xr: &[f32],
+    g: &[f32],
+    b: &[f32],
+    ln: &mut [f32],
+    out: &mut [i8],
+    out_abs: Option<&mut [u8]>,
+    qmax: u8,
+) -> (f32, f32) {
+    let d = xr.len();
+    assert!(
+        d > 0 && g.len() == d && b.len() == d && ln.len() == d && out.len() == d,
+        "norm_quantize_row lengths"
+    );
+    assert!((1..=127).contains(&qmax), "norm_quantize_row qmax");
+    match isa {
+        #[cfg(target_arch = "x86_64")]
+        Isa::Avx2Fma | Isa::Avx512Vnni if isa.is_available() => {
+            x86_avx2::norm_quantize_row(xr, g, b, ln, out, out_abs, f32::from(qmax))
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => {
+            let res = aarch64_neon::norm_quantize_row(xr, g, b, ln, out, f32::from(qmax));
+            if let Some(oa) = out_abs {
+                for (oav, &q) in oa.iter_mut().zip(out.iter()) {
+                    *oav = q.unsigned_abs();
+                }
+            }
+            res
+        }
+        _ => {
+            scalar::layer_norm(xr, d, g, b, ln);
+            if let Some(oa) = out_abs {
+                quantize_row_with_abs(Isa::Scalar, ln, out, oa, qmax)
+            } else {
+                quantize_row_q(Isa::Scalar, ln, out, qmax)
+            }
+        }
+    }
+}
+
+/// Fused single-row residual add (`xr += alpha * yr`) + LayerNorm + centered int8 quantization
+/// (0-ULP bit-identical to `add_scaled` + `layer_norm` + `quantize_row_*`).
+#[allow(clippy::too_many_arguments)]
+pub fn add_norm_quantize_row(
+    isa: Isa,
+    xr: &mut [f32],
+    yr: &[f32],
+    alpha: f32,
+    g: &[f32],
+    b: &[f32],
+    ln: &mut [f32],
+    out: &mut [i8],
+    out_abs: Option<&mut [u8]>,
+    qmax: u8,
+) -> (f32, f32) {
+    let d = xr.len();
+    assert!(
+        d > 0 && yr.len() == d && g.len() == d && b.len() == d && ln.len() == d && out.len() == d,
+        "add_norm_quantize_row lengths"
+    );
+    assert!((1..=127).contains(&qmax), "add_norm_quantize_row qmax");
+    match isa {
+        #[cfg(target_arch = "x86_64")]
+        Isa::Avx2Fma | Isa::Avx512Vnni if isa.is_available() => {
+            x86_avx2::add_norm_quantize_row(xr, yr, alpha, g, b, ln, out, out_abs, f32::from(qmax))
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => {
+            let res =
+                aarch64_neon::add_norm_quantize_row(xr, yr, alpha, g, b, ln, out, f32::from(qmax));
+            if let Some(oa) = out_abs {
+                for (oav, &q) in oa.iter_mut().zip(out.iter()) {
+                    *oav = q.unsigned_abs();
+                }
+            }
+            res
+        }
+        _ => {
+            scalar::axpy(alpha, yr, xr);
+            scalar::layer_norm(xr, d, g, b, ln);
+            if let Some(oa) = out_abs {
+                quantize_row_with_abs(Isa::Scalar, ln, out, oa, qmax)
+            } else {
+                quantize_row_q(Isa::Scalar, ln, out, qmax)
+            }
+        }
+    }
+}
+
+/// Fused single-row in-place SiLU + centered int8 quantization (0-ULP bit-identical to
+/// `silu_inplace` + `quantize_row_*`).
+pub fn silu_quantize_row(
+    isa: Isa,
+    xr: &mut [f32],
+    out: &mut [i8],
+    out_abs: Option<&mut [u8]>,
+    qmax: u8,
+) -> (f32, f32) {
+    assert_eq!(xr.len(), out.len(), "silu_quantize_row lengths");
+    assert!((1..=127).contains(&qmax), "silu_quantize_row qmax");
+    match isa {
+        #[cfg(target_arch = "x86_64")]
+        Isa::Avx2Fma | Isa::Avx512Vnni if isa.is_available() => {
+            x86_avx2::silu_quantize_row(xr, out, out_abs, f32::from(qmax))
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => {
+            let res = aarch64_neon::silu_quantize_row(xr, out, f32::from(qmax));
+            if let Some(oa) = out_abs {
+                for (oav, &q) in oa.iter_mut().zip(out.iter()) {
+                    *oav = q.unsigned_abs();
+                }
+            }
+            res
+        }
+        _ => {
+            scalar::silu_inplace(xr);
+            if let Some(oa) = out_abs {
+                quantize_row_with_abs(Isa::Scalar, xr, out, oa, qmax)
+            } else {
+                quantize_row_q(Isa::Scalar, xr, out, qmax)
+            }
+        }
+    }
+}
+
+/// Fused single-row LayerNorm + SiLU + centered int8 quantization (0-ULP bit-identical to
+/// `layer_norm` + `silu_inplace` + `quantize_row_*`).
+#[allow(clippy::too_many_arguments)]
+pub fn norm_silu_quantize_row(
+    isa: Isa,
+    xr: &[f32],
+    g: &[f32],
+    b: &[f32],
+    ln: &mut [f32],
+    out: &mut [i8],
+    out_abs: Option<&mut [u8]>,
+    qmax: u8,
+) -> (f32, f32) {
+    let d = xr.len();
+    assert!(
+        d > 0 && g.len() == d && b.len() == d && ln.len() == d && out.len() == d,
+        "norm_silu_quantize_row lengths"
+    );
+    assert!((1..=127).contains(&qmax), "norm_silu_quantize_row qmax");
+    match isa {
+        #[cfg(target_arch = "x86_64")]
+        Isa::Avx2Fma | Isa::Avx512Vnni if isa.is_available() => {
+            x86_avx2::norm_silu_quantize_row(xr, g, b, ln, out, out_abs, f32::from(qmax))
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon => {
+            let res = aarch64_neon::norm_silu_quantize_row(xr, g, b, ln, out, f32::from(qmax));
+            if let Some(oa) = out_abs {
+                for (oav, &q) in oa.iter_mut().zip(out.iter()) {
+                    *oav = q.unsigned_abs();
+                }
+            }
+            res
+        }
+        _ => {
+            scalar::layer_norm(xr, d, g, b, ln);
+            scalar::silu_inplace(ln);
+            if let Some(oa) = out_abs {
+                quantize_row_with_abs(Isa::Scalar, ln, out, oa, qmax)
+            } else {
+                quantize_row_q(Isa::Scalar, ln, out, qmax)
+            }
+        }
+    }
+}

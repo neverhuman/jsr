@@ -192,14 +192,14 @@ unsafe fn tile_mm<const P: usize, const C: usize>(
                     for c in 0..C {
                         let v = vld1q_u8(blk.add(16 * c));
                         let (vl, vh) = (vandq_u8(v, low), vshrq_n_u8::<4>(v));
-                        for rp in 0..P {
-                            usmmla(&mut acc[rp][c], vl, alo[rp]);
-                            usmmla(&mut acc[rp][c], vh, ahi[rp]);
+                        for (acc_rp, (&al, &ah)) in acc.iter_mut().zip(alo.iter().zip(&ahi)) {
+                            usmmla(&mut acc_rp[c], vl, al);
+                            usmmla(&mut acc_rp[c], vh, ah);
                         }
                     }
                 }
                 // Channel pairs c0 .. c0 + C cover channels 2 c0 .. 2 (c0 + C): C / 2 blocks of 4.
-                for rp in 0..P {
+                for (rp, acc_rp) in acc.iter().enumerate() {
                     for half in 0..2 {
                         let r = 2 * rp + half;
                         if r >= m {
@@ -207,7 +207,7 @@ unsafe fn tile_mm<const P: usize, const C: usize>(
                         }
                         let sub = vdupq_n_s32(asum[r]);
                         for cb in 0..C / 2 {
-                            let (x, y) = (acc[rp][2 * cb], acc[rp][2 * cb + 1]);
+                            let (x, y) = (acc_rp[2 * cb], acc_rp[2 * cb + 1]);
                             // Lanes (c0,r0),(c0,r1),(c1,r0),(c1,r1): even lanes are row r0.
                             let u = if half == 0 {
                                 vuzp1q_s32(x, y)

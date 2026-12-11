@@ -12,6 +12,18 @@ use super::super::{scalar, NR};
 pub(crate) fn quantize_row(x: &[f32], out: &mut [i8], qmax: f32) -> (f32, f32) {
     assert_eq!(x.len(), out.len());
     let (lo, hi) = row_range(x);
+    quantize_from_range(x, lo, hi, out, qmax)
+}
+
+/// Quantize `x` using precomputed `(lo, hi)` (bit-identical to `quantize_row`).
+pub(super) fn quantize_from_range(
+    x: &[f32],
+    lo: f32,
+    hi: f32,
+    out: &mut [i8],
+    qmax: f32,
+) -> (f32, f32) {
+    assert_eq!(x.len(), out.len());
     let Some((c, scale, inv)) = scalar::row_params(lo, hi, qmax) else {
         return scalar::finish_row(x, out, lo, hi, qmax);
     };
@@ -20,14 +32,23 @@ pub(crate) fn quantize_row(x: &[f32], out: &mut [i8], qmax: f32) -> (f32, f32) {
     let mut i = 0;
     // 16 values per step: four round-half-even conversions, clamp, then saturating narrows
     // i32 -> i16 -> i8 (lossless after the clamp to +-qmax).
+    // SAFETY: register-only NEON splats.
+    let (cv, iv, qmin_v, qmax_v) = unsafe {
+        (
+            vdupq_n_f32(c),
+            vdupq_n_f32(inv),
+            vdupq_n_s32(-qm),
+            vdupq_n_s32(qm),
+        )
+    };
     while i < main {
         // SAFETY: i + 16 <= x.len() = out.len(); register ops otherwise.
         unsafe {
             let q = |o: usize| {
                 let v = vld1q_f32(x.as_ptr().add(i + o));
-                let t = vmulq_f32(vsubq_f32(v, vdupq_n_f32(c)), vdupq_n_f32(inv));
+                let t = vmulq_f32(vsubq_f32(v, cv), iv);
                 let r = vcvtnq_s32_f32(t);
-                vminq_s32(vmaxq_s32(r, vdupq_n_s32(-qm)), vdupq_n_s32(qm))
+                vminq_s32(vmaxq_s32(r, qmin_v), qmax_v)
             };
             let lo = vcombine_s16(vqmovn_s32(q(0)), vqmovn_s32(q(4)));
             let hi = vcombine_s16(vqmovn_s32(q(8)), vqmovn_s32(q(12)));
