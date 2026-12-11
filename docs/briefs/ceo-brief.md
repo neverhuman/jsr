@@ -1,4 +1,4 @@
-# Isosyll v6.0.0 — Executive Brief
+# Isosyll v6.1.0 — Executive Brief
 
 > **Download formatted 2-page PDF:** [**`isosyll-ceo-brief.pdf`**](isosyll-ceo-brief.pdf) *(publication layout with the throughput-colormap hero chart and directional heat-map scoreboard)*
 
@@ -7,8 +7,8 @@
 ![Isosyll vs. all 12 timed public CPU speech recognizers on one pinned Zen 2 core](../paper/money.png)
 
 > **Bottom Line / Key Takeaways**
-> - **What Isosyll v6.0.0 does:** Turns live speech into text on **3.2% of one ordinary CPU core** per stream (`31.5×` real time, `0.331 J/audio-s`), with no cloud round trip, no GPU, and no Python stack. One signed pure-Rust program for Linux (x86-64, arm64) and Apple-silicon Macs.
-> - **v6.0.0 engine major (unchanged signed v4.2.0 INT8 weights, 730/730 identical 16 kHz text):** File-mode final transcription now runs commit-only (dropping the discarded provisional pass), cutting final cost to **0.559× OS process energy** and **447 vs. 647 MB** footprint (`-200 MB`) on Apple M3 Ultra (**0.558× CPU** on paired Zen 2 blocks), while live remains at parity (**0.999×** energy on Apple M3 Ultra, **0.995×** CPU on Zen 2).
+> - **What Isosyll v6.1.0 does:** Turns live speech into text on **3.2% of one ordinary CPU core** per stream (`31.5×` real time, `0.331 J/audio-s`), with no cloud round trip, no GPU, and no Python stack. One signed pure-Rust program for Linux (x86-64, arm64) and Apple-silicon Macs.
+> - **v6.0.0 → v6.1.0 engine & runtime (unchanged signed INT8 weights, 730/730 identical 16 kHz text):** File-mode final transcription runs commit-only, cutting final cost to **0.559×** (v6.0) × **0.987×** (v6.1) OS process energy and **447 vs. 647 MB** footprint (`-200 MB`) on Apple M3 Ultra (**0.558× CPU** on paired Zen 2 blocks). Live stays at parity on Zen 2 (**0.995×** CPU) and improves to **0.985×** vs. v6.0.0 across 8 paired Apple M3 Ultra blocks (`0/11,680` diffs). v6.1.0 also adds opt-in `--vocab` domain phrase biasing (`−0.11 [−0.16, −0.06] pp` on VoxPopuli, `0/1,753` default-off parity).
 > - **Measured accuracy & advantage:** Live delivers **2.2× the single-core throughput of Zipformer INT8 at 57% of its CPU-core energy** (`5.08%` panel / `3.08%` dev-clean / `5.32%` full DEV; `+0.09 pp` vs. Zipformer on unselected DEV, not significant). Utterance-end final reaches **`4.24%` panel WER (`2.63%` panel / `2.34%` full-DEV dev-clean)**, the lowest dev-clean WER among timed CPU recognizers at `≥14×` (`−0.93 pp` vs. Zipformer on unselected DEV).
 > - **Honest scope:** Exploratory results on LibriSpeech development data only. No unshipped WER lift is claimed in v6.0.0; final meets its registered edit gates and live shipped by owner decision.
 
@@ -16,7 +16,7 @@
 
 An always-on recognizer — meeting capture, call-centre assist, in-car and wearable assistants, accessibility captions — must process every second of audio, whether anyone is speaking or not. That cost is paid continuously in cloud bills, battery life, and heat. Streaming every microphone to a cloud GPU adds a network round trip, a per-minute bill, and a privacy question every customer and regulator asks: where does the recording go? Keeping speech on the device answers it, if an ordinary CPU can afford to listen.
 
-## 2. What Isosyll v6.0.0 Changes (Plain English)
+## 2. What Isosyll v6.1.0 Changes (Plain English)
 
 Isosyll streams live text at **31.5× real time** (an hour of speech in under two minutes) on **3.2% of one CPU core**, and v6.0.0 upgrades the entire pure-Rust engine while keeping the signed v4.2.0 INT8 model weights byte-identical (`730/730` on 16 kHz input):
 
@@ -62,4 +62,4 @@ Isosyll streams live text at **31.5× real time** (an hour of speech in under tw
 2. **Measure on your own audio and hardware (Weeks 1–2):** run it on a sample of your calls, meetings, or field recordings on machines you own, and compare word errors and CPU load with your current vendor.
 3. **Size the business case (Week 3):** convert measured streams per core into fleet size, cloud spend avoided, and battery hours.
 
-**Read next:** [CTO Technical Brief](cto-brief.md) · [Paper (PDF)](../paper/paper.pdf) · [v6.0.0 Release Record](../ultra/releases/v6.0.0.md) · [Install Guide](../install.md)
+**Read next:** [CTO Technical Brief](cto-brief.md) · [Paper (PDF)](../paper/paper.pdf) · [v6.1.0 Release Record](../ultra/releases/v6.1.0.md) · [Install Guide](../install.md)

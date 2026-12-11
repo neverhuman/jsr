@@ -227,15 +227,20 @@
 \newcommand{\VsixMacLiveBlocks}{10}% [exploratory] blocks
 \newcommand{\VsixMacLiveCpuX}{0.998}% [exploratory] ratio
 \newcommand{\VsixMacLiveEnergyX}{0.999}% [exploratory] ratio
+\newcommand{\VsixOneMacFinEnergyX}{0.987}% [exploratory] ratio
+\newcommand{\VsixOneMacLiveBlocks}{8}% [exploratory] blocks
+\newcommand{\VsixOneMacLiveEnergyX}{0.985}% [exploratory] ratio
+\newcommand{\VsixOneVocabBaseWer}{20.80}% [exploratory] % WER
+\newcommand{\VsixOneVocabBiasWer}{20.69}% [exploratory] % WER
+\newcommand{\VsixOneVocabDelta}{$-$0.11}% [exploratory] pp
+\newcommand{\VsixOneVocabHi}{$-$0.06}% [exploratory] pp
+\newcommand{\VsixOneVocabLo}{$-$0.16}% [exploratory] pp
 \newcommand{\VsixResampFinFourFourA}{4.22}% [exploratory] % WER
 \newcommand{\VsixResampFinFourFourB}{4.21}% [exploratory] % WER
 \newcommand{\VsixResampLiveFourEightA}{5.17}% [exploratory] % WER
 \newcommand{\VsixResampLiveFourEightB}{5.16}% [exploratory] % WER
-\newcommand{\VsixZenFinBaseRssMb}{431}% [exploratory] MB
 \newcommand{\VsixZenFinBlocks}{4}% [exploratory] blocks
 \newcommand{\VsixZenFinCpuX}{0.558}% [exploratory] ratio
-\newcommand{\VsixZenFinRssMb}{406}% [exploratory] MB
-\newcommand{\VsixZenLiveBlocks}{6}% [exploratory] blocks
 \newcommand{\VsixZenLiveCpuX}{0.995}% [exploratory] ratio
 
 \newcommand{\MoneyCaption}{Dev-clean WER against energy per audio-second (log $x$) on the 730-utterance DEV panel (400-utt clean split, $y$ zoomed to 8\%); large diamonds mark Isosyll only; names and fills show throughput, green fastest (AMD core-energy registers, idle floor subtracted, median over core-clean counterbalanced blocks; Isosyll from the R8/R9 full-panel blocks, others in separate sessions (the R7 matched campaign on the \RsevenClips-clip subset); the \VsEnergyPctOne\% callout is the paired R8 ratio to Zipformer INT8; not wall power). Isosyll final (utterance-end pass) and live (160\,ms chunk) use one \ColdHeadModel\,MB INT8 artifact each, timed with Zipformer INT8 in the same quiet blocks; circles stream, squares are offline whole-clip, \S\ marks timing on a 73-clip subset only, and \ddag\ marks interim timing on a shared host.}

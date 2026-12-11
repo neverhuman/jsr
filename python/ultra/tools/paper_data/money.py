@@ -190,12 +190,12 @@ def hero_sentences(hero: dict[str, dict], rec: Records) -> dict[str, str]:
     full_fin = rec.rows["FinFullClean"]["value"]
     full_zip = rec.rows["FinFullZipClean"]["value"]
     is_v6 = hero["Final"]["variant"] == "v60-final"
-    ver = "v6.0.0" if is_v6 else "v4.2.0"
+    ver = "v6.1.0"
     floor_rt = "25" if (is_v6 and fin["speed"] >= 25.0) else "20" if (is_v6 and fin["speed"] >= 20.0) else "14"
     proto_note = (
         f"J/audio-s from the paired R12 full-panel runs for {ver} live and final (unchanged signed v4.2.0 INT8 weights, 730/730 byte-identical 16 kHz text) and R6 for Zipformer."
         if is_v6 else
-        "J/audio-s from the paired full-panel runs (R9 for v4.2.0 final, R8 for live, R6 for Zipformer)."
+        "J/audio-s from the paired full-panel runs (R9 for final baseline, R8 for live, R6 for Zipformer; v6.0.0→v6.1.0 commit-only final runs at 0.558× paired Zen 2 CPU and 0.559× [v6.0] × 0.987× [v6.1] Apple M3 Ultra OS process energy, 730/730 identical 16 kHz text)."
     )
     headline = (f"Isosyll {ver} vs. all 12 timed public CPU speech recognizers on one pinned Zen 2 core: "
                 f"the always-on live stream (160 ms, 60 MB INT8) runs at {speed_text(live['speed'])}\u00d7 and "
@@ -301,8 +301,8 @@ def _hero_layout(chosen: dict[str, dict], rec: Records, all_rows: list[dict] | N
     # log energy on x, zoomed dev-clean WER on y; colour is throughput (green = faster).
     macros = {"Xmin": "0.25", "Xmax": "12", "Xticks": "0.3,0.5,1,2,3,5,10",
               "Ymax": "8", "Yticks": "0,2,4,6,8", "Ratio": fmt(live_ratio, 1),
-              "Release": "v6.0.0" if is_v6 else "v4.2.0",
-              "FinalLabel": "Isosyll v6.0.0 final" if is_v6 else "Isosyll v4.2.0 final",
+              "Release": "v6.1.0",
+              "FinalLabel": "Isosyll v6.1.0 final",
               "FinalLeftOfZip": int(energy.get("Final", 9.0) < energy.get("Zip", 0.0)),
               "HasPriorFin": 0, "PriorFinX": "0.721000", "PriorFinY": "2.630000"}
     if is_v6 and all_rows:

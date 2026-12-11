@@ -4,6 +4,18 @@ Workspace crates and published speech-recognition packages track their own
 versions. Model bundles carry content hashes. Qualification and signed asset
 details are in the [release records](docs/ultra/releases/).
 
+## v6.1.0 · 2026-12-11
+
+- Clean signed runtime release on the unchanged verified v6.0.0 INT8 model archive (`168264f4…`, `MANIFEST` `23853096…`,
+  `730/730` byte-identical 16 kHz text; LibriSpeech DEV WER unchanged: 5.08% panel / 5.32% full DEV live, 4.24% panel /
+  4.32% full DEV final at 160 ms live chunk). Adds opt-in `--vocab` domain context biasing (`0/1,753` byte-identical when
+  off; `20.80% → 20.69%`, `−0.107 [−0.159, −0.058] pp` on 1,753 `realworld_dev/voxpopuli` utterances across 71 speakers
+  with a zero-peeking 126-phrase prior). Verified lower Apple M3 Ultra OS process energy across 8 counterbalanced paired
+  blocks (`0.9854×` live, `8/8` blocks `< 1.00`; `0.9868×` final, `7/8` blocks `< 1.00`; `0/11,680` transcript diffs;
+  `446.7 MB` final / `370.9 MB` live footprint). Complete SSH-signed 4-platform binary set (Linux x86-64 glibc & musl,
+  Linux arm64 musl, macOS Apple silicon), SBOM, and verified installer. Rollback target: `v6.0.0`.
+  Record: [`v6.1.0.md`](docs/ultra/releases/v6.1.0.md).
+
 ## v6.0.0 · 2026-12-10
 
 - Major engine release on the unchanged signed v4.2.0 model bundle; complete signed asset set restored (installer,
