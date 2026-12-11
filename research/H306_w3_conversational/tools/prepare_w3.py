@@ -16,10 +16,10 @@ Leakage guards (fail closed):
   conversion silences everything);
 - the manifest records the excluded counts, the sha256 of each held-out id list, and of every shard.
 
-Text: folded to the LibriSpeech form the tokenizer trains on (upper case, apostrophes kept, hyphens to spaces,
-the period after a spelled letter removed).
+Text: folded to the LibriSpeech form the tokenizer trains on (upper case, apostrophes kept, hyphens and
+sentence punctuation [.,?!;:] to spaces, the period after a spelled letter removed).
 Stereo clips are downmixed to mono and counted. Rows with digits or other symbols left after folding, empty text, or audio outside [0.3, 20] s are dropped
-and counted. VoxPopuli uses normalized_text (numbers spelled out); AMI text is already spelled.
+and counted. VoxPopuli uses normalized_text (numbers spelled out, sentence punctuation stripped); AMI text is already spelled.
 
 usage: python prepare_w3.py SRC_DIR OUT_DIR [ami_ihm|voxpopuli_en ...] [--workers N]   (SRC_DIR holds ami_ihm_train/ihm and voxpopuli_en_train/en)
 """
@@ -52,6 +52,7 @@ OK_TEXT = re.compile(r"^[A-Z']+( [A-Z']+)*$")
 def fold(text: str) -> str:
     t = (text or "").upper().replace("-", " ")
     t = re.sub(r"\b([A-Z])\.", r"\1", t)  # spelled letters: AMI writes X. M. L., LibriSpeech writes X M L
+    t = re.sub(r"[.,?!;:]", " ", t)  # strip sentence punctuation (VoxPopuli normalized_text keeps . ? ; !)
     return re.sub(r"\s+", " ", t).strip()
 
 
