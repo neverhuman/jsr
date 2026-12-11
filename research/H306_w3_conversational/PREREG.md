@@ -38,3 +38,32 @@ All WER scores use a single shared scale: `ultra-score` (`ultra-en-wer-norm/v1`,
 3. **Selection boundary:** Selection uses **only** `realworld_dev/{ami,voxpopuli}` and LibriSpeech DEV S-half. LibriSpeech DEV C-half is descriptive only (`ops/eval/qualify.sh`); sealed O15 / LibriSpeech test sets are never read during selection (one sealed confirm read at release freeze only).
 4. **Kill rule:** Stop the wave if 3 scored checkpoints in a mode pass **neither G1 nor G3**.
 5. **Compute safety:** All `xbabe1` RTX 4090 runs execute strictly inside `~/jsr-data/ops/jsr-run.sh` (`jsr-xb1.slice`: `MemoryHigh=20G / MemoryMax=24G / swap=0 / 48 CPUs`); never touch `xbabe0` (timing host) or foreign GPU jobs.
+
+## Amendment 1 (2026-12-11, before any checkpoint was scored)
+
+`@claude-v6`'s registration text and this file were merged concurrently. Amendment 1 reconciles them on the stricter
+reading of each rule. It also records one data incident. At the time of writing, no H306 checkpoint had been scored.
+
+1. **Data incident; v1 parquet void.**
+   - The first AMI parquet (`xbabe1:/mnt/amphora-backup/jsr-data/h306_w3/parquet/ami_ihm`) was mostly all-zero PCM:
+     `tools/check_leak.py` counts 83,231 of 98,762 clips silent (3,980 of 4,000 in `part-00000`). Its builder read the 32-bit float source with `dtype="int16"`,
+     and libsndfile does not scale float to int, so every sample truncated to 0.
+   - The live run on it (`h306_live_ami_r1`) was stopped. Its checkpoints are void and are never scored.
+   - Training data now comes only from `tools/prepare_w3.py`. It decodes float, writes scaled PCM16, and aborts on any
+     non-float or out-of-range decode, or if more than 1% of a shard's clips are silent.
+     Output: `parquet_v2/{ami_ihm,voxpopuli_en}`.
+2. **Exclusion covers all six held-out lists, by speaker and by session:**
+   - realworld_dev AMI and VoxPopuli;
+   - the O15 dev and test halves of both corpora. The VoxPopuli O15 halves were missing from §2.
+   - The sealed halves are read only as ids (`refs.notext.jsonl`). On a host without the lists, use the ids-only export
+     (`--export-heldout` / `--heldout-ids`), which records each list's sha256.
+   - Every training directory is audited with `tools/check_leak.py` before training, and the result is posted.
+3. **G1** also requires the paired AMI Δ (speaker-cluster bootstrap) to have its upper bound below 0.
+4. **G2** "or within noise" is replaced by a stated bound: VoxPopuli point Δ ≤ 0 **and** paired upper bound ≤ +0.10 pp.
+5. **Kill rule:** stop the wave if, after 3 scored checkpoints in a mode, none has passed G1 **and** G3 together.
+6. **Reporting:** every scored checkpoint is reported in FINDINGS, including failures.
+7. **Confirmation, once, after selection is frozen:**
+   1. Tag `bench-freeze-v1`.
+   2. Read each unread O15 test half once, through `ultra.ood.load_split`, and log each read in `docs/ultra/LOOKS.jsonl`.
+   3. Read LibriSpeech test-clean and test-other once.
+   - A confirmation that contradicts selection is published. It is not re-selected against.
