@@ -81,7 +81,7 @@ def write_manifest(bundle: Path, baseline_manifest: Path, mode: str) -> Path:
     prefix = "" if mode == "live" else "final/"
     for f in sorted(mode_dir(bundle, mode).iterdir()):
         rel = prefix + f.name
-        if f.is_file() and rel not in paths:
+        if f.is_file() and rel != "MANIFEST" and rel not in paths:
             paths.append(rel)
     missing = [p for p in paths if not (bundle / p).is_file()]
     if missing:
