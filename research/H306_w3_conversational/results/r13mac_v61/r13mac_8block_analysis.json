@@ -1,0 +1,176 @@
+{
+  "parity": {
+    "live": {
+      "utts": 730,
+      "runs": 16,
+      "total_diffs": 0
+    },
+    "final": {
+      "utts": 730,
+      "runs": 16,
+      "total_diffs": 0
+    }
+  },
+  "modes": {
+    "live": {
+      "n_blocks": 8,
+      "median_e_ratio": 0.9854,
+      "min_e_ratio": 0.9376,
+      "max_e_ratio": 0.9887,
+      "blocks_above_1_03": 0,
+      "blocks_below_1_00": 8,
+      "median_c_ratio": 0.9834,
+      "median_w_ratio": 0.9842,
+      "v600_median_mJ": 78.363,
+      "main_median_mJ": 77.434,
+      "v600_median_MB": 371.1,
+      "main_median_MB": 370.9,
+      "blocks": [
+        {
+          "block": 1,
+          "v600_mJ": 78.25,
+          "main_mJ": 77.351,
+          "e_ratio": 0.9885,
+          "c_ratio": 0.9857,
+          "w_ratio": 0.9906
+        },
+        {
+          "block": 2,
+          "v600_mJ": 78.475,
+          "main_mJ": 77.549,
+          "e_ratio": 0.9882,
+          "c_ratio": 0.9812,
+          "w_ratio": 0.9811
+        },
+        {
+          "block": 3,
+          "v600_mJ": 78.773,
+          "main_mJ": 77.559,
+          "e_ratio": 0.9846,
+          "c_ratio": 0.9748,
+          "w_ratio": 0.9748
+        },
+        {
+          "block": 4,
+          "v600_mJ": 78.873,
+          "main_mJ": 77.517,
+          "e_ratio": 0.9828,
+          "c_ratio": 0.9765,
+          "w_ratio": 0.9765
+        },
+        {
+          "block": 5,
+          "v600_mJ": 78.763,
+          "main_mJ": 77.872,
+          "e_ratio": 0.9887,
+          "c_ratio": 0.9874,
+          "w_ratio": 0.9873
+        },
+        {
+          "block": 6,
+          "v600_mJ": 75.714,
+          "main_mJ": 70.987,
+          "e_ratio": 0.9376,
+          "c_ratio": 1.0044,
+          "w_ratio": 1.0053
+        },
+        {
+          "block": 7,
+          "v600_mJ": 68.797,
+          "main_mJ": 67.851,
+          "e_ratio": 0.9862,
+          "c_ratio": 0.9904,
+          "w_ratio": 0.9904
+        },
+        {
+          "block": 8,
+          "v600_mJ": 68.8,
+          "main_mJ": 67.689,
+          "e_ratio": 0.9838,
+          "c_ratio": 0.9718,
+          "w_ratio": 0.9723
+        }
+      ]
+    },
+    "final": {
+      "n_blocks": 8,
+      "median_e_ratio": 0.9868,
+      "min_e_ratio": 0.9709,
+      "max_e_ratio": 1.0001,
+      "blocks_above_1_03": 0,
+      "blocks_below_1_00": 7,
+      "median_c_ratio": 0.984,
+      "median_w_ratio": 0.9833,
+      "v600_median_mJ": 95.986,
+      "main_median_mJ": 94.129,
+      "v600_median_MB": 446.7,
+      "main_median_MB": 446.7,
+      "blocks": [
+        {
+          "block": 1,
+          "v600_mJ": 95.882,
+          "main_mJ": 94.622,
+          "e_ratio": 0.9869,
+          "c_ratio": 0.9849,
+          "w_ratio": 0.9848
+        },
+        {
+          "block": 2,
+          "v600_mJ": 96.091,
+          "main_mJ": 94.76,
+          "e_ratio": 0.9861,
+          "c_ratio": 0.9832,
+          "w_ratio": 0.9832
+        },
+        {
+          "block": 3,
+          "v600_mJ": 96.189,
+          "main_mJ": 94.92,
+          "e_ratio": 0.9868,
+          "c_ratio": 0.9791,
+          "w_ratio": 0.9791
+        },
+        {
+          "block": 4,
+          "v600_mJ": 96.356,
+          "main_mJ": 95.141,
+          "e_ratio": 0.9874,
+          "c_ratio": 0.9831,
+          "w_ratio": 0.9834
+        },
+        {
+          "block": 5,
+          "v600_mJ": 96.44,
+          "main_mJ": 93.636,
+          "e_ratio": 0.9709,
+          "c_ratio": 0.9997,
+          "w_ratio": 0.9997
+        },
+        {
+          "block": 6,
+          "v600_mJ": 90.817,
+          "main_mJ": 90.829,
+          "e_ratio": 1.0001,
+          "c_ratio": 0.9695,
+          "w_ratio": 0.9696
+        },
+        {
+          "block": 7,
+          "v600_mJ": 86.622,
+          "main_mJ": 84.384,
+          "e_ratio": 0.9742,
+          "c_ratio": 0.9867,
+          "w_ratio": 0.9867
+        },
+        {
+          "block": 8,
+          "v600_mJ": 84.027,
+          "main_mJ": 82.928,
+          "e_ratio": 0.9869,
+          "c_ratio": 0.986,
+          "w_ratio": 0.9833
+        }
+      ]
+    }
+  }
+}
