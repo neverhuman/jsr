@@ -130,36 +130,37 @@ def build_file(job):
     if not os.path.basename(f).startswith("train-"):
         raise SystemExit(f"refusing non-train shard {f}")
     c, secs, speakers, rows, shards = Counter(), 0.0, set(), [], []
-    t = pq.read_table(f, columns=cols)
-    for vals in zip(*(t.column(k).to_pylist() for k in cols)):
-        uid, speaker, session, text, a = rowfn(dict(zip(cols, vals)))
-        c["seen"] += 1
-        if (subset, speaker) in spk:
-            c["drop_heldout_speaker"] += 1
-            continue
-        if (subset, session) in sess:
-            c["drop_heldout_session"] += 1
-            continue
-        text = fold(text)
-        if not text:
-            c["drop_empty_text"] += 1
-            continue
-        if not OK_TEXT.match(text):
-            c["drop_symbols"] += 1
-            continue
-        audio, dur, downmixed = wav_bytes(a)
-        c["downmixed_stereo"] += downmixed
-        c["silent"] += _silent(audio)
-        if not 0.3 <= dur <= 20.0:
-            c["drop_duration"] += 1
-            continue
-        rows.append(dict(id=uid, text=text, audio={"bytes": audio}, speaker=speaker, session=session, seconds=dur))
-        c["kept"] += 1
-        secs += dur
-        speakers.add(speaker)
-        if len(rows) >= ROWS_PER_SHARD:
-            shards.append(write_shard(rows, os.path.join(outdir, f"part-{idx:05d}-{len(shards):03d}.parquet")))
-            rows = []
+    pf = pq.ParquetFile(f)
+    for batch in pf.iter_batches(batch_size=256, columns=cols):
+        for vals in zip(*(batch.column(k).to_pylist() for k in cols)):
+            uid, speaker, session, text, a = rowfn(dict(zip(cols, vals)))
+            c["seen"] += 1
+            if (subset, speaker) in spk:
+                c["drop_heldout_speaker"] += 1
+                continue
+            if (subset, session) in sess:
+                c["drop_heldout_session"] += 1
+                continue
+            text = fold(text)
+            if not text:
+                c["drop_empty_text"] += 1
+                continue
+            if not OK_TEXT.match(text):
+                c["drop_symbols"] += 1
+                continue
+            audio, dur, downmixed = wav_bytes(a)
+            c["downmixed_stereo"] += downmixed
+            c["silent"] += _silent(audio)
+            if not 0.3 <= dur <= 20.0:
+                c["drop_duration"] += 1
+                continue
+            rows.append(dict(id=uid, text=text, audio={"bytes": audio}, speaker=speaker, session=session, seconds=dur))
+            c["kept"] += 1
+            secs += dur
+            speakers.add(speaker)
+            if len(rows) >= ROWS_PER_SHARD:
+                shards.append(write_shard(rows, os.path.join(outdir, f"part-{idx:05d}-{len(shards):03d}.parquet")))
+                rows = []
     if rows:
         shards.append(write_shard(rows, os.path.join(outdir, f"part-{idx:05d}-{len(shards):03d}.parquet")))
     print(f"{os.path.basename(outdir)} {os.path.basename(f)} {dict(c)} {secs / 3600:.2f} h", flush=True)
