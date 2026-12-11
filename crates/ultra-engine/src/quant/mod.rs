@@ -374,15 +374,8 @@ pub struct QuantScratch {
 
 /// Per-row centred quantisation of `rows` rows of width `k` into `a` (row stride `kp`,
 /// zero padded), `scale` and `center`.
-fn quantize_rows(
-    isa: Isa,
-    x: &[f32],
-    rows: usize,
-    k: usize,
-    kp: usize,
-    q: &mut QuantScratch,
-    want_abs: bool,
-) {
+/// Ensure `q`'s row-quantization scratch buffers have room for `rows * kp` elements.
+pub fn prep_quant_scratch(rows: usize, kp: usize, q: &mut QuantScratch, want_abs: bool) {
     if q.a.len() < rows * kp {
         q.a.resize(rows * kp, 0);
     }
@@ -393,6 +386,18 @@ fn quantize_rows(
         q.scale.resize(rows, 0.0);
         q.center.resize(rows, 0.0);
     }
+}
+
+fn quantize_rows(
+    isa: Isa,
+    x: &[f32],
+    rows: usize,
+    k: usize,
+    kp: usize,
+    q: &mut QuantScratch,
+    want_abs: bool,
+) {
+    prep_quant_scratch(rows, kp, q, want_abs);
     let qmax = if q.act7 { 63 } else { 127 };
     if want_abs {
         for r in 0..rows {
@@ -432,6 +437,19 @@ pub fn linear_w4(
     let t = q.prof.start();
     quantize_rows(isa, x, rows, p.k, p.kp, q, false);
     q.prof.stop(Phase::Quant, t);
+    linear_w4_prequant(isa, p, rows, out, q);
+}
+
+/// [`linear_w4`] using activations already quantized into `q` (zero extra quantize pass).
+pub fn linear_w4_prequant(
+    isa: Isa,
+    p: &PackedW4,
+    rows: usize,
+    out: &mut [f32],
+    q: &mut QuantScratch,
+) {
+    assert!(out.len() >= rows * p.n, "linear_w4_prequant lengths");
+    use crate::prof::Phase;
     let t = q.prof.start();
     gemm_w4(
         isa,
@@ -459,13 +477,36 @@ pub fn linear_i8(
         "linear_i8 lengths"
     );
     use crate::prof::Phase;
+    let use_abs = linear_i8_wants_abs(isa, p, rows, q);
+    let t = q.prof.start();
+    quantize_rows(isa, x, rows, p.k, p.kp, q, use_abs);
+    q.prof.stop(Phase::Quant, t);
+    linear_i8_prequant(isa, p, rows, out, q);
+}
+
+/// Whether `linear_i8` / `linear_i8_prequant` uses the precomputed `q.a_abs` fast path.
+#[inline]
+pub fn linear_i8_wants_abs(isa: Isa, p: &PackedI8, rows: usize, q: &QuantScratch) -> bool {
+    let split = q.split.as_ref().is_some_and(|(pool, m)| {
+        rows <= SPLIT_MAX_ROWS && p.panels() >= pool.threads() && m.packed_id(p).is_some()
+    });
+    !split && !q.act7 && isa == Isa::Avx2Fma
+}
+
+/// [`linear_i8`] using activations already quantized into `q` (zero extra quantize pass).
+pub fn linear_i8_prequant(
+    isa: Isa,
+    p: &PackedI8,
+    rows: usize,
+    out: &mut [f32],
+    q: &mut QuantScratch,
+) {
+    assert!(out.len() >= rows * p.n, "linear_i8_prequant lengths");
+    use crate::prof::Phase;
     let split_id = q.split.as_ref().and_then(|(pool, m)| {
         (rows <= SPLIT_MAX_ROWS && p.panels() >= pool.threads()).then(|| m.packed_id(p))?
     });
     let use_abs = split_id.is_none() && !q.act7 && isa == Isa::Avx2Fma;
-    let t = q.prof.start();
-    quantize_rows(isa, x, rows, p.k, p.kp, q, use_abs);
-    q.prof.stop(Phase::Quant, t);
     let t = q.prof.start();
     match (split_id, q.split.as_ref()) {
         (Some(id), Some((pool, m))) => pool.gemm_i8(

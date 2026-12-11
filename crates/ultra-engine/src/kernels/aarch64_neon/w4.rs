@@ -85,7 +85,7 @@ unsafe fn tile<const M: usize>(w: &PackedW4, a: &[i8], sa: &[f32], ca: &[f32], o
                     qlo[c] = vsubq_s8(vshlq_n_s8::<1>(ul), fifteen);
                     qhi[c] = vsubq_s8(vshlq_n_s8::<1>(uh), fifteen);
                 }
-                for m in 0..M {
+                for (m, acc_m) in acc.iter_mut().enumerate() {
                     let ap = a.as_ptr().add(m * kp + 8 * g);
                     let alo = vreinterpretq_s8_s32(vdupq_n_s32(std::ptr::read_unaligned(
                         ap.cast::<i32>(),
@@ -93,19 +93,19 @@ unsafe fn tile<const M: usize>(w: &PackedW4, a: &[i8], sa: &[f32], ca: &[f32], o
                     let ahi = vreinterpretq_s8_s32(vdupq_n_s32(std::ptr::read_unaligned(
                         ap.add(4).cast::<i32>(),
                     )));
-                    for c in 0..4 {
-                        sdot(&mut acc[m][c], qlo[c], alo);
-                        sdot(&mut acc[m][c], qhi[c], ahi);
+                    for (acc_c, (&ql, &qh)) in acc_m.iter_mut().zip(qlo.iter().zip(&qhi)) {
+                        sdot(acc_c, ql, alo);
+                        sdot(acc_c, qh, ahi);
                     }
                 }
             }
             let col = p * NR;
             let ncols = NR.min(n - col);
-            for m in 0..M {
+            for (m, acc_m) in acc.iter().enumerate() {
                 let sv = vdupq_n_f32(sa[m]);
                 let cv = vdupq_n_f32(ca[m]);
                 let mut tmp = [0f32; 16];
-                for c in 0..4 {
+                for (c, &acc_c) in acc_m.iter().enumerate() {
                     let o = col + 4 * c;
                     let s = vmulq_f32(sv, vld1q_f32(w.scale.as_ptr().add(o)));
                     let b = vfmaq_f32(
@@ -113,7 +113,7 @@ unsafe fn tile<const M: usize>(w: &PackedW4, a: &[i8], sa: &[f32], ca: &[f32], o
                         cv,
                         vld1q_f32(w.wsum.as_ptr().add(o)),
                     );
-                    let y = vfmaq_f32(b, vcvtq_f32_s32(acc[m][c]), s);
+                    let y = vfmaq_f32(b, vcvtq_f32_s32(acc_c), s);
                     vst1q_f32(tmp.as_mut_ptr().add(4 * c), y);
                 }
                 out[m * n + col..m * n + col + ncols].copy_from_slice(&tmp[..ncols]);

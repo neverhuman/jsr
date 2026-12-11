@@ -636,3 +636,140 @@ fn gemm_i8_with_abs_weight_reuse_m1_to_m64_bit_exact_with_scalar() {
         }
     }
 }
+
+#[test]
+fn fused_norm_add_silu_quantize_are_bit_exact_with_scalar() {
+    let Some(isa) = simd_isa_or_skip() else {
+        return;
+    };
+    assert_ne!(isa, Isa::Scalar);
+    let mut rng = Rng::new(305);
+    for &d in &[7usize, 8, 16, 24, 32, 64, 256, 384, 512, 1024] {
+        for &qmax in &[127u8, 63u8] {
+            let x = rng.vec(d, 4.0);
+            let y = rng.vec(d, 2.0);
+            let g = rng.vec(d, 1.5);
+            let b = rng.vec(d, 0.5);
+
+            // 1. norm_quantize_row (with and without out_abs)
+            let mut ln_ref = vec![0.0f32; d];
+            layer_norm(Isa::Scalar, &x, d, &g, &b, &mut ln_ref);
+            let mut a_ref = vec![0i8; d];
+            let mut abs_ref = vec![0u8; d];
+            let p_ref = quantize_row_with_abs(Isa::Scalar, &ln_ref, &mut a_ref, &mut abs_ref, qmax);
+
+            let mut ln_got = vec![0.0f32; d];
+            let mut a_got = vec![0i8; d];
+            let mut abs_got = vec![0u8; d];
+            let p_got = norm_quantize_row(
+                isa,
+                &x,
+                &g,
+                &b,
+                &mut ln_got,
+                &mut a_got,
+                Some(&mut abs_got),
+                qmax,
+            );
+            assert_eq!(
+                (p_ref.0.to_bits(), p_ref.1.to_bits()),
+                (p_got.0.to_bits(), p_got.1.to_bits()),
+                "norm_q d={d} qmax={qmax}"
+            );
+            assert_eq!(a_ref, a_got, "norm_q codes d={d} qmax={qmax}");
+            assert_eq!(abs_ref, abs_got, "norm_q abs d={d} qmax={qmax}");
+
+            let mut a_noabs = vec![0i8; d];
+            let p_noabs = norm_quantize_row(isa, &x, &g, &b, &mut ln_got, &mut a_noabs, None, qmax);
+            assert_eq!(
+                (p_ref.0.to_bits(), p_ref.1.to_bits()),
+                (p_noabs.0.to_bits(), p_noabs.1.to_bits())
+            );
+            assert_eq!(a_ref, a_noabs);
+
+            // 2. add_norm_quantize_row
+            let mut xr_ref = x.clone();
+            add_scaled(Isa::Scalar, &mut xr_ref, &y, 0.5);
+            layer_norm(Isa::Scalar, &xr_ref, d, &g, &b, &mut ln_ref);
+            let p_ref = quantize_row_with_abs(Isa::Scalar, &ln_ref, &mut a_ref, &mut abs_ref, qmax);
+
+            let mut xr_got = x.clone();
+            let p_got = add_norm_quantize_row(
+                isa,
+                &mut xr_got,
+                &y,
+                0.5,
+                &g,
+                &b,
+                &mut ln_got,
+                &mut a_got,
+                Some(&mut abs_got),
+                qmax,
+            );
+            assert_eq!(
+                (p_ref.0.to_bits(), p_ref.1.to_bits()),
+                (p_got.0.to_bits(), p_got.1.to_bits()),
+                "add_norm_q d={d}"
+            );
+            assert_eq!(a_ref, a_got);
+            assert_eq!(abs_ref, abs_got);
+            for (u, v) in xr_ref.iter().zip(&xr_got) {
+                assert_eq!(u.to_bits(), v.to_bits(), "add_norm residual d={d}");
+            }
+
+            // 3. silu_quantize_row
+            let mut sx_ref = x.clone();
+            silu_inplace(Isa::Scalar, &mut sx_ref);
+            let p_ref = quantize_row_with_abs(Isa::Scalar, &sx_ref, &mut a_ref, &mut abs_ref, qmax);
+
+            let mut sx_got = x.clone();
+            let p_got = silu_quantize_row(isa, &mut sx_got, &mut a_got, Some(&mut abs_got), qmax);
+            assert_eq!(
+                (p_ref.0.to_bits(), p_ref.1.to_bits()),
+                (p_got.0.to_bits(), p_got.1.to_bits()),
+                "silu_q d={d}"
+            );
+            assert_eq!(a_ref, a_got);
+            assert_eq!(abs_ref, abs_got);
+
+            // 4. norm_silu_quantize_row
+            layer_norm(Isa::Scalar, &x, d, &g, &b, &mut ln_ref);
+            silu_inplace(Isa::Scalar, &mut ln_ref);
+            let p_ref = quantize_row_with_abs(Isa::Scalar, &ln_ref, &mut a_ref, &mut abs_ref, qmax);
+
+            let p_got = norm_silu_quantize_row(
+                isa,
+                &x,
+                &g,
+                &b,
+                &mut ln_got,
+                &mut a_got,
+                Some(&mut abs_got),
+                qmax,
+            );
+            assert_eq!(
+                (p_ref.0.to_bits(), p_ref.1.to_bits()),
+                (p_got.0.to_bits(), p_got.1.to_bits()),
+                "norm_silu_q d={d}"
+            );
+            assert_eq!(a_ref, a_got);
+            assert_eq!(abs_ref, abs_got);
+        }
+    }
+
+    // Constant-row and NaN edge cases
+    let d = 64;
+    let c = vec![3.25f32; d];
+    let ones = vec![1.0f32; d];
+    let zeros = vec![0.0f32; d];
+    let (mut ln, mut a, mut oa) = (vec![0.0f32; d], vec![1i8; d], vec![1u8; d]);
+    let (sc, ct) = norm_quantize_row(isa, &c, &ones, &zeros, &mut ln, &mut a, Some(&mut oa), 127);
+    assert_eq!((sc, ct), (0.0, 0.0));
+    assert!(a.iter().all(|&v| v == 0) && oa.iter().all(|&v| v == 0));
+
+    let mut nan_x = vec![1.0f32; d];
+    nan_x[17] = f32::NAN;
+    let (sc, ct) = silu_quantize_row(isa, &mut nan_x, &mut a, Some(&mut oa), 127);
+    assert!(sc.is_nan() && ct.is_nan());
+    assert!(a.iter().all(|&v| v == 0) && oa.iter().all(|&v| v == 0));
+}

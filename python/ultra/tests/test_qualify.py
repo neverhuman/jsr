@@ -65,6 +65,23 @@ def test_manifest_rewrite_never_writes_through_a_hardlink(tmp_path):
     assert arch.split()[0] == q.sha256_file(cand / "final" / "arch.json")
 
 
+def test_manifest_rewrite_live_excludes_manifest_self(tmp_path):
+    base = _bundle(tmp_path)
+    original = (base / "MANIFEST").read_bytes()
+    cand = tmp_path / "cand-live"
+    import shutil
+
+    shutil.copytree(base, cand, copy_function=os.link)
+    (cand / "arch.json").unlink()
+    (cand / "arch.json").write_text("candidate live arch")
+    q.write_manifest(cand, base / "MANIFEST", "live")
+    assert (base / "MANIFEST").read_bytes() == original
+    lines = (cand / "MANIFEST").read_text().splitlines()
+    assert not any(line.endswith("  MANIFEST") for line in lines)
+    arch = next(line for line in lines if line.endswith("  arch.json"))
+    assert arch.split()[0] == q.sha256_file(cand / "arch.json")
+
+
 def test_manifest_refuses_a_bundle_missing_a_listed_file(tmp_path):
     base = _bundle(tmp_path)
     (base / "lm" / "live.ulm").unlink()
