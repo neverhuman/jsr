@@ -14,7 +14,7 @@ Registered 2026-12-12, prior to any H308 training run or checkpoint scoring, inc
 
 ## 2. Verified Cryptographic Seed Provenance (Existing Records Only — Zero New DEV Reads)
 
-Both seeds have the exact `471`-tensor / `56,735,092`-param `S-16` config matching `H247`/`F3` (`tokenizer_sha256: c53433de083c4a6ad12d034550ef22de68cec62c4f58932a7b6b8b2f1e743fa5`) and are genuinely pre-v6:
+Both seeds have the exact `471`-tensor / `56,735,092`-param `S-16` config matching `H247`/`F3` (`bpe.model` SHA-256 `c53433de083c4a6ad12d034550ef22de68cec62c4f58932a7b6b8b2f1e743fa5`) and are genuinely pre-v6:
 
 | Seed | Path & SHA-256 | Parent / Lineage (`source_sha256`) | Cumulative Steps & Training Data | Already-Recorded DEV WER (Existing Logs Only) |
 |---|---|---|---|---|
@@ -95,7 +95,7 @@ All `realworld_dev` scores use pinned `whisper_normalizer 1.0.1` + `ultra-score`
 1. **Strict kill rule (no exceptions):** At most **4 scored checkpoints per mode** (strictly within the `<= 6` cap). Stop the mode immediately if after **3 scored checkpoints** none has passed **`G1` and `G3` together**. Slot `4/4` runs **only** if one of Slots `1–3` passed both `G1` and `G3`.
 2. **Complete reporting:** Every scored checkpoint (including misses) and every early-killed arm's TRAIN-holdout log is reported in `research/H308_early_multidomain/FINDINGS.md`.
 3. **Compute safety:**
-   - **H0 RTX 3090 (`18 GiB` free):** primary trainer (`--vram-frac 0.65`, `MemoryHigh=28G`, `swap=0`, outputs on `/mnt/xbabe3-external/jsr/h308/`).
+   - **H0 RTX 3090 (`18 GiB` free):** primary trainer (`--vram-frac 0.50`, capping at `~12.2 GB` next to co-resident `train_icl_cls_h466`'s `~9.4 GB` peak so total stays `<= 88%` of `24.5 GB`; `MemoryHigh=28G`, `swap=0`, outputs on `/mnt/xbabe3-external/jsr/h308/`).
    - **`xbabe2` RTX 3090:** only if `>= 9 GiB` free (`--vram-frac 0.35`, never disturbing co-resident jobs); primary 64-core CPU decode host via `/dev/shm`.
    - **`xbabe1` RTX 4090:** only inside `~/jsr-data/ops/jsr-run.sh` (`jsr-xb1.slice`), never disturbing `train_w04_v8.py` (`--max-other-vram-mib 2000`).
    - **`xbabe0`:** timing host — strictly untouched by training or eval.
