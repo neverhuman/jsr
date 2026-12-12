@@ -108,7 +108,8 @@ fn park(
         .tick(&mut fixture.app, &fixture.tap, controls, true, false, 101)
         .unwrap();
     assert!(runtime.session_owned_elsewhere());
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Generous: shared CI runners can be ~100x slower than a workstation; success returns at once.
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         runtime
             .tick(&mut fixture.app, &fixture.tap, controls, true, false, 102)
@@ -136,7 +137,8 @@ fn return_session(
     quitting: bool,
 ) {
     fixture.app.train_scores.request_resume(record);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Generous: shared CI runners can be ~100x slower than a workstation; success returns at once.
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         runtime
             .tick(
@@ -368,7 +370,8 @@ fn quit_returns_writer_after_output_drain_without_reopening_input() {
         stops, 1,
         "repeated quitting ticks must not postpone output drain"
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Generous: shared CI runners can be ~100x slower than a workstation; success returns at once.
+    let deadline = Instant::now() + Duration::from_secs(60);
     while fixture.app.train.is_none() {
         runtime
             .tick(&mut fixture.app, &fixture.tap, &controls, true, true, 6201)

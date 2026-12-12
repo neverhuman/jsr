@@ -91,7 +91,8 @@ pub(super) fn fixture() -> (tempfile::TempDir, PathBuf, TrainSession) {
 }
 
 pub(super) fn wait(state: &mut TrainScoresState, condition: impl Fn(&TrainScoresState) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Generous: shared CI runners can be ~100x slower than a workstation; success returns at once.
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         state.tick(None, 10);
         if condition(state) {

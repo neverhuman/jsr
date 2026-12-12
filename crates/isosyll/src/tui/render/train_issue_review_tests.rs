@@ -155,7 +155,8 @@ fn train_scores_view_ranks_issues_first_shows_unscored_and_rerecords_to_top() {
 }
 
 fn wait_review(app: &mut App, condition: impl Fn(&App) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    // Generous: shared CI runners can be ~100x slower than a workstation; success returns at once.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         app.train_scores.tick(None, 30_000);
         if condition(app) {
