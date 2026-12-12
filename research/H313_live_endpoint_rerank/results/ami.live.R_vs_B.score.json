@@ -1,0 +1,129 @@
+{
+  "schema": "ultra.score-report/v1",
+  "normaliser_id": "ultra-en-wer-norm/v1",
+  "normaliser_sha256": "988c59acad873bf0a0c50bdcf434dde0b5125cf51c2cef887bfc63f4f89113e8",
+  "weights": {
+    "ami": 1.0
+  },
+  "weights_sha256": "289e667faf5afb5a866059af26740a98bf7093ef26a6fd7e9b69ebf2f43d5e03",
+  "system_a": {
+    "utterances": 12207,
+    "datasets": {
+      "ami": {
+        "counts": {
+          "ref_words": 94493,
+          "hyp_words": 74579,
+          "matches": 54818,
+          "substitutions": 17098,
+          "deletions": 22577,
+          "insertions": 2663
+        },
+        "wer": 0.4480543532325146,
+        "utterances": 12207,
+        "speakers": 21,
+        "silence": {
+          "utterances": 0,
+          "inserted_words": 0,
+          "false_transcript_utterances": 0,
+          "seconds": null,
+          "insertions_per_hour": null,
+          "false_transcripts_per_hour": null
+        }
+      }
+    },
+    "pooled_wer": 0.4480543532325146,
+    "macro_wer": 0.4480543532325146
+  },
+  "system_b": {
+    "utterances": 12207,
+    "datasets": {
+      "ami": {
+        "counts": {
+          "ref_words": 94493,
+          "hyp_words": 75834,
+          "matches": 56047,
+          "substitutions": 16997,
+          "deletions": 21449,
+          "insertions": 2790
+        },
+        "wer": 0.436392113701544,
+        "utterances": 12207,
+        "speakers": 21,
+        "silence": {
+          "utterances": 0,
+          "inserted_words": 0,
+          "false_transcript_utterances": 0,
+          "seconds": null,
+          "insertions_per_hour": null,
+          "false_transcripts_per_hour": null
+        }
+      }
+    },
+    "pooled_wer": 0.436392113701544,
+    "macro_wer": 0.436392113701544
+  },
+  "comparison": {
+    "macro_delta": {
+      "observed_a": 0.4480543532325146,
+      "observed_b": 0.436392113701544,
+      "delta": -0.011662239530970564,
+      "relative_delta": -0.02602862676555344,
+      "lower": -0.013279001172721794,
+      "upper": -0.01014075075039167,
+      "replicates": 10000,
+      "seed": 20260101,
+      "alpha": 0.05,
+      "strata": [
+        {
+          "dataset": "ami",
+          "clusters": 21,
+          "den": 94493,
+          "sparse": false
+        }
+      ],
+      "limited": false
+    },
+    "pooled_delta": {
+      "observed_a": 0.4480543532325146,
+      "observed_b": 0.436392113701544,
+      "delta": -0.011662239530970564,
+      "relative_delta": -0.02602862676555344,
+      "lower": -0.013279001172721794,
+      "upper": -0.01014075075039167,
+      "replicates": 10000,
+      "seed": 20260101,
+      "alpha": 0.05,
+      "strata": [
+        {
+          "dataset": "ami",
+          "clusters": 21,
+          "den": 94493,
+          "sparse": false
+        }
+      ],
+      "limited": false
+    },
+    "per_dataset": {
+      "ami": {
+        "observed_a": 0.4480543532325146,
+        "observed_b": 0.436392113701544,
+        "delta": -0.011662239530970564,
+        "relative_delta": -0.02602862676555344,
+        "lower": -0.013279001172721794,
+        "upper": -0.01014075075039167,
+        "replicates": 10000,
+        "seed": 20260101,
+        "alpha": 0.05,
+        "strata": [
+          {
+            "dataset": "ami",
+            "clusters": 21,
+            "den": 94493,
+            "sparse": false
+          }
+        ],
+        "limited": false
+      }
+    }
+  }
+}

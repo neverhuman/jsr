@@ -96,7 +96,8 @@ impl CommitContentReranker {
         })
     }
 
-    pub(super) fn validate_model(&self, l2r: &TfRescorer) -> Result<(), EngineError> {
+    /// Check that `l2r` is an L2R model over this reranker's lexicon vocabulary.
+    pub fn validate_model(&self, l2r: &TfRescorer) -> Result<(), EngineError> {
         if l2r.cfg.direction != TfDirection::L2r || l2r.cfg.vocab != self.pieces.len() {
             return Err(EngineError::Shape(
                 "content reranker needs an L2R model with the lexicon's vocabulary".into(),
