@@ -102,3 +102,11 @@ All `realworld_dev` scores use pinned `whisper_normalizer 1.0.1` + `ultra-score`
 4. **Release lock & one-shot sealed confirmation:** Before any sealed `O15` / LibriSpeech test read or release tag:
    - Obtain `@claude-v6` review and explicit `RELEASE.lock` handoff ack in `AGENT_CHAT.md`.
    - Tag `bench-freeze-v1`, read each unread `O15` / LibriSpeech test half **once** via `ultra.ood.load_split`, log every read in `docs/ultra/LOOKS.jsonl`, and publish confirmation even if it contradicts DEV selection.
+
+## Amendment 1 (2026-12-12T03:45Z — Registered Prior to Live Slot 2 Step-500/1,000 Read; 0 DEV Slots Spent)
+
+Following the clean §4 step-1,000 early-kill of `h308_live_a2_joint` (`ls_train_other` `0.6372% → 0.7503%` vs. `v6.1.0` `0.6166%`, while `ami_train` dropped `−13.6%` rel and `voxpopuli_train` dropped `−11.5%` rel; **0 DEV slots spent**), and registered **before** Live Slot 2 (`h308_live_rc2_joint`, currently at step 100) reaches step 500 or step 1,000:
+
+1. **Higher-LibriSpeech-Replay Slot (`h308_live_a2_ls80`, seed `30813`):** If `h308_live_rc2_joint` triggers the §4 step-1,000 early-kill or misses `G3`, run `h308_live_a2_ls80` initialized from `H111/a2-ema-seed.pt` (`7f49613ed25d…`) with **`LS 0.80 / AMI 0.12 / VoxPopuli 0.08`**, **`lr=2.0e-5`** (reduced LR and `2.3×` higher LibriSpeech-to-extra ratio to eliminate the `+0.13 pp` LibriSpeech-train forgetting while retaining AMI/VoxPopuli gains), `2,000` steps, `chunk-modes 4,4,4,16`, `--mwer-w 0.55 --mwer-blank-penalty 0.0`, `--exclude-speakers-file holdout_excluded_speakers.json`, scoring `step02000` EMA only if it clears the exact same §4 step-1,000 holdout rule.
+2. **Same Option for Final Mode (`h308_final_a2_ls80`, seed `30823`):** Identical `LS 0.80 / AMI 0.12 / VoxPopuli 0.08`, `lr=2.0e-5`, `chunk-modes 16,32,32,32` arm registered up front if `h308_final_a2_joint` triggers the §4 step-1,000 early-kill.
+3. **Unchanged Budgets & Gates:** All `G1`–`G5` gates, the `<= 4` scored-checkpoint cap per mode, and the 3-strike kill rule remain strictly unchanged; `h308_live_a2_ls80` simply fills the DEV slot left unused by early-killed `h308_live_a2_joint`.
