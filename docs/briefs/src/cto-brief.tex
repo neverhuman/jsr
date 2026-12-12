@@ -1,4 +1,4 @@
-% Isosyll v6.1.0 — Technical & Architecture Brief (CTOs, VP Engineering & platform architects)
+% Isosyll v6.2.0 — Technical & Architecture Brief (CTOs, VP Engineering & platform architects)
 % Strict 2-page US Letter PDF. Every measured number is a macro from the paper's generated
 % docs/paper/data/metrics.tex; heatmap cell colours come from docs/paper/data/cold_dev.csv.
 \documentclass[letterpaper]{article}
@@ -9,7 +9,7 @@
 
 \renewcommand{\briefrunningtitle}{Technical \& Architecture Brief}
 \hypersetup{
-  pdftitle={Isosyll v6.1.0 — Technical and Architecture Brief},
+  pdftitle={Isosyll v6.2.0 — Technical and Architecture Brief},
   pdfauthor={NEVERHUMAN Research},
   pdfsubject={A bit-exact streaming speech recognizer in one pure-Rust binary},
   pdfkeywords={Isosyll, Rust, INT8, W4, Conformer, RNN-T, streaming ASR, AVX2, AVX-512 VNNI, NEON}
@@ -20,7 +20,7 @@
 
 \briefmasthead{Technical \& Architecture Brief \;\textbar\; For CTOs, VP Engineering \& Platform Architects}%
   {A Bit-Exact Streaming Speech Recognizer in One Pure-Rust Binary}%
-  {\texttt{isosyll} \releasever{} is a pure-Rust binary with \textbf{no Python, PyTorch, ONNX or BLAS} --- shipping a \textbf{commit-only final pass} (\VsixMacFinEnergyX\x{} Apple \mbox{M3 Ultra} energy, \VsixZenFinCpuX\x{} Zen~2 CPU), \textbf{native W4/mixed kernels}, and a \textbf{Kaiser resampler} on unchanged \ColdHeadModel\,MB INT8 weights (\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text).}
+  {\texttt{isosyll} \releasever{} is a pure-Rust binary with \textbf{no Python, PyTorch, ONNX or BLAS} --- shipping \textbf{v6.2 live end-of-file H261 reranking} (\VsixTwoFullLiveWer\% full DEV, \VsixTwoAmiLiveDelta\pp{} AMI at \VsixTwoZenLiveEnergyX\x{} Zen~2 / \VsixTwoMacLiveEnergyX\x{} M3 energy), a \textbf{commit-only final pass} (\VsixTwoZenFinJ\,J / \VsixTwoZenFinSpeed\x{} R14), and \textbf{native W4/INT8 kernels} on unchanged \ColdHeadModel\,MB acoustic weights.}
 
 % ---- 4-Column Engineering KPI Strip -----------------------------------------
 \noindent
@@ -30,7 +30,7 @@
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{navy}{\VsixMacFinEnergyX\x{} \textbar{} \ColdHeadWer\%}{v6.1 Commit-Only Final}{Apple \mbox{M3 Ultra} OS energy \VsixMacFinEnergyX\x{} (v6.1 \VsixOneMacFinEnergyX\x{} vs.\ v6.0; \VsixMacFinRssMb{} vs.\ \VsixMacFinBaseRssMb\,MB); Zen~2 CPU \VsixZenFinCpuX\x; \FinFullClean\% clean.}
+  \kpicard{navy}{\VsixTwoPanelLiveWer\% \textbar{} \VsixTwoZenLiveEnergyX\x}{v6.2 Live Rerank (R14)}{\VsixTwoFullLiveWer\% full DEV (\VsixTwoAmiLiveDelta\pp{} AMI, \VsixTwoVoxLiveDelta\pp{} Vox) at \VsixTwoZenLiveJ\,J / \VsixTwoZenLiveSpeed\x{} Zen~2 and \VsixTwoMacLiveEnergyX\x{} M3; final \VsixTwoZenFinJ\,J (\VsixTwoZenFinSpeed\x).}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
@@ -69,13 +69,13 @@
 \end{minipage}\hfill
 \begin{minipage}[t]{0.486\textwidth}
   \vspace{0pt}
-  \colheading{v6.0.0 Runtime, Memory \& Reproducibility}
+  \colheading{v6.0--v6.2 Runtime, Live Reranking \& Parity}
   {\fontsize{7.9}{9.8}\selectfont
   \begin{itemize}[leftmargin=1.12em,itemsep=1.3pt,topsep=1pt]
-    \item \textbf{Commit-only final pass:} drops the discarded $c{=}4$ pass in file mode, cutting Apple \mbox{M3 Ultra} OS process energy to \VsixMacFinEnergyX\x{} (ub \VsixMacFinEnergyUb) and Zen~2 CPU to \VsixZenFinCpuX\x{} with \VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text.
-    \item \textbf{Lower memory:} slimmed oracles release unused INT8 copies; glibc pins \texttt{M\_MMAP\_THRESHOLD} at 128\,KiB; macOS final-mode \texttt{MallocLargeCache=0} cuts footprint \VsixMacFinBaseRssMb$\to$\VsixMacFinRssMb\,MB while live stays at \VsixMacLiveEnergyX\x{} parity.
-    \item \textbf{Exact front end \& resampler:} 0-ULP portable IEEE double log-mel; new Kaiser polyphase resampler for 44.1/48\,kHz (\VsixResampLiveFourEightA$\to$\VsixResampLiveFourEightB\% 48\,kHz live WER).
-    \item \textbf{Cross-ISA parity:} \VsixGtenRuns{} G10 INT8/W4 runs (glibc, musl, NEON) + \CandIsaRuns{} witness runs match \VsixGtenUtts/\VsixGtenUtts.
+    \item \textbf{v6.2 live end-of-file H261 reranking:} 707-byte MLS-en fit cuts live WER to \VsixTwoPanelLiveWer\% panel (\VsixTwoPanelLiveClean\% clean, \VsixTwoFullLiveWer\% full DEV, \VsixTwoAmiLiveDelta\pp{} AMI, \VsixTwoVoxLiveDelta\pp{} Vox) at \VsixTwoZenLiveEnergyX\x{} Zen~2 / \VsixTwoMacLiveEnergyX\x{} M3 energy (\texttt{--no-live-rerank} restores v6.1).
+    \item \textbf{Commit-only final pass:} runs at \VsixTwoZenFinJ\,J (\VsixTwoZenFinSpeed\x) in R14 Zen~2 and \VsixMacFinEnergyX\x{} Apple \mbox{M3 Ultra} OS energy (\VsixMacFinBaseRssMb$\to$\VsixMacFinRssMb\,MB) with \VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text.
+    \item \textbf{Exact front end \& resampler:} 0-ULP portable IEEE double log-mel; Kaiser polyphase resampler (\VsixResampLiveFourEightA$\to$\VsixResampLiveFourEightB\% 48\,kHz live WER); opt-in \texttt{--vocab} (\VsixOneVocabDelta\pp{} VoxPopuli).
+    \item \textbf{Cross-ISA parity:} \VsixGtenUtts/\VsixGtenUtts{} byte-identical x86-64 glibc and Apple NEON in v6.2 live and final, plus \VsixGtenRuns{} G10 INT8/W4 runs.
   \end{itemize}
   }
 \end{minipage}
