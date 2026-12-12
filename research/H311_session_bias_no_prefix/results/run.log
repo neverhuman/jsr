@@ -1,0 +1,22 @@
+IDENTITY id.s_half.live.B.jsonl vs s_half.live.B.jsonl rows 2782 diffs 0
+IDENTITY id.s_half.live.S.jsonl vs s_half.live.S.jsonl rows 2782 diffs 0
+IDENTITY id.s_half.final.B.jsonl vs s_half.final.B.jsonl rows 2782 diffs 0
+IDENTITY id.s_half.final.S.jsonl vs s_half.final.S.jsonl rows 2782 diffs 0
+IDENTITY_OK
+ami live N vs B: 44.805 -> 43.926  delta -0.879 [-1.090, -0.691]
+ami live N vs S: 43.926 -> 43.926  delta +0.000 [-0.036, +0.038]
+ami final N vs B: 40.181 -> 39.479  delta -0.702 [-0.874, -0.531]
+ami final N vs S: 39.488 -> 39.479  delta -0.008 [-0.044, +0.037]
+voxpopuli live N vs B: 20.801 -> 20.790  delta -0.011 [-0.077, +0.045]
+voxpopuli live N vs S: 20.778 -> 20.790  delta +0.011 [-0.002, +0.026]
+voxpopuli final N vs B: 17.625 -> 17.618  delta -0.007 [-0.094, +0.071]
+voxpopuli final N vs S: 17.618 -> 17.618  delta +0.000 [-0.018, +0.016]
+s_half live N vs B: 5.598 -> 5.665  delta +0.067 [+0.005, +0.132]
+s_half live N vs S: 5.671 -> 5.665  delta -0.006 [-0.014, +0.002]
+s_half final N vs B: 4.581 -> 4.631  delta +0.050 [-0.010, +0.112]
+s_half final N vs S: 4.623 -> 4.631  delta +0.008 [-0.006, +0.026]
+c_half live N vs B: 5.234 -> 5.176  delta -0.058 [-0.110, -0.007]
+c_half live N vs S: 5.185 -> 5.176  delta -0.009 [-0.020, +0.000]
+c_half final N vs B: 4.210 -> 4.214  delta +0.004 [-0.045, +0.055]
+c_half final N vs S: 4.214 -> 4.214  delta +0.000 [-0.007, +0.008]
+H311_DONE

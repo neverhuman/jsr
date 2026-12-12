@@ -1,0 +1,194 @@
+diff --git a/crates/isosyll/src/args.rs b/crates/isosyll/src/args.rs
+index 0c643f4d..e92cd6e2 100644
+--- a/crates/isosyll/src/args.rs
++++ b/crates/isosyll/src/args.rs
+@@ -43,6 +43,8 @@ pub struct TranscribeArgs {
+     pub blank_penalty: Option<f32>,
+     /// Opt-in: context-bias phrases earn their bonus only on completion (no prefix credit).
+     pub bias_no_prefix: bool,
++    /// Opt-in: context bias never changes which frames the beam skips as confident blank (H312).
++    pub bias_neutral_skip: bool,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+@@ -381,6 +383,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
+         session_bias_bonus: 0.75,
+         blank_penalty: None,
+         bias_no_prefix: false,
++        bias_neutral_skip: false,
+     };
+     let mut only_files = false;
+     while let Some(raw) = c.next() {
+@@ -434,6 +437,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
+             }
+             "--session-bias" => a.session_bias = true,
+             "--bias-no-prefix" => a.bias_no_prefix = true,
++            "--bias-neutral-skip" => a.bias_neutral_skip = true,
+             "--session-bias-bonus" => {
+                 let v = val(c)?;
+                 a.session_bias_bonus = v
+diff --git a/crates/isosyll/src/args_tests.rs b/crates/isosyll/src/args_tests.rs
+index c76afc66..9b155000 100644
+--- a/crates/isosyll/src/args_tests.rs
++++ b/crates/isosyll/src/args_tests.rs
+@@ -384,3 +384,16 @@ fn transcribe_bias_no_prefix_is_opt_in() {
+     };
+     assert!(on.bias_no_prefix && on.session_bias);
+ }
++
++#[test]
++fn transcribe_bias_neutral_skip_is_opt_in() {
++    let Ok(Command::Transcribe(def)) = p("transcribe --session-bias a.wav") else {
++        panic!("default")
++    };
++    assert!(!def.bias_neutral_skip);
++    let Ok(Command::Transcribe(on)) = p("transcribe --session-bias --bias-neutral-skip a.wav")
++    else {
++        panic!("neutral skip on")
++    };
++    assert!(on.bias_neutral_skip && on.session_bias && !on.bias_no_prefix);
++}
+diff --git a/crates/isosyll/src/main.rs b/crates/isosyll/src/main.rs
+index 2690ed33..c8f24f26 100644
+--- a/crates/isosyll/src/main.rs
++++ b/crates/isosyll/src/main.rs
+@@ -62,6 +62,7 @@ OPTIONS:
+     --session-bias-bonus F  log-prob bonus for recurring session words (default 0.75)
+     --blank-penalty F   opt-in per-frame blank penalty (default: live 0.24, final 0.0)
+     --bias-no-prefix    --vocab/--session-bias phrases earn their bonus only when completed
++    --bias-neutral-skip --vocab/--session-bias never change which frames are skipped as blank
+     -h, --help          show this help
+ 
+ Output is one line of text per file, prefixed with `<path>TAB` when several files are given.
+@@ -208,6 +209,23 @@ fn read_pcm(path: &Path) -> Result<Vec<i16>, String> {
+     read_audio_16k_mono(path).map_err(|e| format!("{}: {e}", path.display()))
+ }
+ 
++/// Apply the opt-in context-bias shaping flags (`--bias-no-prefix`, `--bias-neutral-skip`).
++fn shape_bias_trie(
++    trie: ultra_engine::ContextBiasTrie,
++    a: &TranscribeArgs,
++) -> ultra_engine::ContextBiasTrie {
++    let trie = if a.bias_no_prefix {
++        trie.without_prefix_credit()
++    } else {
++        trie
++    };
++    if a.bias_neutral_skip {
++        trie.with_neutral_skip()
++    } else {
++        trie
++    }
++}
++
+ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
+     let dir = resolve_model(a.model.as_deref())?;
+     let needed = match a.mode {
+@@ -248,11 +266,7 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
+         };
+         let trie = ultra_engine::ContextBiasTrie::from_phrases(model, &static_phrases)
+             .map_err(|e| e.to_string())?;
+-        let trie = if a.bias_no_prefix {
+-            trie.without_prefix_credit()
+-        } else {
+-            trie
+-        };
++        let trie = shape_bias_trie(trie, a);
+         if !trie.is_empty() {
+             let arc = std::sync::Arc::new(trie);
+             match &mut dec {
+@@ -297,11 +311,7 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
+                 };
+                 let trie = ultra_engine::ContextBiasTrie::from_phrases(model, &merged)
+                     .map_err(|e| e.to_string())?;
+-                let trie = if a.bias_no_prefix {
+-                    trie.without_prefix_credit()
+-                } else {
+-                    trie
+-                };
++                let trie = shape_bias_trie(trie, a);
+                 let opt = (!trie.is_empty()).then(|| std::sync::Arc::new(trie));
+                 match &mut dec {
+                     Dec::Final(d) => d.set_context_bias(opt),
+diff --git a/crates/ultra-engine/src/beam/score.rs b/crates/ultra-engine/src/beam/score.rs
+index 1f41af8b..5635e12f 100644
+--- a/crates/ultra-engine/src/beam/score.rs
++++ b/crates/ultra-engine/src/beam/score.rs
+@@ -95,6 +95,8 @@ pub(super) fn is_confident_blank_margin(
+     if !zb.is_finite() || !max_nb.is_finite() {
+         return false;
+     }
++    // H312: a neutral-skip trie never changes which frames are skipped.
++    let bias = bias.filter(|b| !b.neutral_skip());
+     let bias_ub = bias.map_or(0.0, |b| b.max_delta(bias_node));
+     let Some((ngram, cfg)) = lm else {
+         let best_nb = if bias.is_some() {
+diff --git a/crates/ultra-engine/src/lm/context_bias.rs b/crates/ultra-engine/src/lm/context_bias.rs
+index b0059e63..55f50602 100644
+--- a/crates/ultra-engine/src/lm/context_bias.rs
++++ b/crates/ultra-engine/src/lm/context_bias.rs
+@@ -72,6 +72,9 @@ pub struct ContextBiasTrie {
+     nodes: Vec<TrieNode>,
+     /// O(1) L1-resident transition table from root `0` (`root_next[tok] = next_node`).
+     root_next: Vec<u32>,
++    /// When set, the beam's blank-confidence frame-skip test ignores this trie (H312): bias then
++    /// reshapes scores only on frames the unbiased search would expand anyway.
++    neutral_skip: bool,
+ }
+ 
+ impl ContextBiasTrie {
+@@ -224,6 +227,7 @@ impl ContextBiasTrie {
+             num_phrases: dedup.len(),
+             nodes,
+             root_next,
++            neutral_skip: false,
+         })
+     }
+ 
+@@ -345,6 +349,23 @@ impl ContextBiasTrie {
+         self
+     }
+ 
++    /// Make the beam's blank-confidence frame skip ignore this trie (H312, opt-in).
++    ///
++    /// By default the skip test adds [`Self::max_delta`] to the best non-blank score, so any active
++    /// bias expands frames the unbiased search would skip, adding emissions everywhere. With this
++    /// set, a frame is skipped exactly when the unbiased search would skip it.
++    #[must_use]
++    pub fn with_neutral_skip(mut self) -> Self {
++        self.neutral_skip = true;
++        self
++    }
++
++    /// Whether the blank-confidence frame-skip test ignores this trie.
++    #[inline]
++    pub fn neutral_skip(&self) -> bool {
++        self.neutral_skip
++    }
++
+     /// Compile active recurring words from [`SessionLexicalMemory`] into a trie (`None` if empty).
+     pub fn from_session_memory(
+         model: &Model,
+diff --git a/crates/ultra-engine/src/lm/context_bias_tests.rs b/crates/ultra-engine/src/lm/context_bias_tests.rs
+index cf8af93e..a868de7a 100644
+--- a/crates/ultra-engine/src/lm/context_bias_tests.rs
++++ b/crates/ultra-engine/src/lm/context_bias_tests.rs
+@@ -171,3 +171,18 @@ fn without_prefix_credit_pays_only_on_completion_and_keeps_totals() {
+         }
+     }
+ }
++
++#[test]
++fn neutral_skip_is_opt_in_and_leaves_scores_unchanged() {
++    let entries = [(vec![3, 4, 5], 1.5), (vec![8], 1.1)];
++    let base = ContextBiasTrie::from_token_sequences(24, &entries).expect("trie");
++    assert!(!base.neutral_skip());
++    let neutral = base.clone().with_neutral_skip();
++    assert!(neutral.neutral_skip());
++    for u in 0..base.num_nodes() as u32 {
++        assert_eq!(base.max_delta(u), neutral.max_delta(u));
++        for tok in 0..base.vocab() {
++            assert_eq!(base.step(u, tok), neutral.step(u, tok));
++        }
++    }
++}
