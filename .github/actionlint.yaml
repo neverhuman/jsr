@@ -1,0 +1,5 @@
+# Custom labels of the org's self-hosted LAN runners (neverhuman-lan group on xbabe0-xbabe4).
+self-hosted-runner:
+  labels:
+    - lan-ci
+    - ubuntu24

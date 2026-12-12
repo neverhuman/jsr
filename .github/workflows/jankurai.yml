@@ -14,22 +14,50 @@ concurrency:
 
 jobs:
   fast:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Self-hosted LAN runners (xbabe0-xbabe4) only, never GitHub-hosted. This repo is public, so jobs from
+    # fork pull requests are skipped: outside code never runs on our hosts.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: {group: neverhuman-lan, labels: [self-hosted, Linux, X64, lan-ci, ubuntu24]}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Install build tools in the disposable LAN guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer || true
+          sudo apt-get update
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
+            rustup build-essential pkg-config git curl ca-certificates python3-venv python3-pip golang-go shellcheck
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: bash ops/ci/fast.sh
       - run: bash ops/ci/contract-drift.sh
   security:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Self-hosted LAN runners (xbabe0-xbabe4) only, never GitHub-hosted. This repo is public, so jobs from
+    # fork pull requests are skipped: outside code never runs on our hosts.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: {group: neverhuman-lan, labels: [self-hosted, Linux, X64, lan-ci, ubuntu24]}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Install build tools in the disposable LAN guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer || true
+          sudo apt-get update
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
+            rustup build-essential pkg-config git curl ca-certificates python3-venv python3-pip golang-go shellcheck
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           cache-bin: "true"
@@ -42,7 +70,10 @@ jobs:
           name: sbom
           path: target/sbom/
   audit:
-    runs-on: ubuntu-latest
+    # Self-hosted LAN runners (xbabe0-xbabe4) only, never GitHub-hosted. This repo is public, so jobs from
+    # fork pull requests are skipped: outside code never runs on our hosts.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: {group: neverhuman-lan, labels: [self-hosted, Linux, X64, lan-ci, ubuntu24]}
     timeout-minutes: 20
     permissions:
       contents: read
