@@ -40,6 +40,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -193,23 +194,34 @@ def summarise(report: dict) -> dict:
 
 
 def run_pinned(isosyll: Path, bundle: Path, mode: str, wavs: list[str], core: int) -> float:
-    """One decode process on one core; returns its user+sys CPU seconds (from wait4's rusage)."""
-    p = subprocess.Popen(["taskset", "-c", str(core), str(isosyll), "transcribe", "--json", "--mode", mode,
-                          "--model", str(bundle), *wavs], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    _, status, ru = os.wait4(p.pid, 0)
-    p.returncode = os.waitstatus_to_exitcode(status)
-    err = p.stderr.read().decode(errors="replace") if p.stderr else ""
-    if p.returncode:
-        raise QualifyError(f"pinned isosyll exited {p.returncode}: {err.strip()[-400:]}")
+    """One decode process on one core; returns its user+sys CPU seconds (from wait4's rusage).
+
+    stdout is discarded and stderr goes to a temporary file, never a pipe: a pipe nobody reads while
+    we block in wait4 would deadlock once the child wrote more than the pipe buffer.
+    """
+    with tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(["taskset", "-c", str(core), str(isosyll), "transcribe", "--json", "--threads", "1",
+                              "--mode", mode, "--model", str(bundle), *wavs],
+                             stdout=subprocess.DEVNULL, stderr=err)
+        _, status, ru = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+        if p.returncode:
+            err.seek(0)
+            tail = err.read().decode(errors="replace").strip()[-400:]
+            raise QualifyError(f"pinned isosyll exited {p.returncode}: {tail}")
     return ru.ru_utime + ru.ru_stime
 
 
 def pinned_screen(run, rounds: int) -> dict:
     """ABBA pairs: ``run('a')``/``run('b')`` return CPU seconds; the median of per-pair b/a ratios."""
+    if rounds < 1:
+        raise QualifyError(f"--pin-rounds must be at least 1 (got {rounds})")
     pairs = []
     for k in range(rounds):
         order = ("a", "b") if k % 2 == 0 else ("b", "a")
         got = {who: run(who) for who in order}
+        if got["a"] <= 0:
+            raise QualifyError("baseline pinned run reported no CPU time; repair: check taskset and the binary")
         pairs.append({"order": "".join(order).upper(), "a": got["a"], "b": got["b"], "ratio": got["b"] / got["a"]})
     ratios = sorted(x["ratio"] for x in pairs)
     mid = len(ratios) // 2

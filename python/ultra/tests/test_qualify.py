@@ -195,6 +195,19 @@ def test_pinned_screen_is_abba_and_takes_the_median():
     assert scr["median_ratio"] == pytest.approx(1.05)
 
 
+def test_pinned_screen_refuses_no_rounds_and_zero_baseline():
+    with pytest.raises(q.QualifyError, match="at least 1"):
+        q.pinned_screen(lambda who: 1.0, 0)
+    with pytest.raises(q.QualifyError, match="no CPU time"):
+        q.pinned_screen(lambda who: 0.0 if who == "a" else 1.0, 2)
+
+
+def test_run_pinned_survives_a_child_flooding_stderr(tmp_path):
+    # 1 MiB on stderr would fill a pipe and deadlock a parent blocked in wait4.
+    loud = _exe(tmp_path / "loud", "import sys\nsys.stderr.write('x' * (1 << 20))\n")
+    assert q.run_pinned(loud, tmp_path, "final", [], 0) >= 0
+
+
 def test_pinned_screen_runs_one_process_per_run(tmp_path):
     base = _bundle(tmp_path)
     export = tmp_path / "export"
