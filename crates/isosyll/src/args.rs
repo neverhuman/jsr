@@ -41,8 +41,10 @@ pub struct TranscribeArgs {
     pub session_bias_bonus: f32,
     /// Opt-in override of the per-frame blank penalty (live default 0.24, final 0.0).
     pub blank_penalty: Option<f32>,
-    /// Research H313: live-mode n-best reranker fit (`--live-rerank FILE`).
+    /// Live-mode n-best reranker fit override (`--live-rerank FILE`, research H313).
     pub live_rerank: Option<PathBuf>,
+    /// `--no-live-rerank`: keep the live beam's top-1 even when the bundle ships a live fit.
+    pub no_live_rerank: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -381,6 +383,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
         session_bias_bonus: 0.75,
         blank_penalty: None,
         live_rerank: None,
+        no_live_rerank: false,
     };
     let mut only_files = false;
     while let Some(raw) = c.next() {
@@ -453,6 +456,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
                 a.blank_penalty = Some(p);
             }
             "--live-rerank" => a.live_rerank = Some(PathBuf::from(val(c)?)),
+            "--no-live-rerank" => a.no_live_rerank = true,
             "--threads" => {
                 let v = val(c)?;
                 a.threads = v
@@ -477,6 +481,9 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
     }
     if a.live_rerank.is_some() && a.session_bias {
         return Err("--live-rerank cannot be combined with --session-bias".into());
+    }
+    if a.live_rerank.is_some() && a.no_live_rerank {
+        return Err("--live-rerank and --no-live-rerank are mutually exclusive".into());
     }
     Ok(Command::Transcribe(a))
 }

@@ -14,7 +14,7 @@ mod stream;
 mod tui;
 
 use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -62,8 +62,10 @@ OPTIONS:
     --session-bias      opt-in session lexical memory across utterances in one invocation
     --session-bias-bonus F  log-prob bonus for recurring session words (default 0.75)
     --blank-penalty F   opt-in per-frame blank penalty (default: live 0.24, final 0.0)
-    --live-rerank FILE  research: live mode only; rerank each file's final n-best with this
-                        content-reranker fit (research H313)
+    --no-live-rerank    live mode: keep the beam's top-1 instead of reranking each file's final
+                        n-best (the default when the model ships lm/live-content-fit.json; also
+                        off with --session-bias)
+    --live-rerank FILE  live mode: rerank with this content-reranker fit instead of the model's
     -h, --help          show this help
 
 Output is one line of text per file, prefixed with `<path>TAB` when several files are given.
@@ -210,11 +212,31 @@ fn read_pcm(path: &Path) -> Result<Vec<i16>, String> {
     read_audio_16k_mono(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Live reranker fit: `--live-rerank FILE`, else the bundle's `lm/live-content-fit.json` when present.
+/// Off for final mode, with `--no-live-rerank`, and with `--session-bias` (combination unmeasured).
+fn live_rerank_fit(a: &TranscribeArgs, dir: &ModelDir) -> Option<PathBuf> {
+    if a.mode != Mode::Live || a.no_live_rerank || a.session_bias {
+        return None;
+    }
+    a.live_rerank.clone().or_else(|| {
+        let fit = dir.live_content_fit();
+        fit.is_file().then_some(fit)
+    })
+}
+
 fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
     let dir = resolve_model(a.model.as_deref())?;
+    let live_fit = live_rerank_fit(a, &dir);
     let needed = match a.mode {
         Mode::Final => dir.final_files(),
-        Mode::Live => vec![dir.live_lm()],
+        Mode::Live => {
+            let mut v = vec![dir.live_lm()];
+            if let Some(fit) = &live_fit {
+                v.push(fit.clone());
+                v.extend(dir.live_rerank_files());
+            }
+            v
+        }
     };
     for p in &needed {
         model::require_file(p)?;
@@ -234,7 +256,7 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
                 None => LiveDecoder::new(&dir, a.threads)?,
             };
             d.set_phonemes_enabled(a.phonemes == args::AutoOff::Auto);
-            if let Some(fit) = &a.live_rerank {
+            if let Some(fit) = &live_fit {
                 d.set_reranker(Some(live_rerank::LiveReranker::load(&dir, fit)?));
             }
             Dec::Live(Box::new(d))
@@ -501,5 +523,56 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod live_rerank_default_tests {
+    use super::*;
+
+    fn args(cmd: &str) -> TranscribeArgs {
+        match args::parse(cmd.split_whitespace().map(String::from)) {
+            Ok(args::Command::Transcribe(t)) => t,
+            other => panic!("{cmd}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bundle_fit_turns_live_reranking_on_by_default() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dir = ModelDir {
+            root: td.path().to_path_buf(),
+        };
+        // Older bundle without the fit: unchanged top-1 path.
+        assert_eq!(
+            live_rerank_fit(&args("transcribe --mode live a.wav"), &dir),
+            None
+        );
+        std::fs::create_dir_all(td.path().join("lm")).expect("lm dir");
+        std::fs::write(dir.live_content_fit(), "{}").expect("fit");
+        let fit = Some(dir.live_content_fit());
+        assert_eq!(
+            live_rerank_fit(&args("transcribe --mode live a.wav"), &dir),
+            fit
+        );
+        assert_eq!(
+            live_rerank_fit(&args("transcribe --mode live --no-live-rerank a.wav"), &dir),
+            None
+        );
+        assert_eq!(
+            live_rerank_fit(&args("transcribe --mode live --session-bias a.wav"), &dir),
+            None
+        );
+        assert_eq!(
+            live_rerank_fit(&args("transcribe --mode final a.wav"), &dir),
+            None
+        );
+        assert_eq!(
+            live_rerank_fit(
+                &args("transcribe --mode live --live-rerank x.json a.wav"),
+                &dir
+            ),
+            Some(PathBuf::from("x.json"))
+        );
     }
 }
