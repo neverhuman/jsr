@@ -210,6 +210,13 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
         ours_rows.insert(0, ("Final", fin_row_label, fin_row_cls))
     for key, label, cls in ours_rows:
         o = d[key]
+        if key == "LiveLm" and "VsixTwoPanelLiveWer" in rr:
+            # v6.2.0 live (the default) reranks at end of file; the R8 row is its `--no-live-rerank` behaviour.
+            g = lambda k: str(rr[k]["value"])
+            lines.append(f"| **Isosyll v6.2.0 live (160 ms, +LM, default)** | Ours · streaming + end-of-file rerank (R14) "
+                         f"| **{g('VsixTwoZenLiveSpeed')}×** | **{g('VsixTwoZenLiveJ')}** | **{g('VsixTwoPanelLiveWer')}** "
+                         f"| **{g('VsixTwoPanelLiveClean')}** | {g('VsixTwoLiveRss')} |")
+            cls = "Ours · streaming, `--no-live-rerank` (R8)"
         lines.append(f"| {label} | {cls} | **{fmt(o['speed'], 1)}×** | **{r7(o)}** | **{fmt(o['wer'], 2)}** | **{fmt(o['wer_clean'], 2)}** | {fmt(o['rss_mb'], 0)} |")
     comp_rows = [
         ("Zip", "Zipformer INT8 (320 ms)", "Streaming"),

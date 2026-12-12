@@ -27,7 +27,8 @@
 | System | Class | Speed (× RT) | J/audio-s | Panel WER (%) | Dev-clean WER (%) | Peak RSS (MB) |
 |---|---|---:|---:|---:|---:|---:|
 | **Isosyll v6.2.0 final** | Ours · utterance-end pass (R9) | **14.8×** | **0.721** | **4.24** | **2.63** | 451 |
-| **Isosyll live (160 ms, +LM)** | Ours · streaming | **31.5×** | **0.331** | **5.08** | **3.08** | 328 |
+| **Isosyll v6.2.0 live (160 ms, +LM, default)** | Ours · streaming + end-of-file rerank (R14) | **27.3×** | **0.378** | **4.58** | **2.74** | 630 |
+| **Isosyll live (160 ms, +LM)** | Ours · streaming, `--no-live-rerank` (R8) | **31.5×** | **0.331** | **5.08** | **3.08** | 328 |
 | Zipformer INT8 (320 ms) | Streaming | 14.0× | 0.593 | 5.25 | 3.03 | 152 |
 | Moonshine Tiny Streaming | Streaming | 8.2× | 1.096 | 9.90 | 6.54 | 201 |
 | Vosk Small | Streaming | 6.9× | 1.184 | 14.90 | 10.74 | 257 |

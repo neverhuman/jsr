@@ -235,7 +235,10 @@ def test_readme_shows_the_current_figure_block():
     assert "unselected DEV" in caption and "docs/ultra/releases/v4.2.0.md" in caption
     table = re.findall(r"^\| .*", block, flags=re.M)
     pairs = json.loads((DATA / "systems.json").read_text())["versus"]["pairs"]
-    assert len(table) == 1 + 2 + 12, "all-comparator table: header + Isosyll final and live + 12 timed public comparators"
+    assert len(table) == 1 + 3 + 12, (
+        "all-comparator table: header + Isosyll final, v6.2.0 live (default) and live --no-live-rerank + 12 comparators"
+    )
+    assert "| **Isosyll v6.2.0 live (160 ms, +LM, default)** |" in block
     assert len(pairs) == 2
     labels = [m.group(1) for m in re.finditer(r"^- \*\*(.+?)\.\*\*", block, flags=re.M)]
     assert labels == ["Built for always-on, on-device live transcription",

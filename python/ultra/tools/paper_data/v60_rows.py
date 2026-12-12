@@ -1146,6 +1146,22 @@ def add_cost60(root: Path, rec) -> None:
                 source=src,
             )
 
+    p_v62_k4 = root / RESEARCH_V62_DIR / "k4.json"
+    if p_v62_k4.is_file():
+        k4 = json.loads(p_v62_k4.read_text(encoding="utf-8"))
+        rss = k4["maxrss_kb"]["R"] / 1024.0
+        rec.add(
+            "VsixTwoLiveRss",
+            fmt(rss, 0),
+            raw=rss,
+            unit="MB",
+            label="exploratory",
+            configuration="v6.2.0 live (rerank on) peak RSS, x86-64 Linux, 150 S-half files, --threads 1 (H313 K4)",
+            workload="DEV S-half, 150 utt",
+            workload_digest=DIGEST,
+            source=(RESEARCH_V62_DIR / "k4.json").as_posix(),
+        )
+
     p_v62_panel = root / RESEARCH_V62_DIR / "r14mac" / "panel730.v620_vs_v610.live.score.json"
     if p_v62_panel.is_file():
         p62 = json.loads(p_v62_panel.read_text(encoding="utf-8"))
