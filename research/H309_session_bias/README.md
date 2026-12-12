@@ -1,6 +1,6 @@
 # H309: session lexical memory (`--session-bias`) on real sessions
 
-**Status:** `PRE-REGISTERED`. No decode has run yet.
+**Status:** `CLOSED — no recommendation` (K3 fails both modes). See [`FINDINGS.md`](FINDINGS.md).
 
 - [`PREREG.md`](PREREG.md): question, fixed inputs, session/order rules, the two arms, gates K1–K4.
 - [`tools/run_sessions.py`](tools/run_sessions.py): decodes one session per `isosyll transcribe` process, in time
