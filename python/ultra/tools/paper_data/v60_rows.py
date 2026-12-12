@@ -1146,6 +1146,77 @@ def add_cost60(root: Path, rec) -> None:
                 source=src,
             )
 
+    for fname, stem, wload, wdig in (
+        ("zip-vs-v62-live.panel730.score.json", "VsixTwoPanelZip", "DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)", DIGEST),
+        ("zip-vs-v62-live.c_half.score.json", "VsixTwoCZip", "LibriSpeech DEV C-half (2,785 utt, unselected)", "librispeech-dev-c-half"),
+    ):
+        pz = root / RAW / "versus" / "v620" / fname
+        if not pz.is_file():
+            continue
+        md = json.loads(pz.read_text(encoding="utf-8"))["comparison"]["macro_delta"]
+        for k, x in (("Delta", md["delta"]), ("Lo", md["lower"]), ("Hi", md["upper"])):
+            rec.add(f"{stem}{k}", tex(_sg(100.0 * x, 2)), raw=100.0 * x, unit="pp", label="exploratory",
+                    configuration=f"v6.2.0 live minus Zipformer INT8 macro WER ({k.lower()}), 10,000 speaker-clustered replicates, seed 20261122",
+                    workload=wload, workload_digest=wdig,
+                    source=(Path("docs/paper/data/raw/versus/v620") / fname).as_posix())
+
+    ev62 = root / DATA / "evidence" / "xbabe0-v62-release.jsonl"
+    if ev62.is_file():  # R14 anchors: admitted on 8-block medians (registered R13/R14 rule); block 1 recorded beside them
+        r7 = next(json.loads(x) for x in ev62.read_text(encoding="utf-8").splitlines() if '"r7_energy"' in x)
+        for arm, stem in (("anchor730-live", "Live"), ("anchor730-zip", "Zip")):
+            an = r7["anchors"][arm]
+            for key, raw, desc in ((f"VsixTwoAnchor{stem}MedPct", an["median_deviation_pct"], "8-block median"),
+                                   (f"VsixTwoAnchor{stem}BlockOnePct", an["deviation_pct"][0], "block 1")):
+                rec.add(key, tex(_sg(raw, 1)), raw=raw, unit="%", label="exploratory",
+                        configuration=f"R14 {arm} deviation from R6 ({desc})",
+                        workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)", workload_digest=DIGEST,
+                        source="docs/paper/data/evidence/xbabe0-v62-release.jsonl kind=r7_energy anchors")
+
+    ev41 = root / DATA / "evidence" / "xbabe0-v41-release.jsonl"
+    if ev41.is_file():  # v6.2.0 `--no-live-rerank` = the unchanged v4.1.0 live decoder (R8 row), quoted beside the default
+        lines = [json.loads(x) for x in ev41.read_text(encoding="utf-8").splitlines() if x.strip()]
+        row = next(r for r in lines if r.get("id") == "v41-live-lm-zen2-t1" and "kind" not in r)
+        en = next(r for r in lines if r.get("kind") == "r7_energy" and r.get("id") == "v41-live-lm-zen2-t1")
+        for key, val, raw, unit, desc in (
+            ("VsixTwoNoRerankSpeed", fmt(1.0 / row["cpu_s_per_audio_s"], 1), 1.0 / row["cpu_s_per_audio_s"], "xRT", "live --no-live-rerank (v4.1.0 live decoder) speed, R8"),
+            ("VsixTwoNoRerankJ", fmt(en["energy_j_per_audio_s"], 3), en["energy_j_per_audio_s"], "J/audio-s", "live --no-live-rerank energy, R8"),
+            ("VsixTwoNoRerankWer", fmt(row["wer_pct"], 2), row["wer_pct"], "% WER", "live --no-live-rerank pooled panel WER"),
+            ("VsixTwoNoRerankRss", fmt(row["peak_rss_bytes"] / 1e6, 0), row["peak_rss_bytes"] / 1e6, "MB", "live --no-live-rerank peak RSS, R8"),
+        ):
+            rec.add(key, val, raw=raw, unit=unit, label="exploratory", configuration=desc,
+                    workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)", workload_digest=DIGEST,
+                    source="docs/paper/data/evidence/xbabe0-v41-release.jsonl id=v41-live-lm-zen2-t1")
+
+    ev42 = root / DATA / "evidence" / "xbabe0-v42-release.jsonl"
+    if ev42.is_file():  # v4.2.0's two-pass final (R9), kept in the release table beside the v6.x commit-only headline
+        lines = [json.loads(x) for x in ev42.read_text(encoding="utf-8").splitlines() if x.strip()]
+        row = next(r for r in lines if r.get("id") == "v42-final-zen2-t1" and "kind" not in r)
+        en = next(r for r in lines if r.get("kind") == "r7_energy" and r.get("id") == "v42-final-zen2-t1")
+        for key, val, raw, unit, desc in (
+            ("VFourTwoRnineSpeed", fmt(1.0 / row["cpu_s_per_audio_s"], 1), 1.0 / row["cpu_s_per_audio_s"], "xRT", "v4.2.0 two-pass final speed, R9"),
+            ("VFourTwoRnineJ", fmt(en["energy_j_per_audio_s"], 3), en["energy_j_per_audio_s"], "J/audio-s", "v4.2.0 two-pass final energy, R9"),
+            ("VFourTwoRnineRss", fmt(row["peak_rss_bytes"] / 1e6, 0), row["peak_rss_bytes"] / 1e6, "MB", "v4.2.0 two-pass final peak RSS, R9"),
+        ):
+            rec.add(key, val, raw=raw, unit=unit, label="exploratory", configuration=desc,
+                    workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)", workload_digest=DIGEST,
+                    source="docs/paper/data/evidence/xbabe0-v42-release.jsonl id=v42-final-zen2-t1")
+
+    p_v62_k4 = root / RESEARCH_V62_DIR / "k4.json"
+    if p_v62_k4.is_file():
+        k4 = json.loads(p_v62_k4.read_text(encoding="utf-8"))
+        rss = k4["maxrss_kb"]["R"] / 1024.0
+        rec.add(
+            "VsixTwoLiveRss",
+            fmt(rss, 0),
+            raw=rss,
+            unit="MB",
+            label="exploratory",
+            configuration="v6.2.0 live (rerank on) peak RSS, x86-64 Linux, 150 S-half files, --threads 1 (H313 K4)",
+            workload="DEV S-half, 150 utt",
+            workload_digest=DIGEST,
+            source=(RESEARCH_V62_DIR / "k4.json").as_posix(),
+        )
+
     p_v62_panel = root / RESEARCH_V62_DIR / "r14mac" / "panel730.v620_vs_v610.live.score.json"
     if p_v62_panel.is_file():
         p62 = json.loads(p_v62_panel.read_text(encoding="utf-8"))
@@ -1195,6 +1266,11 @@ def add_cost60(root: Path, rec) -> None:
             (f"{prefix}LiveDelta", tex(_sg(d_pp, 2)), d_pp, "pp", f"v6.2.0 vs v6.1.0 live macro WER delta on {wload}"),
             (f"{prefix}LiveLo", tex(_sg(lo_pp, 2)), lo_pp, "pp", f"v6.2.0 live 95% lower bound on {wload}"),
             (f"{prefix}LiveHi", tex(_sg(hi_pp, 2)), hi_pp, "pp", f"v6.2.0 live 95% upper bound on {wload}"),
+            *(((f"{prefix}LiveClean", fmt(100.0 * sc["system_b"]["datasets"]["dev-clean"]["wer"], 2),
+                100.0 * sc["system_b"]["datasets"]["dev-clean"]["wer"], "% WER", f"v6.2.0 live dev-clean WER on {wload}"),
+               (f"{prefix}LiveOther", fmt(100.0 * sc["system_b"]["datasets"]["dev-other"]["wer"], 2),
+                100.0 * sc["system_b"]["datasets"]["dev-other"]["wer"], "% WER", f"v6.2.0 live dev-other WER on {wload}"))
+              if prefix == "VsixTwoFull" else ()),
         ):
             rec.add(
                 key,

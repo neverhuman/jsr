@@ -54,7 +54,7 @@ Macro WER, with S/D/I in the score JSONs under [`results/`](results/).
   - load-only: 0.92 vs 1.82 s;
   - so decode alone is about **1.08×**.
 - **Memory:**
-  - peak RSS 321 → 645 MB on Linux. Live mode now also loads `lm/final.ulm` and `lm/t2.utfr`.
+  - peak RSS 314 → 630 MiB on Linux (`ru_maxrss` 321,184 → 644,732 kB). Live mode now also loads `lm/final.ulm` and `lm/t2.utfr`.
   - Mac footprint 370.9 → 831.6 MB.
 
 All runs are kept in `results/k4*.json`.

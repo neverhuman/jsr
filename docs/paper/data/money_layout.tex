@@ -6,45 +6,45 @@
 \def\MoneyHasFrontier{1}\def\MoneyHasStream{1}\def\MoneyHasWhole{1}\def\MoneyHasFaded{1}%
 \def\MoneyWattTicks{}%
 \def\MoneyWattLabels{}%
-\def\MoneyComparisonRows{\textbf{Isosyll v4.1.0 (live +LM)} & 31.5$\times$ & 0.331 & 3.08\% & 5.08\%\\ \textbf{Isosyll v4.2.0 (final, seg.)} & 14.8$\times$ & 0.721 & 2.63\% & 4.24\%\\ Zipformer INT8 & 14.0$\times$ & 0.573 & 3.03\% & 5.25\%\\ Parakeet v3 (sherpa) & 5.92$\times$ & 1.711 & 2.43\% & 3.40\%\\}%
-\def\MoneyOursLine{\draw[okBlue!70, line width=0.8pt, densely dotted] ([xshift=83.21pt, yshift=39.60pt] rel axis cs:0,0) -- ([xshift=177.42pt, yshift=47.42pt] rel axis cs:0,0);}%
-\def\MoneyOursLegend{\shortstack[l]{Isosyll v4.1.0 (live +LM)\\Isosyll v4.2.0 (final, seg.)}}%
-\def\MoneySpeedGap{\draw[{Stealth[length=3.5pt]}-{Stealth[length=3.5pt]}, okBlue, line width=0.6pt] ([xshift=79.04pt, yshift=58.031pt] rel axis cs:0,0) -- ([xshift=177.42pt, yshift=58.031pt] rel axis cs:0,0) node[midway, above=2pt, font=\scriptsize\bfseries] {2.2$\times$ as fast as Zipformer INT8};}%
+\def\MoneyComparisonRows{\textbf{Isosyll v6.2.0 (live +LM, end-of-file rerank)} & 27.3$\times$ & 0.378 & 2.74\% & 4.58\%\\ \textbf{Isosyll v6.2.0 (final, commit-only)} & 26.9$\times$ & 0.430 & 2.63\% & 4.24\%\\ Zipformer INT8 & 14.0$\times$ & 0.573 & 3.03\% & 5.25\%\\ Parakeet v3 (sherpa) & 5.92$\times$ & 1.711 & 2.43\% & 3.40\%\\}%
+\def\MoneyOursLine{\draw[okBlue!70, line width=0.8pt, densely dotted] ([xshift=151.30pt, yshift=39.60pt] rel axis cs:0,0) -- ([xshift=153.70pt, yshift=42.76pt] rel axis cs:0,0);}%
+\def\MoneyOursLegend{\shortstack[l]{Isosyll v6.2.0 (live +LM, end-of-file rerank)\\Isosyll v6.2.0 (final, commit-only)}}%
+\def\MoneySpeedGap{\draw[{Stealth[length=3.5pt]}-{Stealth[length=3.5pt]}, okBlue, line width=0.6pt] ([xshift=79.04pt, yshift=58.031pt] rel axis cs:0,0) -- ([xshift=153.70pt, yshift=58.031pt] rel axis cs:0,0) node[midway, above=2pt, font=\scriptsize\bfseries] {1.9$\times$ as fast as Zipformer INT8};}%
 \def\MoneyAnnotations{%
-  \moneylabel{17.33}{62.12}{number}{3}% moonshine-small-zen2-t1-xbabe3 w=5.83
+  \moneylabel{17.97}{55.36}{number}{3}% moonshine-small-zen2-t1-xbabe3 w=5.83
   \moneylabel{79.00}{92.44}{comparator}{Moonshine Tiny}% moonshine-tiny-zen2-t1 w=58.32
   \moneylabel{4.75}{64.70}{number}{6}% nemotron-35-zen2-t1-xbabe3 w=5.83
   \moneylabel{7.20}{44.16}{number}{2}% nemotron-en-160-zen2-t1-xbabe3 w=5.83
   \moneylabel{20.00}{33.27}{number}{1}% nemotron-en-560-zen2-t1 w=5.83
   \moneylabel{26.69}{31.72}{number}{5}% parakeet-tdt-v3-int8-zen2-t1 w=5.83
   \moneylabel{44.26}{31.39}{number}{4}% parakeet-v3-onnxasr-int8-zen2-t1 w=5.83
-  \moneylabel{46.49}{49.03}{comparator}{Zipformer INT8}% r0-int8-r6-zen2-t1 w=57.69
-  \moneylabel{146.74}{35.68}{ours}{Isosyll v4.1.0\\(live +LM)}% v41-live-lm-zen2-t1 w=53.82
-  \moneylabel{83.21}{26.94}{ours}{Isosyll v4.2.0\\(final, seg.)}% v42-final-zen2-t1 w=53.82
+  \moneylabel{85.65}{49.03}{number}{7}% r0-int8-r6-zen2-t1 w=5.83
+  \moneylabel{105.96}{27.87}{ours}{Isosyll v6.2.0\\(final, commit-only)}% v62-final-zen2-t1 w=83.13
+  \moneylabel{161.31}{42.76}{ours}{8}% v62-live-zen2-t1 w=5.83
   \moneylabel{50.90}{82.17}{comparator}{Vosk Large~\S}% vosk-large-zen2-t1 w=47.89
   \moneylabel{63.22}{139.08}{comparator}{Vosk Small}% vosk-small-zen2-t1 w=41.59
   \moneylabel{40.86}{149.39}{comparator}{Whisper.cpp Base~\S}% whispercpp-stream-base-zen2-t1 w=70.92
   \moneylabel{44.51}{162.98}{comparator}{Whisper.cpp Tiny~\S}% whispercpp-stream-tiny-zen2-t1 w=71.34
 }%
-\def\MoneyKey{\mbox{\textbf{1}~Nemotron 560 ms~\S}\quad \mbox{\textbf{2}~Nemotron 160 ms}\quad \mbox{\textbf{3}~Moonshine Small}\quad \mbox{\textbf{4}~Parakeet v3 (onnx-asr)}\quad \mbox{\textbf{5}~Parakeet v3 (sherpa)}\quad \mbox{\textbf{6}~Nemotron 3.5}\quad \mbox{\S~73-clip subset timing}}%
+\def\MoneyKey{\mbox{\textbf{1}~Nemotron 560 ms~\S}\quad \mbox{\textbf{2}~Nemotron 160 ms}\quad \mbox{\textbf{3}~Moonshine Small}\quad \mbox{\textbf{4}~Parakeet v3 (onnx-asr)}\quad \mbox{\textbf{5}~Parakeet v3 (sherpa)}\quad \mbox{\textbf{6}~Nemotron 3.5}\quad \mbox{\textbf{7}~Zipformer INT8}\quad \mbox{\textbf{8}~Isosyll v6.2.0\\(live +LM, end-of-file rerank)}\quad \mbox{\S~73-clip subset timing}}%
 \def\MoneyHeroOn{1}%
 \def\HeroXmin{0.25}%
 \def\HeroXmax{12}%
 \def\HeroXticks{0.3,0.5,1,2,3,5,10}%
 \def\HeroYmax{8}%
 \def\HeroYticks{0,2,4,6,8}%
-\def\HeroRatio{2.2}%
+\def\HeroRatio{2.0}%
 \def\HeroRelease{v6.2.0}%
 \def\HeroFinalLabel{Isosyll v6.2.0 final}%
-\def\HeroFinalLeftOfZip{0}%
-\def\HeroHasPriorFin{0}%
-\def\HeroPriorFinX{0.721000}%
-\def\HeroPriorFinY{2.630000}%
-\def\HeroFinalX{0.721470}%
+\def\HeroFinalLeftOfZip{1}%
+\def\HeroHasPriorFin{1}%
+\def\HeroPriorFinX{0.721470}%
+\def\HeroPriorFinY{2.634400}%
+\def\HeroFinalX{0.430036}%
 \def\HeroFinalY{2.634400}%
 \def\HeroFinalOn{1}%
-\def\HeroLiveLmX{0.330530}%
-\def\HeroLiveLmY{3.081300}%
+\def\HeroLiveLmX{0.377950}%
+\def\HeroLiveLmY{2.740200}%
 \def\HeroLiveLmOn{1}%
 \def\HeroZipX{0.593220}%
 \def\HeroZipY{3.034200}%
@@ -82,66 +82,66 @@
 \def\HeroWhisperBaseX{22.597500}%
 \def\HeroWhisperBaseY{12.466188}%
 \def\HeroWhisperBaseOn{0}%
-\def\HeroFinalColor{60A900}%
+\def\HeroFinalColor{33C281}%
 \def\HeroFinalMetered{1}%
 \def\HeroFinalMark{}%
-\def\HeroFinalEnergy{0.721}%
-\def\HeroLiveLmColor{46BA63}%
+\def\HeroFinalEnergy{0.430}%
+\def\HeroLiveLmColor{32C283}%
 \def\HeroLiveLmMetered{1}%
 \def\HeroLiveLmMark{}%
-\def\HeroLiveLmEnergy{0.331}%
-\def\HeroZipColor{62A700}%
+\def\HeroLiveLmEnergy{0.378}%
+\def\HeroZipColor{55B239}%
 \def\HeroZipMetered{1}%
 \def\HeroZipMark{}%
 \def\HeroZipEnergy{0.593}%
-\def\HeroMoonTinyColor{8F8E00}%
+\def\HeroMoonTinyColor{73A000}%
 \def\HeroMoonTinyMetered{1}%
 \def\HeroMoonTinyMark{}%
 \def\HeroMoonTinyEnergy{1.096}%
-\def\HeroMoonSmallColor{B84800}%
+\def\HeroMoonSmallColor{B75100}%
 \def\HeroMoonSmallMetered{1}%
 \def\HeroMoonSmallMark{\,\ddag}%
 \def\HeroMoonSmallEnergy{4.301}%
-\def\HeroVoskSmallColor{9A8500}%
+\def\HeroVoskSmallColor{839600}%
 \def\HeroVoskSmallMetered{1}%
 \def\HeroVoskSmallMark{}%
 \def\HeroVoskSmallEnergy{1.184}%
-\def\HeroVoskLargeColor{B36700}%
+\def\HeroVoskLargeColor{A67900}%
 \def\HeroVoskLargeMetered{1}%
 \def\HeroVoskLargeMark{}%
 \def\HeroVoskLargeEnergy{2.167}%
-\def\HeroParakeetOnnxColor{9C8300}%
+\def\HeroParakeetOnnxColor{869500}%
 \def\HeroParakeetOnnxMetered{1}%
 \def\HeroParakeetOnnxMark{}%
 \def\HeroParakeetOnnxEnergy{1.585}%
-\def\HeroParakeetSherpaColor{A27C00}%
+\def\HeroParakeetSherpaColor{8F8E00}%
 \def\HeroParakeetSherpaMetered{1}%
 \def\HeroParakeetSherpaMark{}%
 \def\HeroParakeetSherpaEnergy{1.730}%
-\def\HeroNemoFiveSixtyColor{B74F00}%
+\def\HeroNemoFiveSixtyColor{B75900}%
 \def\HeroNemoFiveSixtyMetered{1}%
 \def\HeroNemoFiveSixtyMark{}%
 \def\HeroNemoFiveSixtyEnergy{4.208}%
-\def\HeroNemoOneSixtyColor{B83000}%
+\def\HeroNemoOneSixtyColor{B83900}%
 \def\HeroNemoOneSixtyMetered{1}%
 \def\HeroNemoOneSixtyMark{\,\ddag}%
 \def\HeroNemoOneSixtyEnergy{5.336}%
-\def\HeroNemoThreeFiveColor{B51700}%
+\def\HeroNemoThreeFiveColor{B61E00}%
 \def\HeroNemoThreeFiveMetered{1}%
 \def\HeroNemoThreeFiveMark{\,\ddag}%
 \def\HeroNemoThreeFiveEnergy{9.476}%
-\def\HeroWhisperTinyColor{B61C00}%
+\def\HeroWhisperTinyColor{B72200}%
 \def\HeroWhisperTinyMetered{1}%
 \def\HeroWhisperTinyMark{}%
 \def\HeroWhisperTinyEnergy{10.216}%
-\def\HeroWhisperBaseColor{AB0000}%
+\def\HeroWhisperBaseColor{AC0000}%
 \def\HeroWhisperBaseMetered{1}%
 \def\HeroWhisperBaseMark{}%
 \def\HeroWhisperBaseEnergy{22.598}%
 \def\HeroRampHex{2AC48B,32C282,39BF79,3FBD70,45BB66,49B85B,4EB650,52B344,56B135,59AE23,5DAC00,60A900,65A600,70A100,7A9C00,839600,8B9100,928C00,998600,9F8000,A47A00,AA7400,AF6D00,B36700,B66100,B65D00,B75800,B75400,B74F00,B84A00,B84500,B84000,B83B00,B83500,B82E00,B82600,B72000,B51A00,B41300,B30800,B10000,B00000,AE0000,AD0000,AB0000,AA0000,A80000,A70000}%
-\def\HeroRampTicks{1.00000/0.3,0.76467/1,0.54992/3,0.31459/10,0.09985/30,0.00000/50}%
+\def\HeroRampTicks{1.00000/0.3,0.73856/1,0.50000/3,0.23856/10,0.00000/30}%
 \def\HeroRampLo{0.3}%
-\def\HeroRampHi{50}%
+\def\HeroRampHi{30}%
 \def\HeroNotMetered{none}%
 \def\HeroShowFinal{1}%
 \def\HeroBarTitle{Single-core throughput ($\times$ real time, log)}%

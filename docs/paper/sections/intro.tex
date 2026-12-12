@@ -10,9 +10,9 @@ the same hardware, the same audio, and the same scorer.
 \para{What we built.} We call the system \ultra{}, from \emph{iso-} (the same) and \emph{syllable}:
 live transcripts match across tested SIMD kernels and batch sizes. \ultra{} co-designs a compact
 streaming Conformer transducer and an integer-exact pure-Rust CPU engine around
-\ColdHeadModel\,MB prepared INT8 artifacts (with native mid-rise 4-bit and mixed W4/INT8 support in v6.0.0). \ultra{} live (160\,ms chunks, compact live LM, no endpoint
-detector) reaches \ColdLiveSpeed$\times$ real time at \ColdLiveWatts\,J/audio-s and
-\ColdLiveRss\,MB RAM (\ColdLiveWer\% panel WER, \ColdVFourLiveLmWerClean\% clean, \LookLiveFullWer\% full DEV). A second artifact powers
+\ColdHeadModel\,MB prepared INT8 artifacts (with native mid-rise 4-bit and mixed W4/INT8 support in v6.0.0). \ultra{} v6.2 live (160\,ms chunks, compact live LM, no endpoint
+detector; v6.2 rerank) reaches \ColdLiveSpeed$\times$ real time at \ColdLiveWatts\,J/audio-s and
+\ColdLiveRss\,MB RAM (\ColdLiveWer\% panel WER, \VsixTwoPanelLiveClean\% clean, \VsixTwoFullLiveWer\% full DEV). A second artifact powers
 \ultra{} final (\cref{sec:model}) at \ColdHeadWer\% panel WER (\FinFullClean\% full-DEV clean), \ColdHeadSpeed$\times$, and \ColdHeadWatts\,J/audio-s; in v6.0.0, commit-only final cuts Zen~2 CPU to \VsixZenFinCpuX$\times$ and \mbox{M3 Ultra} process energy to \VsixMacFinEnergyX$\times$ (\VsixMacFinRssSavedMb\,MB lower footprint, \VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text).
 Every quantised GEMM accumulates exactly in int32, every activation row is quantised from its own
 range, and the log-mel front end uses portable unfused IEEE doubles, so outputs are a
@@ -25,8 +25,8 @@ comparator at our cost point, Zipformer INT8 (\cref{tab:versus}):
 \begin{enumerate}
 \item \textbf{Fastest always-on streaming, lowest measured core energy.} \ultra{} live delivers
   \VsSpeedXOne$\times$ the paired throughput of Zipformer INT8 at \VsEnergyPctOne\% of its active
-  core energy per audio second in the paired R8 full-panel blocks and \VsRssPctOne\% of its memory (\cref{sec:versus}), with a live WER difference to Zipformer on unselected DEV of
-  \LookLiveCZipDelta\pp, inside the bootstrap bounds. The utterance-end final pass has the lowest
+  core energy per audio second in the paired R14 full-panel blocks and \VsRssPctOne\% of its memory (\cref{sec:versus}), and
+  \VsixTwoCZipDelta\pp WER vs.\ Zipformer on unselected DEV. The utterance-end final pass has the lowest
   measured dev-clean WER among timed CPU recognisers at $\geq 14\times$ real time
   (\FinPanelClean\% vs.\ Zipformer INT8 \FinPanelZipClean\% on the panel; \FinFullClean\% vs.\ \FinFullZipClean\% on full DEV).
 \item \textbf{Reproducible integer-exact CPU engine.} A pure-Rust engine with no external runtime or

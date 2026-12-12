@@ -10,7 +10,7 @@
 
 - **One binary, zero ML runtime:** `isosyll` v6.2.0 is a pure-Rust executable with no Python, PyTorch, ONNX Runtime, or BLAS for Linux x86-64 (glibc primary + static musl fallback), Linux arm64, and Apple-silicon macOS. It ships **v6.2.0 live end-of-file H261 reranking** (`4.58%` panel / `2.74%` panel clean / `4.79%` full DEV, `−1.17 pp` AMI, `−0.90 pp` VoxPopuli at `1.076×` Zen 2 / `1.077×` Apple M3 Ultra energy, `730/730` x86/ARM parity; `--no-live-rerank` restores v6.1.0) plus the v6.0–v6.1 runtime (commit-only final at `0.430 J/audio-s` / `26.9×` R14 Zen 2, `--vocab` context biasing) on the unchanged signed INT8 acoustic weights (`60 MB` per mode).
 - **Commit-only final pass (W0.1):** file-mode `isosyll transcribe` drops the discarded provisional `c=4` pass, cutting final cost to **0.559× OS process energy** (ub `0.564`, `85.8 vs. 153.2 mJ/audio-s`) and **447 vs. 647 MB** footprint (`−200 MB`) over 8 paired blocks on Apple M3 Ultra, and **0.558× CPU** (`416 vs. 442 MB` RSS) over 4 paired Zen 2 blocks.
-- **Live parity & paired edge vs. Zipformer INT8:** live (160 ms, beam 12 + compact M5 LM) runs at **31.5× real time** (3.2% of one Zen 2 core), **5.08%** panel WER (`3.08%` dev-clean / `5.32%` full DEV), **328 MB** RSS, and **0.331 J/audio-s** (**2.2×** Zipformer's throughput at **57%** of its core energy; **0.999×** energy / **0.998×** CPU parity vs. v5.2.0 over 10 paired Apple M3 Ultra blocks).
+- **Live, paired edge vs. Zipformer INT8:** v6.2.0 live (160 ms, beam 12 + compact M5 LM, end-of-file H261 rerank) runs at **27.3× real time** (3.7% of one Zen 2 core), **4.58%** panel WER (`2.74%` dev-clean / `4.79%` full DEV), **660 MB** RSS, and **0.378 J/audio-s** (**2.0×** Zipformer's throughput at **64%** of its core energy, paired R14; rerank costs **1.076×** Zen 2 / **1.077×** M3 Ultra energy vs. v6.1.0; `--no-live-rerank` restores v6.1.0: 31.5×, 5.08%, 328 MB).
 - **Native 4-bit & exact resampler:** opt-in mid-rise W4 and mixed W4/INT8 (`arch.json int8.w4_layers`) with bit-exact AVX2 (`vpmaddubsw`), ARM NEON (`sdot`), and `i8mm` (`usmmla`/`usdot`) kernels (`730/730` G10 parity across glibc, musl, and NEON), plus a Kaiser rational-polyphase resampler (`−19%` CPU at 48 kHz live, equal-or-better WER).
 
 ## 2. Architecture & Integer-Exact Engine
@@ -26,8 +26,8 @@
 
 | Recognizer (class) | Speed (× RT) ↑ | Core ↓ | Clean ↓ | Other ↓ | Pooled ↓ | Peak RSS ↓ | Model ↓ | Core J/s ↓ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Isosyll live** (streaming, 160 ms) | **31.5×** | **3.2%** | 3.08% | 7.94% | **5.08%** | **328 MB** | 60 MB | **0.331\*** |
-| **Isosyll final** (utterance-end pass) | **14.8×** | **6.8%** | **2.63%** | **6.55%** | **4.24%** | 451 MB | 60 MB | **0.721\*** |
+| **Isosyll v6.2.0 live** (streaming, 160 ms, rerank) | **27.3×** | **3.7%** | 2.74% | 7.22% | **4.58%** | 660 MB | 60 MB | **0.378\*** |
+| **Isosyll v6.2.0 final** (commit-only utterance-end pass) | **26.9×** | **3.7%** | **2.63%** | **6.54%** | **4.24%** | 427 MB | 60 MB | **0.430\*** |
 | Zipformer INT8 (streaming) | 14.0× | 7.1% | 3.03% | 8.43% | 5.25% | 152 MB | 73 MB | 0.593\* |
 | Moonshine Tiny (streaming) | 8.2× | 12.2% | 6.54% | 14.72% | 9.90% | 201 MB | 45 MB | 1.096\* |
 | Vosk Small (streaming) | 6.9× | 14.5% | 10.74% | 20.86% | 14.90% | 257 MB | 71 MB | 1.184\* |
@@ -37,7 +37,7 @@
 | Whisper.cpp Tiny§ (streaming) | 0.9× | 109.5% | 14.51% | 21.68% | 17.46% | 226 MB | 78 MB | 10.216\* |
 | Whisper.cpp Base§ (streaming) | 0.4× | 239.6% | 12.47% | 19.31% | 15.28% | 339 MB | 148 MB | 22.598\* |
 
-*\* Idle-subtracted CPU-core energy (not wall power): comparators from R7 (73-clip subset), Isosyll rows from paired full-panel blocks under the same protocol. § Speed timed on 73 clips; WER on all 730. Unselected DEV C half (2,785 utt.): live is `+0.09 [−0.12, +0.30] pp` vs. Zipformer (not significant); final is `−0.93 [−1.23, −0.66] pp` (lower WER). Paired v6.0.0 vs. v5.2.0: Apple M3 Ultra OS energy `0.559×` final (`447 vs. 647 MB`), `0.999×` live; Zen 2 paired CPU `0.558×` final, `0.995×` live. Receipts: [`docs/paper/data/metrics.tex`](../paper/data/metrics.tex), [`cold_dev.csv`](../paper/data/cold_dev.csv), [`docs/ultra/releases/v6.0.0.md`](../ultra/releases/v6.0.0.md).*
+*\* Idle-subtracted CPU-core energy (not wall power): comparators from R7 (73-clip subset), Isosyll rows from paired full-panel blocks under the same protocol (R14 live and final). § Speed timed on 73 clips; WER on all 730. Unselected DEV C half (2,785 utt.): v6.2 live is `−0.46 [−0.67, −0.28] pp` vs. Zipformer (lower WER); final is `−0.93 [−1.23, −0.66] pp` (lower WER). Paired v6.0.0 vs. v5.2.0: Apple M3 Ultra OS energy `0.559×` final (`447 vs. 647 MB`), `0.999×` live; Zen 2 paired CPU `0.558×` final, `0.995×` live. Receipts: [`docs/paper/data/metrics.tex`](../paper/data/metrics.tex), [`cold_dev.csv`](../paper/data/cold_dev.csv), [`docs/ultra/releases/v6.0.0.md`](../ultra/releases/v6.0.0.md).*
 
 ## 4. Deployment, Supply Chain & Hardware Power Context
 

@@ -1,5 +1,5 @@
 % Full-width hero (Figure 1, docs/paper/money.png, docs/paper/figures/hero.pdf).
-% Two Isosyll marks (v4.2.0 final, live 160 ms) against all 12 timed public CPU comparators.
+% Two Isosyll marks (v6.2.0 commit-only final and live 160 ms, R14) against all 12 timed public CPU comparators.
 % x = idle-subtracted core energy per audio-second (log); y = dev-clean WER on the 400-utt
 % clean split of the 730-utterance DEV panel (zoomed; systems above \HeroYmax are listed off-scale).
 % Only Isosyll is drawn as a large diamond with a bold label; comparators are normal-size marks
@@ -57,7 +57,7 @@
   grid=major,grid style={draw=gridline,line width=.4pt},
 ]
 
-% Callout: live is 2.2x Zipformer INT8 throughput at 57% of its energy (paired R8).
+% Callout: live is \HeroRatio x Zipformer INT8 throughput at \VsEnergyPctOne% of its energy (paired, v6.2.0 live R14).
 \node[anchor=south,inner xsep=4pt,inner ysep=1.2pt,fill=white,align=center]
   at (axis cs:4.8,6.55) {%
   {\fontsize{26}{28}\selectfont\bfseries\color{accent}\HeroRatio$\times$}\\[-1pt]
@@ -165,7 +165,7 @@
   at ([xshift=-30pt,yshift=-34pt]matchedplot.south west) {%
   $y$: dev-clean WER on the 400-utt clean split of the 730-utt DEV panel (same split for every system).
   \ifnum\HeroAnyOffScale>0\relax Off this zoom: \HeroOffScale. \fi
-  Full-DEV clean: final \FinFullClean\%, live \LookLiveFullClean\%, Zipformer INT8 \FinFullZipClean\%.
+  Full-DEV clean: final \FinFullClean\%, live \VsixTwoFullLiveClean\%, Zipformer INT8 \FinFullZipClean\%.
   Panel clean: final \FinPanelClean\% vs.\ Zipformer \FinPanelZipClean\%.
   \HeroEnergyNote};
 \pgfresetboundingbox

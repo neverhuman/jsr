@@ -153,7 +153,7 @@ HERO_VARIANTS = {
     "WhisperTiny": "whispercpp-stream-tiny",
     "WhisperBase": "whispercpp-stream-base",
 }
-_HERO_QUIET_FULL = {"v41-live-lm", "v42-final", "v60-live", "v60-final", "r0-int8-r6", "parakeet-v3-onnxasr-int8"}
+_HERO_QUIET_FULL = {"v41-live-lm", "v42-final", "v60-live", "v60-final", "v62-live", "v62-final", "r0-int8-r6", "parakeet-v3-onnxasr-int8"}
 
 
 def hero_rows(rows: list[dict]) -> dict[str, dict]:
@@ -163,6 +163,10 @@ def hero_rows(rows: list[dict]) -> dict[str, dict]:
     if {"v60-live", "v60-final"} <= plotted_variants:
         want["LiveLm"] = "v60-live"
         want["Final"] = "v60-final"
+    if "v62-live" in plotted_variants:  # v6.2.0's default live (end-of-file rerank, R14) replaces the R8 live point
+        want["LiveLm"] = "v62-live"
+    if "v62-final" in plotted_variants:  # v6.2.0's commit-only final (R14) replaces the v4.2.0 R9 final point
+        want["Final"] = "v62-final"
     matched: dict[str, dict] = {}
     for row in rows:
         if (row["machine"], row["threads"]) != HEADLINE or row.get("anchor"):
@@ -186,16 +190,26 @@ def hero_sentences(hero: dict[str, dict], rec: Records) -> dict[str, str]:
     """Figure 1 headline and README summary. The figure draws live +LM at 160 ms and final only."""
     d = {label: derived(row) for label, row in hero.items()}
     live, fin, zip_ = d["LiveLm"], d["Final"], d["Zip"]
-    gap_c = rec.rows["LookLiveCZipDelta"]["value"].replace("$-$", "\u2212")
+    gap_key = "VsixTwoCZipDelta" if hero["LiveLm"]["variant"] == "v62-live" and "VsixTwoCZipDelta" in rec.rows else "LookLiveCZipDelta"
+    gap_c = rec.rows[gap_key]["value"].replace("$-$", "\u2212")
     full_fin = rec.rows["FinFullClean"]["value"]
     full_zip = rec.rows["FinFullZipClean"]["value"]
-    is_v6 = hero["Final"]["variant"] == "v60-final"
+    is_v6 = hero["Final"]["variant"] in ("v60-final", "v62-final")
+    v = lambda k: str(rec.rows[k]["value"]).replace("$-$", "\u2212").replace("{,}", ",")
     ver = "v6.2.0"
-    floor_rt = "25" if (is_v6 and fin["speed"] >= 25.0) else "20" if (is_v6 and fin["speed"] >= 20.0) else "14"
+    floor_rt = "14"  # the comparative floor: Zipformer INT8 (14.0x) is the fastest timed public recognizer
     proto_note = (
+        (f"J/audio-s from the paired R14 full-panel blocks for {ver} live and final (unchanged signed v4.2.0 INT8 weights; final text "
+         f"730/730 identical to v4.2.0) and R6 for Zipformer; the default live end-of-file rerank costs {v('VsixTwoZenLiveEnergyX')}\u00d7 Zen 2 / "
+         f"{v('VsixTwoMacLiveEnergyX')}\u00d7 M3 energy vs. v6.1.0 live for {v('VsixTwoFullLiveWer')}% full DEV.")
+        if hero["Final"]["variant"] == "v62-final" else
         f"J/audio-s from the paired R12 full-panel runs for {ver} live and final (unchanged signed v4.2.0 INT8 weights, 730/730 byte-identical 16 kHz text) and R6 for Zipformer."
         if is_v6 else
-        "J/audio-s from the paired full-panel runs (R9 final, R8 live, R6 Zipformer; v6.0→v6.2 commit-only final runs at 0.430 J / 26.9× R14 Zen 2 and 0.559× [v6.0] M3 energy; v6.2 live rerank reaches 4.58% panel / 2.74% clean / 4.79% DEV at 1.076× Zen 2 / 1.077× M3 energy)."
+        (f"J/audio-s from the paired full-panel runs ({hero['LiveLm'].get('energy_protocol', 'R8')} live, R9 final, R6 Zipformer); "
+         + (f"{ver} live is the default end-of-file rerank ({v('VsixTwoFullLiveWer')}% full DEV; "
+            f"{v('VsixTwoZenLiveEnergyX')}\u00d7 Zen 2 / {v('VsixTwoMacLiveEnergyX')}\u00d7 M3 energy vs. v6.1.0 live); "
+            if hero["LiveLm"]["variant"] == "v62-live" else "")
+         + f"v6.0\u2192v6.2 commit-only final runs at {v('VsixTwoZenFinJ')} J / {v('VsixTwoZenFinSpeed')}\u00d7 R14 Zen 2 and 0.559\u00d7 [v6.0] M3 energy.")
     )
     headline = (f"Isosyll {ver} vs. all 12 timed public CPU speech recognizers on one pinned Zen 2 core: "
                 f"the always-on live stream (160 ms, 60 MB INT8) runs at {speed_text(live['speed'])}\u00d7 and "
@@ -297,7 +311,7 @@ def _hero_layout(chosen: dict[str, dict], rec: Records, all_rows: list[dict] | N
     points = {label: derived(row) for label, row in chosen.items()}
     energy = hero_energy(chosen)
     live_ratio = chosen["LiveLm"]["paired_vs_anchor"]["speed"]
-    is_v6 = chosen["Final"]["variant"] == "v60-final"
+    is_v6 = chosen["Final"]["variant"] in ("v60-final", "v62-final")
     # log energy on x, zoomed dev-clean WER on y; colour is throughput (green = faster).
     macros = {"Xmin": "0.25", "Xmax": "12", "Xticks": "0.3,0.5,1,2,3,5,10",
               "Ymax": "8", "Yticks": "0,2,4,6,8", "Ratio": fmt(live_ratio, 1),
@@ -401,7 +415,7 @@ def add_money(rows: list[dict], out: dict[str, str], rec: Records, comparison: t
     spec = tuple((p["id"], p["plain"], p["role"] == "ours", *to_pt(p["speed"], p["wer"]), MARK_R[p["role"]]) for p in pts)
     quiet_full = {p["id"]: p for p in pts if p["frontier"] and p["row"]["timing_panel"] == "full"}
     zipformer = quiet_full.get("r0-int8-r6-zen2-t1")
-    live = quiet_full.get("v41-live-lm-zen2-t1")
+    live = quiet_full.get("v62-live-zen2-t1") or quiet_full.get("v41-live-lm-zen2-t1")
     speed_gap, reserved = "", ()
     if zipformer and live and live["speed"] > zipformer["speed"]:
         left = to_pt(zipformer["speed"], 0)[0]
@@ -454,7 +468,7 @@ def add_money(rows: list[dict], out: dict[str, str], rec: Records, comparison: t
         grey = f"; grey = not metered: {', '.join(unmetered)}" if unmetered else ""
         metered = hero_energy(hero)
         one_campaign = bool(metered) and all(hero[k].get("energy_idle_subtracted_n_clean") for k in metered)
-        r8 = [k for k in metered if hero[k].get("energy_protocol") in ("R8", "R9", "R12")]
+        r8 = [k for k in metered if hero[k].get("energy_protocol") in ("R8", "R9", "R12", "R14")]
         if one_campaign and not r8:  # every colour is an R7 value: say where the energy comes from and how it relates to the R6 callout
             pct = fmt(100.0 * metered["LiveLm"] / metered["Zip"], 0)
             energy = ("; energy is all from the R7 matched campaign on the \\RsevenClips-clip subset (AMD core-energy registers, "

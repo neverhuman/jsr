@@ -9,12 +9,12 @@ The confidence gate was locked by owner choice and sits at its +\FinGateBudgetPc
 Both passes were selected on DEV S and checked once on C; gate margin and reranker were fitted on training audio.
 
 \para{Utterance-segmented final mode and memory.} \ultra{} live streams continuously without an endpoint
-detector. \ultra{} final needs utterance endpoints (capped at 40\,s) and raises peak RSS to \ColdHeadRss\,MB for the
-5-gram LM pack (\LmPackMb\,MB on disk). In v6.0.0, commit-only final runs in file mode only; streaming keeps the v4.1.0
+detector. \ultra{} final needs utterance endpoints (capped at 40\,s) and loads the
+5-gram LM pack (\LmPackMb\,MB on disk; \ColdHeadRss\,MB peak RSS). In v6.0.0, commit-only final runs in file mode only; streaming keeps the v4.1.0
 commit pass (median post-endpoint delay \RelCommitDelayPfifty\,ms, earlier checkpoint of identical cost).
 
 \para{Live accuracy and next lever.} Endpoint-free live streaming trades accuracy for speed and
-low power: on unselected DEV C its WER is \LookLiveCZipDelta\pp vs.\ Zipformer INT8 (n.s.) and peak RSS is \ColdLiveRss\,MB.
+low power: v6.2's rerank reaches \VsixTwoCZipDelta\pp vs.\ Zipformer INT8 on unselected DEV C but raises peak RSS to \ColdLiveRss\,MB.
 Most live repair positions (\VfDiagInteriorPct\%) are common interior words on hard audio; further gains at this compute budget
 need fresh acoustic diversity and stronger non-Zipformer supervision.
 

@@ -23,13 +23,13 @@ host timers and CI paused; CI stayed active during R7, below). Rows measured ear
 \para{Energy.} On H1, CPU energy is read from the service core's RAPL energy register during the
 run, the core idle floor is subtracted, and the result is divided by decoded audio seconds (core domain
 only, not wall power); peak RSS is that of the recogniser process tree ($10^6$ bytes). The paired
-\ultra{}/Zipformer INT8 ratio comes from the interleaved R8 (live) and R9 (v4.2.0 final) full-panel blocks, which
+\ultra{}/Zipformer INT8 ratio comes from the interleaved R14 full-panel blocks (v6.2 live and commit-only final), which
 Table~\ref{tab:versus} also reports; in Figure~1 and Table~\ref{tab:measured} the comparators come from R7 and \ultra{}
-from R8 and R9.
+from R14.
 
 \para{R7--R12 energy campaigns.} R7 measured all \RsevenArms{} systems on one pinned core on a
 \RsevenClips-clip subset in \RsevenBlocks{} counterbalanced blocks (\RsevenCleanMin--\RsevenCleanMax{} core-clean blocks per arm; full-panel anchors reproduce R6 within \RsevenAnchorLivePct\% and \RsevenAnchorZipPct\%).
-R8 (live) and R9 (v4.2.0 final + gate-off control) repeat this protocol on the full panel beside the same R6 anchors.
+R8 (live) and R9 (v4.2.0 final + gate-off control) repeat this protocol on the full panel beside the same R6 anchors; R14 (v6.2 live and final) admits anchors on 8-block medians (\VsixTwoAnchorLiveMedPct\%; block~1 \VsixTwoAnchorLiveBlockOnePct\%).
 For v6.0.0, Apple \mbox{M3 Ultra} uses \texttt{proc\_pid\_rusage} OS process-energy estimates (\VsixMacFinBlocks{} final / \VsixMacLiveBlocks{} live blocks, never mixed with core-MSR) alongside paired Zen~2 blocks; quiet-host R12 core-MSR on an isolated Zen~2 CCX is pending host contention clearance, so Figure~1 retains R8/R9 Zen~2 coordinates until R12 anchors clear tolerance.
 
 \para{Test-set disclosure and INT8 gate.} All accuracy numbers are LibriSpeech DEV only. Following our

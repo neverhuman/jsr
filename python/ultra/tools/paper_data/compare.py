@@ -39,8 +39,9 @@ def _rel(h_speed: float, f_speed: float, name: str, ratio: float | None = None) 
 FULL_DEV = {"rc2-live-lm": "CandLiveLmFullWer", "rc2-live-greedy": "CandLiveGreedyFullWer", "rc2-final": "CandFinalFullWer",
             "v41-live-lm": "LookLiveFullWer", "v41-final": "LookFinalFullWer",  # v4.1.0: look41.py
             "v42-final": "FinFullWer",  # v4.2.0 final: look42.py
-            "v60-live": "LookLiveFullWer", "v60-final": "FinFullWer"}  # v6.0.0: unchanged signed v4.2.0 weights (730/730 identical)
-CURRENT = ("rc2", "v41", "v42", "v60")  # releases whose commit delay and capacity were measured on an earlier release
+            "v60-live": "LookLiveFullWer", "v60-final": "FinFullWer",
+            "v62-live": "VsixTwoFullLiveWer", "v62-final": "FinFullWer"}  # v6.2.0: R14; final text 730/730 = v4.2.0  # v6.0.0: unchanged signed v4.2.0 weights (730/730 identical)
+CURRENT = ("rc2", "v41", "v42", "v60", "v62")  # releases whose commit delay and capacity were measured on an earlier release
 
 
 def add_comparison(rows: list[dict], headline: dict, rec: Records, extras: dict | None = None) -> None:
@@ -243,8 +244,11 @@ def add_comparison(rows: list[dict], headline: dict, rec: Records, extras: dict 
             f"{fmt(100.0 * (live_pair.get('rss') or lv['rss_mb'] / light['_d']['rss_mb']), 0)}\\% of matched streaming "
             f"{_name(light)} ({fmt(light['_d']['rss_mb'], 0)}\\,MB) and "
             f"{fmt(heavy['_d']['rss_mb'] / lv['rss_mb'], 1)}$\\times$ less than {_name(heavy)} "
-            f"({fmt(heavy['_d']['rss_mb'], 0)}\\,MB, timed separately); loading the larger 5-gram LM for the commit pass raises peak RSS to "
-            f"{fmt(h['rss_mb'], 0)}\\,MB.", "memory")
+            f"({fmt(heavy['_d']['rss_mb'], 0)}\\,MB, timed separately); "
+            + (f"loading the larger 5-gram LM for the commit pass raises peak RSS to {fmt(h['rss_mb'], 0)}\\,MB."
+               if h["rss_mb"] > lv["rss_mb"] else
+               f"the final pass peaks at {fmt(h['rss_mb'], 0)}\\,MB."),
+            "memory")
         say("ColdIntroLiveItem", f"160\\,ms {decode} with no endpoint detector required, using "
             f"{fmt(100.0 * lv['cpu'], 1)}\\% of one quiet Zen~2 core ({speed_text(lv['speed'])}$\\times$ real time, "
             f"{fmt(lv['rss_mb'], 0)}\\,MB peak RAM{w_lv})---"

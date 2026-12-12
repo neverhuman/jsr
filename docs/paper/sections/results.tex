@@ -7,9 +7,9 @@ open-weights CPU comparator. \ColdHostSentence{} \ColdSubsetSentence{}
 
 \para{Speed and power.} On one quiet Zen~2 core, \ultra{} live decodes cold at \ColdLiveSpeed$\times$
 real time (\ColdLiveRss\,MB peak memory) at \ColdLiveWer\% pooled panel WER; \ultra{} final runs at
-\ColdHeadSpeed$\times$. \ColdMemorySentence{} In the paired R8 full-panel blocks, live is
+\ColdHeadSpeed$\times$. \ColdMemorySentence{} In the paired R14 full-panel blocks, v6.2 live is
 \ColdLiveWatts\,J per audio-second, \VsEnergyPctOne\% of the Zipformer INT8 anchor timed in the same blocks (R6 row:
-\ColdZipRsixWatts\,J); in the paired R9 blocks (same protocol and anchors), the v4.2.0 final pass is \ColdHeadWatts\,J. The R7 matched campaign, which idle-subtracts every plotted comparator,
+\ColdZipRsixWatts\,J); in the same R14 blocks, the commit-only final pass is \ColdHeadWatts\,J (v4.2.0 two-pass, R9: \VFourTwoRnineJ\,J). The R7 matched campaign, which idle-subtracts every plotted comparator,
 puts Zipformer INT8 at \RsevenZipEnergy\,J on its \RsevenClips-clip subset. At utterance
 endpoints the commit pass runs at \ColdFinalCorePct\% of one core (\ColdFinalVsZipSpeed).
 
@@ -24,12 +24,12 @@ achieve lower WER at much higher CPU cost and, where metered, higher energy; the
 
 Zipformer INT8 is the strongest public streaming comparator near our cost point and the teacher of our
 pseudo-labels, so we compare against it directly on the same utterances and core (\cref{tab:versus}),
-timed in the same three interleaved blocks on quiet H1 (R8 for live, R9 for the v4.2.0 final pass); speed, energy and memory ratios are medians of
+timed in the same interleaved blocks on quiet H1 (R14, v6.2 live and final); speed, energy and memory ratios are medians of
 within-block ratios, and WER differences are paired with speaker-cluster bootstrap. Because the
 730-utterance panel overlaps the selection half of DEV, we also report the unselected confirmation half
-(C, \LookCUtts{} utterances), decoded once for each frozen release: there, \ultra{} live is \LookLiveCZipDelta\pp from
-Zipformer (bounds \LookLiveCZipLo{} to \LookLiveCZipHi), not a significant difference. \ultra{} live uses \VsCpuPctOne\% of Zipformer's CPU time
-(\VsSpeedXOne$\times$ throughput), \VsEnergyPctOne\% of its active core energy (paired R8 blocks), and \VsRssPctOne\% of its
+(C, \LookCUtts{} utterances), decoded once for each frozen release: there, \ultra{} v6.2 live is \VsixTwoCZipDelta\pp from
+Zipformer (bounds \VsixTwoCZipLo{} to \VsixTwoCZipHi). \ultra{} live uses \VsCpuPctOne\% of Zipformer's CPU time
+(\VsSpeedXOne$\times$ throughput), \VsEnergyPctOne\% of its active core energy (paired R14 blocks), and \VsRssPctOne\% of its
 memory with half the chunk (\VsChunkOne\,ms vs.\ \VsZipChunk\,ms); its panel WER is \VsVerdictOne{}
 Zipformer's (\VsDeltaOne\pp, bounds \VsLoOne{} to \VsHiOne\pp). \ultra{} final is \VsVerdictTwo{}
 Zipformer's (\VsDeltaTwo\pp, bounds \VsLoTwo{} to \VsHiTwo\pp; lower on C at \FinCZipDelta\pp, bounds \FinCZipLo{} to \FinCZipHi) at
@@ -49,8 +49,8 @@ Against v4.1.0 final, v4.2.0 is \FinPanelPrevDelta\pp{} panel (\FinPanelPrevLo{}
 \toprule
 Release / platform & Full DEV (L / F) & Measured efficiency highlight & Memory / notes \\
 \midrule
-v4.1.0 (live LM, Zen~2 R8) & \LookLiveFullWer\% / \LookFinalFullWer\% & \ColdLiveSpeed$\times$ live, \ColdLiveWatts\,J/audio-s (\VsEnergyPctOne\% of Zipformer) & \ColdLiveRss\,MB live \\
-v4.2.0 (final pass, Zen~2 R9) & \LookLiveFullWer\% / \FinFullWer\% & \ColdHeadSpeed$\times$ final, \ColdHeadWatts\,J/audio-s (\FinFullClean\% full-DEV clean) & \ColdHeadRss\,MB final \\
+v4.1.0 (live LM, Zen~2 R8) & \LookLiveFullWer\% / \LookFinalFullWer\% & \VsixTwoNoRerankSpeed$\times$ live, \VsixTwoNoRerankJ\,J/audio-s & \VsixTwoNoRerankRss\,MB live \\
+v4.2.0 (final pass, Zen~2 R9) & \LookLiveFullWer\% / \FinFullWer\% & \VFourTwoRnineSpeed$\times$ final, \VFourTwoRnineJ\,J/audio-s (\FinFullClean\% full-DEV clean) & \VFourTwoRnineRss\,MB final \\
 v5.0.0 (TUI + sleep, M4 Max) & \LookLiveFullWer\% / \FinFullWer\% & \VerFiveSleepSilencePct\% silence, \VerFiveSleepSparsePct\% sparse speech (30 paired runs) & \VerFiveWakeMs\,ms p95 wake \\
 v6.0.0 (M3 Ultra / Zen~2) & \LookLiveFullWer\% / \FinFullWer\% & \textbf{\VsixMacFinEnergyX$\times$} M3 J (\VsixMacFinBlocks\,blk), \textbf{\VsixZenFinCpuX$\times$} Zen~2 CPU (\VsixZenFinBlocks\,blk); live parity & \VsixMacFinRssMb{} vs.\ \VsixMacFinBaseRssMb\,MB \\
 v6.1.0 (M3 Ultra + \texttt{--vocab}) & \LookLiveFullWer\% / \FinFullWer\% & \textbf{\VsixOneMacLiveEnergyX$\times$} live / \textbf{\VsixOneMacFinEnergyX$\times$} final vs.\ v6.0 (\VsixOneMacLiveBlocks\,blk) & \texttt{--vocab} \VsixOneVocabDelta\pp{} VoxPopuli \\
@@ -61,8 +61,8 @@ v6.1.0 (M3 Ultra + \texttt{--vocab}) & \LookLiveFullWer\% / \FinFullWer\% & \tex
 \end{table*}
 
 On full LibriSpeech DEV (\RelFullUtts{} utterances, which contains the selection half and is therefore
-descriptive), \ultra{} live reaches \LookLiveFullClean\% dev-clean, \LookLiveFullOther\% dev-other
-and \LookLiveFullWer\% pooled WER; \ultra{} final reaches \FinFullClean\% dev-clean, \FinFullOther\% dev-other and
+descriptive), \ultra{} v6.2 live reaches \VsixTwoFullLiveClean\% dev-clean, \VsixTwoFullLiveOther\% dev-other
+and \VsixTwoFullLiveWer\% pooled WER; \ultra{} final reaches \FinFullClean\% dev-clean, \FinFullOther\% dev-other and
 \FinFullWer\% pooled (v4.1.0 final: \LookFinalFullWer\%).
 
 \input{data/table_versus.tex}
