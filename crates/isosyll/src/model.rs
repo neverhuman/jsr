@@ -76,6 +76,19 @@ impl ModelDir {
     pub fn content_lexicon(&self) -> PathBuf {
         self.root.join("final").join("content-lexicon.json")
     }
+    /// v6.2.0: live-TRAIN weights of the end-of-utterance content reranker (research H313). Present in
+    /// the bundle = live mode reranks by default; older bundles lack it and keep the beam top-1.
+    pub fn live_content_fit(&self) -> PathBuf {
+        self.root.join("lm").join("live-content-fit.json")
+    }
+    /// Files the live reranker reads besides its fit.
+    pub fn live_rerank_files(&self) -> Vec<PathBuf> {
+        vec![
+            self.final_lm(),
+            self.final_rescorer(),
+            self.content_lexicon(),
+        ]
+    }
     /// Every file `--mode final` reads besides the live bundle.
     pub fn final_files(&self) -> Vec<PathBuf> {
         vec![

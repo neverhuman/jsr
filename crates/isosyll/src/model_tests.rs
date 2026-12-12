@@ -115,3 +115,22 @@ fn final_pass_files_live_beside_the_live_bundle() {
     );
     assert!(INSTALL_HINT.contains("final/arch.json") && INSTALL_HINT.contains("t2.utfr"));
 }
+
+#[test]
+fn live_rerank_paths_are_inside_the_bundle() {
+    let m = ModelDir {
+        root: PathBuf::from("/m"),
+    };
+    assert_eq!(
+        m.live_content_fit(),
+        PathBuf::from("/m/lm/live-content-fit.json")
+    );
+    assert_eq!(
+        m.live_rerank_files(),
+        vec![
+            PathBuf::from("/m/lm/final.ulm"),
+            PathBuf::from("/m/lm/t2.utfr"),
+            PathBuf::from("/m/final/content-lexicon.json"),
+        ]
+    );
+}

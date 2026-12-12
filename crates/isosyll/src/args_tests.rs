@@ -372,3 +372,35 @@ fn transcribe_blank_penalty_is_opt_in_and_validated() {
     assert!(p("transcribe --blank-penalty inf a.wav").is_err());
     assert!(p("transcribe --blank-penalty a.wav").is_err());
 }
+
+#[test]
+fn transcribe_live_rerank_is_opt_in_and_live_only() {
+    let Ok(Command::Transcribe(def)) = p("transcribe --mode live a.wav") else {
+        panic!("default")
+    };
+    assert_eq!(
+        def.live_rerank, None,
+        "absent flag keeps the shipped live path"
+    );
+    let Ok(Command::Transcribe(on)) = p("transcribe --mode live --live-rerank fit.json a.wav")
+    else {
+        panic!("live rerank on")
+    };
+    assert_eq!(on.live_rerank, Some(PathBuf::from("fit.json")));
+    assert!(p("transcribe --mode final --live-rerank fit.json a.wav").is_err());
+    assert!(p("transcribe --mode live --live-rerank fit.json --session-bias a.wav").is_err());
+    assert!(p("transcribe --mode live --live-rerank").is_err());
+}
+
+#[test]
+fn transcribe_no_live_rerank_parses_and_excludes_an_explicit_fit() {
+    let Ok(Command::Transcribe(off)) = p("transcribe --mode live --no-live-rerank a.wav") else {
+        panic!("no-live-rerank")
+    };
+    assert!(off.no_live_rerank);
+    let Ok(Command::Transcribe(def)) = p("transcribe --mode live a.wav") else {
+        panic!("default")
+    };
+    assert!(!def.no_live_rerank, "absent flag leaves the bundle default");
+    assert!(p("transcribe --mode live --no-live-rerank --live-rerank f.json a.wav").is_err());
+}

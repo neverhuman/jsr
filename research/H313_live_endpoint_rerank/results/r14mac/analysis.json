@@ -1,0 +1,213 @@
+{
+  "campaign": "r14mac_v620",
+  "host": "xbabe4 (Apple M3 Ultra, aarch64-apple-darwin)",
+  "baseline_bin": "isosyll-v6.1.0-aarch64-macos (7b1bbc36, sha256 0db5f7b2aaf5ece643a3c56b4503fe936660c03140edd42ec48b045a3dc5aed7)",
+  "candidate_bin": "release/v620-live-rerank @ f70694bb (sha256 54475a90c6073e96856d5ab723382965f9abb4fe3fb998d4590a6317576928c2)",
+  "baseline_manifest_sha256": "23853096d190dbce784440c7b67a6b0b3fac0d5e87c9594daf7d8195de2156ee",
+  "candidate_manifest_sha256": "4998708bdf28d8d11189a1607d52878339114f9cc307f7cc40d3569c935322b4",
+  "live_fit_sha256": "5a36e403c31e624aa508ec0eeb7435f24e0b95148f0105c491ea09f5dabf2f71",
+  "panel_utts": 730,
+  "live": {
+    "n_blocks": 8,
+    "energy_ratio_median": 1.0773065844875993,
+    "energy_ratio_min": 1.0747142624845507,
+    "energy_ratio_max": 1.078570866385147,
+    "blocks_gt_1_20": 0,
+    "blocks_gt_1_03": 8,
+    "cpu_ratio_median": 1.0975455662208458,
+    "wall_ratio_median": 1.096291655977419,
+    "base_mJ_median": 69.00798323253255,
+    "cand_mJ_median": 74.32518673554901,
+    "base_rss_MB_median": 370.9,
+    "cand_rss_MB_median": 831.6,
+    "blocks": [
+      {
+        "block": 1,
+        "base_mJ": 69.06230173463062,
+        "cand_mJ": 74.48858661647299,
+        "energy_ratio": 1.078570866385147,
+        "cpu_ratio": 1.0979263788584974,
+        "wall_ratio": 1.0902311906989175,
+        "base_rss_MB": 369.9,
+        "cand_rss_MB": 831.6
+      },
+      {
+        "block": 2,
+        "base_mJ": 68.94382861646018,
+        "cand_mJ": 74.28748254264,
+        "energy_ratio": 1.0775073568354752,
+        "cpu_ratio": 1.095596546833136,
+        "wall_ratio": 1.0955225884406257,
+        "base_rss_MB": 370.9,
+        "cand_rss_MB": 831.7
+      },
+      {
+        "block": 3,
+        "base_mJ": 68.97686831542073,
+        "cand_mJ": 74.32960110800144,
+        "energy_ratio": 1.0776018529589293,
+        "cpu_ratio": 1.101563933582083,
+        "wall_ratio": 1.1014602181563227,
+        "base_rss_MB": 371.2,
+        "cand_rss_MB": 831.7
+      },
+      {
+        "block": 4,
+        "base_mJ": 68.9572881887136,
+        "cand_mJ": 74.32077236309658,
+        "energy_ratio": 1.0777798013127324,
+        "cpu_ratio": 1.0989113565712623,
+        "wall_ratio": 1.0987679283942628,
+        "base_rss_MB": 371.0,
+        "cand_rss_MB": 831.5
+      },
+      {
+        "block": 5,
+        "base_mJ": 69.03032214166112,
+        "cand_mJ": 74.35225922111663,
+        "energy_ratio": 1.0770956431078802,
+        "cpu_ratio": 1.092910519772675,
+        "wall_ratio": 1.0928854814497104,
+        "base_rss_MB": 370.9,
+        "cand_rss_MB": 831.6
+      },
+      {
+        "block": 6,
+        "base_mJ": 69.07176199757872,
+        "cand_mJ": 74.39759630232372,
+        "energy_ratio": 1.0771058121397235,
+        "cpu_ratio": 1.097164753583194,
+        "wall_ratio": 1.097060723514212,
+        "base_rss_MB": 370.9,
+        "cand_rss_MB": 831.6
+      },
+      {
+        "block": 7,
+        "base_mJ": 68.985644323404,
+        "cand_mJ": 74.16209197787092,
+        "energy_ratio": 1.0750365921089289,
+        "cpu_ratio": 1.0990124272036608,
+        "wall_ratio": 1.0989931079043722,
+        "base_rss_MB": 370.9,
+        "cand_rss_MB": 831.5
+      },
+      {
+        "block": 8,
+        "base_mJ": 69.13036957989796,
+        "cand_mJ": 74.29539415834445,
+        "energy_ratio": 1.0747142624845507,
+        "cpu_ratio": 1.0887027338448638,
+        "wall_ratio": 1.0886741699342908,
+        "base_rss_MB": 371.0,
+        "cand_rss_MB": 831.6
+      }
+    ]
+  },
+  "final": {
+    "n_blocks": 8,
+    "energy_ratio_median": 0.9967603349559215,
+    "energy_ratio_min": 0.9935432634526726,
+    "energy_ratio_max": 0.9987663858964961,
+    "blocks_gt_1_20": 0,
+    "blocks_gt_1_03": 0,
+    "cpu_ratio_median": 1.001461637168235,
+    "wall_ratio_median": 1.0014952793606198,
+    "base_mJ_median": 84.57930833676329,
+    "cand_mJ_median": 84.30718517921633,
+    "base_rss_MB_median": 446.7,
+    "cand_rss_MB_median": 446.6,
+    "blocks": [
+      {
+        "block": 1,
+        "base_mJ": 84.52322772716762,
+        "cand_mJ": 84.41895868136972,
+        "energy_ratio": 0.9987663858964961,
+        "cpu_ratio": 1.0055778687371664,
+        "wall_ratio": 1.0055276636746286,
+        "base_rss_MB": 446.7,
+        "cand_rss_MB": 446.3
+      },
+      {
+        "block": 2,
+        "base_mJ": 84.65166969608282,
+        "cand_mJ": 84.37137905836443,
+        "energy_ratio": 0.9966888941621034,
+        "cpu_ratio": 1.0012156016887779,
+        "wall_ratio": 1.0012054783419102,
+        "base_rss_MB": 446.7,
+        "cand_rss_MB": 446.6
+      },
+      {
+        "block": 3,
+        "base_mJ": 84.70333333300853,
+        "cand_mJ": 84.21975066312285,
+        "energy_ratio": 0.994290866122299,
+        "cpu_ratio": 0.9989406518108133,
+        "wall_ratio": 0.9989661149234217,
+        "base_rss_MB": 446.8,
+        "cand_rss_MB": 446.5
+      },
+      {
+        "block": 4,
+        "base_mJ": 84.48710703717501,
+        "cand_mJ": 84.33542432351071,
+        "energy_ratio": 0.9982046643685224,
+        "cpu_ratio": 1.0025843611796401,
+        "wall_ratio": 1.002587177744184,
+        "base_rss_MB": 446.7,
+        "cand_rss_MB": 446.6
+      },
+      {
+        "block": 5,
+        "base_mJ": 84.59000353563324,
+        "cand_mJ": 84.32200343510203,
+        "energy_ratio": 0.9968317757497396,
+        "cpu_ratio": 1.001224441622073,
+        "wall_ratio": 1.0011144544745347,
+        "base_rss_MB": 446.7,
+        "cand_rss_MB": 446.3
+      },
+      {
+        "block": 6,
+        "base_mJ": 84.57596502654172,
+        "cand_mJ": 84.02988030212937,
+        "energy_ratio": 0.9935432634526726,
+        "cpu_ratio": 0.9990069394869948,
+        "wall_ratio": 0.9989449550591434,
+        "base_rss_MB": 446.7,
+        "cand_rss_MB": 446.6
+      },
+      {
+        "block": 7,
+        "base_mJ": 84.41075241515868,
+        "cand_mJ": 84.24332142388481,
+        "energy_ratio": 0.9980164731804498,
+        "cpu_ratio": 1.0016988327143967,
+        "wall_ratio": 1.0017850803793296,
+        "base_rss_MB": 446.6,
+        "cand_rss_MB": 446.6
+      },
+      {
+        "block": 8,
+        "base_mJ": 84.58265164698486,
+        "cand_mJ": 84.29236692333065,
+        "energy_ratio": 0.9965680347210473,
+        "cpu_ratio": 1.0023686464218835,
+        "wall_ratio": 1.0023328228170356,
+        "base_rss_MB": 446.7,
+        "cand_rss_MB": 446.6
+      }
+    ]
+  },
+  "parity": {
+    "final_v620_vs_v610_identical": "730/730",
+    "final_v620_vs_v610_diffs": 0,
+    "live_changed_utts": 148,
+    "intra_8block_max_diffs": {
+      "v610-live": 0,
+      "v620-live": 0,
+      "v610-final": 0,
+      "v620-final": 0
+    }
+  }
+}
