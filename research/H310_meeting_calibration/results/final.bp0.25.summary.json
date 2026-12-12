@@ -1,0 +1,33 @@
+{
+  "domains": {
+    "ami_train": {
+      "D": 489,
+      "I": 94,
+      "S": 587,
+      "speakers": 10,
+      "utterances": 300,
+      "wer_pct": 44.436,
+      "words": 2633
+    },
+    "ls_train_other": {
+      "D": 8,
+      "I": 9,
+      "S": 38,
+      "speakers": 15,
+      "utterances": 300,
+      "wer_pct": 0.5653,
+      "words": 9730
+    },
+    "voxpopuli_train": {
+      "D": 254,
+      "I": 239,
+      "S": 737,
+      "speakers": 19,
+      "utterances": 310,
+      "wer_pct": 19.0579,
+      "words": 6454
+    }
+  },
+  "mode": "final",
+  "model_dir": "/mnt/xbabe3-external/jsr/release-dl/v600-install/share/isosyll/model"
+}

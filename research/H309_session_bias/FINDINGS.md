@@ -90,3 +90,9 @@ S-half examples: FOUR → FOR, ANY → AND THE, MADE → ME.
 - `results/<set>.<mode>.<arm>.meta.json`: session counts.
 - `tools/run_all.sh`, `tools/score_all.sh`: the exact drivers.
 - Hyps are not committed. They are in `/mnt/xbabe3-external/jsr/realworld_dev/hyps/h309/`.
+
+## Addendum (2026-12-12, after H310)
+
+H310 tested the "memory-free control" proposed in Next (1): a TRAIN-tuned `--blank-penalty` grid. It found **no** AMI gain. Extra emissions there turn deletions into substitutions. So "AMI simply wants fewer deletions" is ruled out, and the session memory is what supplies the correct words.
+
+The descriptive deletion/insertion shift above is still accurate. Its suggested reading ("much of the AMI gain may come from emitting more words in general") is withdrawn. See [`../H310_meeting_calibration/FINDINGS.md`](../H310_meeting_calibration/FINDINGS.md).

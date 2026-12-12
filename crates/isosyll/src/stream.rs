@@ -7,7 +7,9 @@ use ultra_engine::commit::{
 };
 use ultra_engine::{Engine, WordConfidence, Workspace};
 
-use crate::decode::{commit_lm, e2s, live_engine, load_model, stream_commit_config};
+use crate::decode::{
+    commit_lm, e2s, live_engine, load_model, stream_commit_config, LIVE_BLANK_PENALTY, TOKEN_BONUS,
+};
 use crate::model::ModelDir;
 
 /// Encoder frame hop (`ultra_stream::ort_r1::R1_SAMPLES_PER_ENC_FRAME`).
@@ -71,8 +73,8 @@ impl Segmenter {
     pub fn new(dir: &ModelDir, threads: usize, rms_norm: bool) -> Result<Self, String> {
         let model = load_model(dir, false)?;
         let cfg = stream_commit_config(rms_norm);
-        let live = live_engine(&model, &dir.live_lm(), threads, false)?;
-        let lm = commit_lm(&dir.final_lm())?;
+        let live = live_engine(&model, &dir.live_lm(), threads, false, LIVE_BLANK_PENALTY)?;
+        let lm = commit_lm(&dir.final_lm(), TOKEN_BONUS)?;
         let sess = CommitPassSession::with_stream_id(live, cfg, "isosyll", "isosyll-v4")
             .and_then(|s| s.with_commit_lm(Some(lm)))
             .map_err(e2s)?;

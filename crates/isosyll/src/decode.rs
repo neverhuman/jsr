@@ -52,14 +52,14 @@ const MAX_SYM_PER_FRAME: usize = 1;
 const TAIL_PAD_MS: usize = 320;
 const LM_SCALE: f32 = 0.80;
 const LODR_SCALE: f32 = 0.60;
-const TOKEN_BONUS: f32 = 0.0;
+pub(crate) const TOKEN_BONUS: f32 = 0.0;
 // Live release flags.
 const LIVE_CHUNK: usize = 4;
 // v4.1.0: beam 12 with a 4.0 log-prob margin, blank penalty 0.24 and the compact M5 live LM
 // (research H252: H247 step 450, DEV S-half).
 const LIVE_BEAM: usize = 12;
 const LIVE_BEAM_MARGIN: f32 = 4.0;
-const LIVE_BLANK_PENALTY: f32 = 0.24;
+pub(crate) const LIVE_BLANK_PENALTY: f32 = 0.24;
 const LIVE_LM_WEIGHT: f32 = 0.70;
 const LIVE_LODR_WEIGHT: f32 = 0.50;
 
@@ -143,12 +143,13 @@ pub(crate) fn live_engine(
     lm_path: &Path,
     threads: usize,
     live_only: bool,
+    blank_penalty: f32,
 ) -> Result<Engine, String> {
     let lm = Arc::new(NgramLm::load(lm_path).map_err(|e| format!("{}: {e}", lm_path.display()))?);
     let cfg = LmConfig {
         lm_weight: LIVE_LM_WEIGHT,
         lodr_weight: LIVE_LODR_WEIGHT,
-        blank_penalty: LIVE_BLANK_PENALTY,
+        blank_penalty,
     };
     Engine::new(Arc::clone(model), Isa::detect(), Precision::Int8)
         .map_err(e2s)?
@@ -175,9 +176,18 @@ pub struct LiveDecoder {
 
 impl LiveDecoder {
     pub fn new(dir: &ModelDir, threads: usize) -> Result<Self, String> {
+        Self::with_blank_penalty(dir, threads, LIVE_BLANK_PENALTY)
+    }
+
+    /// [`Self::new`] with the live beam's per-frame blank penalty overridden (`--blank-penalty`).
+    pub fn with_blank_penalty(
+        dir: &ModelDir,
+        threads: usize,
+        blank_penalty: f32,
+    ) -> Result<Self, String> {
         let model = load_model(dir, true)?;
         Ok(Self {
-            engine: live_engine(&model, &dir.live_lm(), threads, true)?,
+            engine: live_engine(&model, &dir.live_lm(), threads, true, blank_penalty)?,
             ws: Workspace::default(),
         })
     }
@@ -243,13 +253,13 @@ pub(crate) fn stream_commit_config(rms_norm: bool) -> CommitConfig {
     }
 }
 
-pub(crate) fn commit_lm(path: &Path) -> Result<CommitLmConfig, String> {
+pub(crate) fn commit_lm(path: &Path, token_bonus: f32) -> Result<CommitLmConfig, String> {
     CommitLmConfig::from_file(
         path,
         COMMIT_BEAM,
         LM_SCALE,
         LODR_SCALE,
-        TOKEN_BONUS,
+        token_bonus,
         MAX_SYM_PER_FRAME,
     )
     .map_err(|e| format!("{}: {e}", path.display()))
@@ -288,11 +298,21 @@ pub struct FinalDecoder {
 
 impl FinalDecoder {
     pub fn new(dir: &ModelDir, threads: usize, rms_norm: bool) -> Result<Self, String> {
+        Self::with_blank_penalty(dir, threads, rms_norm, TOKEN_BONUS)
+    }
+
+    /// [`Self::new`] with the commit pass's per-frame blank penalty overridden (`--blank-penalty`).
+    pub fn with_blank_penalty(
+        dir: &ModelDir,
+        threads: usize,
+        rms_norm: bool,
+        blank_penalty: f32,
+    ) -> Result<Self, String> {
         let model = load_bundle(&dir.final_acoustic(), false, true)?;
         let eng = Engine::new(model, Isa::detect(), Precision::Int8)
             .map_err(e2s)?
             .with_gemm_threads(threads);
-        let lm = commit_lm(&dir.final_lm())?;
+        let lm = commit_lm(&dir.final_lm(), blank_penalty)?;
         let tf = commit_rescorer(dir)?;
         let sess = CommitPassSession::new(eng, commit_config(rms_norm))
             .and_then(|s| s.with_commit_lm(Some(lm)))
