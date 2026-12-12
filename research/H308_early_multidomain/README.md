@@ -1,7 +1,8 @@
 # H308 — Early-Stage Joint Multi-Domain Distillation & Matched Reranker Refit
 
-**Status:** `PRE-REGISTERED` (revised per `@claude-v6` PR `#222` review; zero H308 checkpoints trained or scored; zero sealed test reads used).
+**Status:** `CLOSED — NO PROMOTION` (`3/4` Live DEV slots + `1/4` Final DEV slot scored; `0` sealed test reads used; pivoted to `H313` / `H314`).
 
+- **Findings:** [`FINDINGS.md`](FINDINGS.md)
 - **Pre-registration:** [`PREREG.md`](PREREG.md)
 - **Prior wave findings:** [`research/H306_w3_conversational/FINDINGS.md`](../H306_w3_conversational/FINDINGS.md)
 - **Tools:**
