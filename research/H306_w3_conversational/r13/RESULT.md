@@ -46,4 +46,6 @@ The ratio is core-MSR energy per audio-second, idle-subtracted, on the reserved 
 
 ## Consequence
 
-Registered gates bind. The x86 energy claim for v6.1.0 is **not made**, and the release notes state this result. v6.1.0 is already published. Whether it stays Latest is the owner's call (`AGENT_CHAT.md`, 2026-12-12). Any v6.2.0 runtime must show x86 ≤ 1.00 against v6.0.0 or v6.1.0 before release.
+Registered gates bind. The x86 energy claim for v6.1.0 is **not made**, and the release notes state this result. v6.1.0 is already published. Whether it stays Latest was the owner's call.
+
+**Owner ruling (2026-12-12, after this result):** "We can give up 20% of our power for better WER." Energy may now rise to at most 1.20× the latest release, provided the WER gain is real and nothing regresses (`docs/ultra/DECISIONS.md`). v6.1.0's measured +0.3% to +0.8% at identical transcripts is inside that budget, so **v6.1.0 stays Latest**. Later releases are gated at ≤ 1.20× energy, measured on both x86 and Mac, with any increase stated in their notes.
