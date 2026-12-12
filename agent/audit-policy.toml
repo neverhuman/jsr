@@ -34,6 +34,8 @@ excluded_paths = ["tips/", ".agent/", ".claude/worktrees/",
   "research/H309_session_bias/tools/", "research/H310_meeting_calibration/tools/",
   "research/H311_session_bias_no_prefix/tools/",
   "research/H306_w3_conversational/r13/",
+  "research/H306_w3_conversational/r13/",
+  "research/H312_w4_live_energy/tools/",
   "research/H313_live_endpoint_rerank/tools/"]
 
 [smart_scan]
