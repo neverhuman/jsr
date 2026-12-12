@@ -30,7 +30,8 @@ excluded_paths = ["tips/", ".agent/", ".claude/worktrees/",
   "research/H286_final_reranker_current_acoustic/tools/", "research/H293_gated_big_lm/tools/",
   "research/H297_wide_gated_refit/tools/", "research/H302_rare_word_candidate_repair/tools/",
   "research/H303_v6_program/release_v60/tools/", "research/H304_realworld_w1/tools/",
-  "research/H306_w3_conversational/tools/", "research/H308_early_multidomain/tools/"]
+  "research/H306_w3_conversational/tools/", "research/H308_early_multidomain/tools/",
+  "research/H309_session_bias/tools/"]
 
 [smart_scan]
 # After a clean full scan, only scan git-status changed files by default.
