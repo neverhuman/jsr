@@ -1,0 +1,5 @@
+{"round": 0, "order": "AB", "B_cpu": 37.961, "S_cpu": 26.444, "ratio": 0.6966}
+{"round": 1, "order": "BA", "B_cpu": 23.064, "S_cpu": 24.204, "ratio": 1.0494}
+{"round": 2, "order": "AB", "B_cpu": 45.708, "S_cpu": 38.76, "ratio": 0.848}
+{"round": 3, "order": "BA", "B_cpu": 24.521, "S_cpu": 27.927, "ratio": 1.1389}
+{"mode": "live", "core": 122, "utterances": 96, "sessions": 4, "median_ratio": 0.9487, "ratios": [0.6966, 1.0494, 0.848, 1.1389]}
