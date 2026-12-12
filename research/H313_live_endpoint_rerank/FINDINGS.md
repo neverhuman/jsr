@@ -73,7 +73,7 @@ All runs are kept in `results/k4*.json`.
 | live | **1.0773×** | 1.0747–1.0786 | 1.0975× | 1.0963× | 370.9 → 831.6 MB | 148/730 changed by design |
 | final | **0.9968×** | 0.9935–0.9988 | 1.0015× | 1.0015× | 446.7 → 446.6 MB | **730/730 identical** |
 
-Receipts are in [`results/r14mac/`](results/r14mac/).
+Receipts are in [`results/r14mac/`](results/r14mac/); runner [`tools/run_r14mac.py`](tools/run_r14mac.py).
 
 ## Cross-ISA parity
 
