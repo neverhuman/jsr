@@ -46,6 +46,20 @@ ZIP = "anchor730-zip"
 ARM = "rc-live-730"
 VARIANT = "v62-live"
 PAIRED = "zip-vs-v62-live.panel730.score.json"
+VS42 = RAW / "versus" / "v420"
+# arm -> (variant, system, configuration, paired score (system_b = this arm's text), identity check or None)
+ARMS = {
+    ARM: (VARIANT, "Isosyll v6.2.0 (live, +LM, end-of-file rerank)",
+          "v6.2.0 live default: unchanged v4.2.0 INT8 live weights, beam 12 (margin 4), M5 LM, blank penalty 0.24, "
+          "chunk 4 = 160 ms, end-of-file H261 content rerank (lm/live-content-fit.json)",
+          VS / PAIRED, None),
+    "rc-final-730": ("v62-final", "Isosyll v6.2.0 (final, seg.)",
+                     "v6.2.0 final default: commit-only utterance-end pass (W0.1) on the unchanged signed v4.2.0 F3 soup INT8 weights, "
+                     "c32 B16 with M5 LM and LODR, gated B48 on the 30% least-confident utterances, exact H261 content-word t2 rerank",
+                     VS42 / "zip-vs-v42-final.panel730.score.json",
+                     # R14 final text must equal v4.2.0 final by utterance id (730/730) for the v4.2.0 paired score to apply
+                     (VS / "v62-final.panel730.score-input.jsonl", VS42 / "v42-final.panel730.score-input.jsonl")),
+}
 
 
 def _load(root: Path, block: int, arm: str) -> dict:
@@ -72,11 +86,29 @@ def anchors(root: Path) -> dict:
     return out
 
 
+def _same_text(root: Path, mine: Path, ref: Path) -> None:
+    load = lambda p: {r["id"]: " ".join(r["hyp"].split()) for r in map(json.loads, (root / p).read_text(encoding="utf-8").splitlines())}
+    a, b = load(mine), load(ref)
+    same = sum(a[k] == b.get(k) for k in a)
+    if len(a) != 730 or same != 730:
+        raise PaperDataError(f"{mine.name}: {same}/{len(a)} transcripts equal {ref.name}; its paired score does not apply")
+
+
 def rows(root: Path) -> list[dict]:
     check = anchors(root)
     void = [a for a, c in check.items() if c["verdict"] != "VALID"]
     if void:
         raise PaperDataError(f"R14 campaign is void: anchor medians outside +-5% of R6: {void}")
+    out: list[dict] = []
+    for arm in ARMS:
+        out += _arm_rows(root, arm, check)
+    return out
+
+
+def _arm_rows(root: Path, ARM: str, check: dict) -> list[dict]:  # noqa: N803 - arm id, shadows the live default
+    VARIANT, system, configuration, paired, ident = ARMS[ARM]  # noqa: N806
+    if ident is not None:
+        _same_text(root, *ident)
     recs = [_load(root, b, ARM) for b in BLOCKS]
     zrecs = [_load(root, b, ZIP) for b in BLOCKS]
     clean = [i for i, r in enumerate(recs) if r["clean_repetitions"]["core"] == 1]
@@ -91,19 +123,18 @@ def rows(root: Path) -> list[dict]:
     joules = [r["joules_per_audio_s"] for r in recs]
     cj = [joules[i] for i in clean]
     rss = [reps[i]["peak_rss_bytes"] for i in clean]
-    score = json.loads((root / VS / PAIRED).read_text(encoding="utf-8"))["system_b"]
+    score = json.loads((root / paired).read_text(encoding="utf-8"))["system_b"]
     if score["utterances"] != 730:
-        raise PaperDataError(f"{PAIRED}: expected 730 utterances, got {score['utterances']}")
+        raise PaperDataError(f"{paired.name}: expected 730 utterances, got {score['utterances']}")
     ds = score["datasets"]
     stem = f"{VARIANT}-zen2-t1"
     ssha = sha256_file(root / T / f"b1-r14-{ARM}.json")
     out: list[dict] = [{
-        "id": stem, "variant": VARIANT, "system": "Isosyll v6.2.0 (live, +LM, end-of-file rerank)",
+        "id": stem, "variant": VARIANT, "system": system,
         "runtime": "isosyll 6.2.0 (f70694bb glibc; v6.2.0 tag 00b38c75 differs only in docs)",
         "role": "ours", "class": "streaming", "machine": "zen2", "host": "xbabe0", "hardware": HARDWARE, "threads": 1,
         "parallel": "intra_op",
-        "configuration": "v6.2.0 live default: unchanged v4.2.0 INT8 live weights, beam 12 (margin 4), M5 LM, blank penalty 0.24, "
-                         "chunk 4 = 160 ms, end-of-file H261 content rerank (lm/live-content-fit.json)",
+        "configuration": configuration,
         "arm": ARM, "workload": "DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)", "workload_digest": DIGEST,
         "audio_seconds": AUDIO_S, "timing_panel": "full", "scope": "cold_process_tree_launch_to_exit",
         "cpu_s_per_audio_s": _med(cpu_all), "cpu_reps": cpu_all, "wall_s_per_audio_s": _med(wall_all), "wall_reps": wall_all,
@@ -113,7 +144,7 @@ def rows(root: Path) -> list[dict]:
         "source": f"docs/paper/data/raw/release_v62/r14/b*-r14-{ARM}.json", "receipt_sha256": ssha,
         "wer_pct": round(100.0 * score["pooled_wer"], 4), "wer_clean_pct": round(100.0 * ds["dev-clean"]["wer"], 4),
         "wer_other_pct": round(100.0 * ds["dev-other"]["wer"], 4),
-        "wer_source": f"docs/paper/data/raw/versus/v620/{PAIRED} system_b",
+        "wer_source": f"{paired.as_posix()} system_b",
         "xrt_median_audited": round(_med([1.0 / c for c in cpu_all]), 4),
         "paired_vs_anchor": {
             "speed": _med([zrecs[i]["cpu_s_per_audio_s"] / recs[i]["cpu_s_per_audio_s"] for i in both]),

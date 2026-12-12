@@ -1187,6 +1187,20 @@ def add_cost60(root: Path, rec) -> None:
                     workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)", workload_digest=DIGEST,
                     source="docs/paper/data/evidence/xbabe0-v41-release.jsonl id=v41-live-lm-zen2-t1")
 
+    ev42 = root / DATA / "evidence" / "xbabe0-v42-release.jsonl"
+    if ev42.is_file():  # v4.2.0's two-pass final (R9), kept in the release table beside the v6.x commit-only headline
+        lines = [json.loads(x) for x in ev42.read_text(encoding="utf-8").splitlines() if x.strip()]
+        row = next(r for r in lines if r.get("id") == "v42-final-zen2-t1" and "kind" not in r)
+        en = next(r for r in lines if r.get("kind") == "r7_energy" and r.get("id") == "v42-final-zen2-t1")
+        for key, val, raw, unit, desc in (
+            ("VFourTwoRnineSpeed", fmt(1.0 / row["cpu_s_per_audio_s"], 1), 1.0 / row["cpu_s_per_audio_s"], "xRT", "v4.2.0 two-pass final speed, R9"),
+            ("VFourTwoRnineJ", fmt(en["energy_j_per_audio_s"], 3), en["energy_j_per_audio_s"], "J/audio-s", "v4.2.0 two-pass final energy, R9"),
+            ("VFourTwoRnineRss", fmt(row["peak_rss_bytes"] / 1e6, 0), row["peak_rss_bytes"] / 1e6, "MB", "v4.2.0 two-pass final peak RSS, R9"),
+        ):
+            rec.add(key, val, raw=raw, unit=unit, label="exploratory", configuration=desc,
+                    workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)", workload_digest=DIGEST,
+                    source="docs/paper/data/evidence/xbabe0-v42-release.jsonl id=v42-final-zen2-t1")
+
     p_v62_k4 = root / RESEARCH_V62_DIR / "k4.json"
     if p_v62_k4.is_file():
         k4 = json.loads(p_v62_k4.read_text(encoding="utf-8"))

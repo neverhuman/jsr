@@ -291,11 +291,23 @@
       "checkpoint": "v4.2.0 (final, seg.)",
       "runtime_short": "ours",
       "segmenter": "no",
+      "plot": false
+    },
+    "v62-final": {
+      "system": "Isosyll v6.2.0 (final, commit-only)",
+      "short": "Isosyll v6.2.0 final",
+      "macro": "VSixTwoFinal",
+      "order": 8,
+      "text": "\\ultra{} v6.2.0 (final, commit-only)",
+      "detail": "v6.2.0 default final: commit-only utterance-end pass on the unchanged signed v4.2.0 F3 soup INT8 weights (c32 B16, M5 LM, LODR, gated B48, H261 t2 rerank; 730/730 text identical to v4.2.0 final)",
+      "checkpoint": "v6.2.0 (final, commit-only)",
+      "runtime_short": "ours",
+      "segmenter": "no",
       "plot": true
     }
   },
   "headline": {
-    "ours": "v42-final",
+    "ours": "v62-final",
     "ours_live": "v62-live"
   },
   "release": "v4.2.0",
@@ -309,7 +321,7 @@
       },
       {
         "mode": "final",
-        "variant": "v42-final",
+        "variant": "v62-final",
         "paired": "raw/versus/v420/zip-vs-v42-final.panel730.score.json"
       }
     ],

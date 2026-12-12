@@ -49,3 +49,17 @@ def test_void_anchor_median_refuses_row(tmp_path: Path) -> None:
         p.write_text(json.dumps(rec), encoding="utf-8")
     with pytest.raises(PaperDataError, match="void"):
         v62_rows.rows(root)
+
+
+def test_final_row_requires_text_identical_to_v420_final(tmp_path: Path) -> None:
+    mine, ref = v62_rows.ARMS["rc-final-730"][4]
+    for src in (v62_rows.T, v62_rows.VS, ref.parent):
+        shutil.copytree(REPO / src, tmp_path / src, dirs_exist_ok=True)
+    lines = (tmp_path / mine).read_text(encoding="utf-8").splitlines()
+    first = json.loads(lines[0])
+    first["hyp"] += " EXTRA"
+    (tmp_path / mine).write_text("\n".join([json.dumps(first), *lines[1:]]) + "\n", encoding="utf-8")
+    with pytest.raises(PaperDataError, match="729/730"):
+        v62_rows.rows(tmp_path)
+    final = next(r for r in v62_rows.rows(REPO) if r.get("variant") == "v62-final")
+    assert round(1.0 / final["cpu_s_per_audio_s"], 1) == 26.9 and round(final["wer_clean_pct"], 2) == 2.63

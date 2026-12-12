@@ -27,7 +27,7 @@
 | Recognizer (class) | Speed (× RT) ↑ | Core ↓ | Clean ↓ | Other ↓ | Pooled ↓ | Peak RSS ↓ | Model ↓ | Core J/s ↓ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Isosyll v6.2.0 live** (streaming, 160 ms, rerank) | **27.3×** | **3.7%** | 2.74% | 7.22% | **4.58%** | 660 MB | 60 MB | **0.378\*** |
-| **Isosyll final** (utterance-end pass) | **14.8×** | **6.8%** | **2.63%** | **6.55%** | **4.24%** | 451 MB | 60 MB | **0.721\*** |
+| **Isosyll v6.2.0 final** (commit-only utterance-end pass) | **26.9×** | **3.7%** | **2.63%** | **6.54%** | **4.24%** | 427 MB | 60 MB | **0.430\*** |
 | Zipformer INT8 (streaming) | 14.0× | 7.1% | 3.03% | 8.43% | 5.25% | 152 MB | 73 MB | 0.593\* |
 | Moonshine Tiny (streaming) | 8.2× | 12.2% | 6.54% | 14.72% | 9.90% | 201 MB | 45 MB | 1.096\* |
 | Vosk Small (streaming) | 6.9× | 14.5% | 10.74% | 20.86% | 14.90% | 257 MB | 71 MB | 1.184\* |
@@ -37,7 +37,7 @@
 | Whisper.cpp Tiny§ (streaming) | 0.9× | 109.5% | 14.51% | 21.68% | 17.46% | 226 MB | 78 MB | 10.216\* |
 | Whisper.cpp Base§ (streaming) | 0.4× | 239.6% | 12.47% | 19.31% | 15.28% | 339 MB | 148 MB | 22.598\* |
 
-*\* Idle-subtracted CPU-core energy (not wall power): comparators from R7 (73-clip subset), Isosyll rows from paired full-panel blocks under the same protocol (R14 live, R9 final). § Speed timed on 73 clips; WER on all 730. Unselected DEV C half (2,785 utt.): v6.2 live is `−0.46 [−0.67, −0.28] pp` vs. Zipformer (lower WER); final is `−0.93 [−1.23, −0.66] pp` (lower WER). Paired v6.0.0 vs. v5.2.0: Apple M3 Ultra OS energy `0.559×` final (`447 vs. 647 MB`), `0.999×` live; Zen 2 paired CPU `0.558×` final, `0.995×` live. Receipts: [`docs/paper/data/metrics.tex`](../paper/data/metrics.tex), [`cold_dev.csv`](../paper/data/cold_dev.csv), [`docs/ultra/releases/v6.0.0.md`](../ultra/releases/v6.0.0.md).*
+*\* Idle-subtracted CPU-core energy (not wall power): comparators from R7 (73-clip subset), Isosyll rows from paired full-panel blocks under the same protocol (R14 live and final). § Speed timed on 73 clips; WER on all 730. Unselected DEV C half (2,785 utt.): v6.2 live is `−0.46 [−0.67, −0.28] pp` vs. Zipformer (lower WER); final is `−0.93 [−1.23, −0.66] pp` (lower WER). Paired v6.0.0 vs. v5.2.0: Apple M3 Ultra OS energy `0.559×` final (`447 vs. 647 MB`), `0.999×` live; Zen 2 paired CPU `0.558×` final, `0.995×` live. Receipts: [`docs/paper/data/metrics.tex`](../paper/data/metrics.tex), [`cold_dev.csv`](../paper/data/cold_dev.csv), [`docs/ultra/releases/v6.0.0.md`](../ultra/releases/v6.0.0.md).*
 
 ## 4. Deployment, Supply Chain & Hardware Power Context
 

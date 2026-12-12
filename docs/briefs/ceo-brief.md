@@ -32,7 +32,7 @@ Isosyll streams live text at **27.3× real time** (an hour of speech in about tw
 | Recognizer (mode) | Speed ↑ | Word errors ↓ | Core J / audio-s ↓ | Peak RAM ↓ |
 | --- | ---: | ---: | ---: | ---: |
 | **Isosyll v6.2.0 live** (streaming, 160 ms, +LM, rerank) | **27.3×** | **4.58%** | **0.378 J\*** | 660 MB |
-| **Isosyll final** (utterance-end pass) | **14.8×** | **4.24%** | **0.721 J\*** | 451 MB |
+| **Isosyll v6.2.0 final** (commit-only utterance-end pass) | **26.9×** | **4.24%** | **0.430 J\*** | 427 MB |
 | Zipformer INT8 (streaming) | 14.0× | 5.25% | 0.593 J\* | 152 MB |
 | Moonshine Tiny (streaming) | 8.2× | 9.90% | 1.096 J\* | 201 MB |
 | Vosk Small (streaming) | 6.9× | 14.90% | 1.184 J\* | 257 MB |

@@ -6,9 +6,9 @@
 \def\MoneyHasFrontier{1}\def\MoneyHasStream{1}\def\MoneyHasWhole{1}\def\MoneyHasFaded{1}%
 \def\MoneyWattTicks{}%
 \def\MoneyWattLabels{}%
-\def\MoneyComparisonRows{\textbf{Isosyll v6.2.0 (live +LM, end-of-file rerank)} & 27.3$\times$ & 0.378 & 2.74\% & 4.58\%\\ \textbf{Isosyll v4.2.0 (final, seg.)} & 14.8$\times$ & 0.721 & 2.63\% & 4.24\%\\ Zipformer INT8 & 14.0$\times$ & 0.573 & 3.03\% & 5.25\%\\ Parakeet v3 (sherpa) & 5.92$\times$ & 1.711 & 2.43\% & 3.40\%\\}%
-\def\MoneyOursLine{\draw[okBlue!70, line width=0.8pt, densely dotted] ([xshift=83.21pt, yshift=39.60pt] rel axis cs:0,0) -- ([xshift=153.70pt, yshift=42.76pt] rel axis cs:0,0);}%
-\def\MoneyOursLegend{\shortstack[l]{Isosyll v6.2.0 (live +LM, end-of-file rerank)\\Isosyll v4.2.0 (final, seg.)}}%
+\def\MoneyComparisonRows{\textbf{Isosyll v6.2.0 (live +LM, end-of-file rerank)} & 27.3$\times$ & 0.378 & 2.74\% & 4.58\%\\ \textbf{Isosyll v6.2.0 (final, commit-only)} & 26.9$\times$ & 0.430 & 2.63\% & 4.24\%\\ Zipformer INT8 & 14.0$\times$ & 0.573 & 3.03\% & 5.25\%\\ Parakeet v3 (sherpa) & 5.92$\times$ & 1.711 & 2.43\% & 3.40\%\\}%
+\def\MoneyOursLine{\draw[okBlue!70, line width=0.8pt, densely dotted] ([xshift=151.30pt, yshift=39.60pt] rel axis cs:0,0) -- ([xshift=153.70pt, yshift=42.76pt] rel axis cs:0,0);}%
+\def\MoneyOursLegend{\shortstack[l]{Isosyll v6.2.0 (live +LM, end-of-file rerank)\\Isosyll v6.2.0 (final, commit-only)}}%
 \def\MoneySpeedGap{\draw[{Stealth[length=3.5pt]}-{Stealth[length=3.5pt]}, okBlue, line width=0.6pt] ([xshift=79.04pt, yshift=58.031pt] rel axis cs:0,0) -- ([xshift=153.70pt, yshift=58.031pt] rel axis cs:0,0) node[midway, above=2pt, font=\scriptsize\bfseries] {1.9$\times$ as fast as Zipformer INT8};}%
 \def\MoneyAnnotations{%
   \moneylabel{17.97}{55.36}{number}{3}% moonshine-small-zen2-t1-xbabe3 w=5.83
@@ -18,8 +18,8 @@
   \moneylabel{20.00}{33.27}{number}{1}% nemotron-en-560-zen2-t1 w=5.83
   \moneylabel{26.69}{31.72}{number}{5}% parakeet-tdt-v3-int8-zen2-t1 w=5.83
   \moneylabel{44.26}{31.39}{number}{4}% parakeet-v3-onnxasr-int8-zen2-t1 w=5.83
-  \moneylabel{72.42}{49.03}{number}{7}% r0-int8-r6-zen2-t1 w=5.83
-  \moneylabel{83.21}{26.94}{ours}{Isosyll v4.2.0\\(final, seg.)}% v42-final-zen2-t1 w=53.82
+  \moneylabel{85.65}{49.03}{number}{7}% r0-int8-r6-zen2-t1 w=5.83
+  \moneylabel{105.96}{27.87}{ours}{Isosyll v6.2.0\\(final, commit-only)}% v62-final-zen2-t1 w=83.13
   \moneylabel{161.31}{42.76}{ours}{8}% v62-live-zen2-t1 w=5.83
   \moneylabel{50.90}{82.17}{comparator}{Vosk Large~\S}% vosk-large-zen2-t1 w=47.89
   \moneylabel{63.22}{139.08}{comparator}{Vosk Small}% vosk-small-zen2-t1 w=41.59
@@ -36,11 +36,11 @@
 \def\HeroRatio{2.0}%
 \def\HeroRelease{v6.2.0}%
 \def\HeroFinalLabel{Isosyll v6.2.0 final}%
-\def\HeroFinalLeftOfZip{0}%
-\def\HeroHasPriorFin{0}%
-\def\HeroPriorFinX{0.721000}%
-\def\HeroPriorFinY{2.630000}%
-\def\HeroFinalX{0.721470}%
+\def\HeroFinalLeftOfZip{1}%
+\def\HeroHasPriorFin{1}%
+\def\HeroPriorFinX{0.721470}%
+\def\HeroPriorFinY{2.634400}%
+\def\HeroFinalX{0.430036}%
 \def\HeroFinalY{2.634400}%
 \def\HeroFinalOn{1}%
 \def\HeroLiveLmX{0.377950}%
@@ -82,10 +82,10 @@
 \def\HeroWhisperBaseX{22.597500}%
 \def\HeroWhisperBaseY{12.466188}%
 \def\HeroWhisperBaseOn{0}%
-\def\HeroFinalColor{53B341}%
+\def\HeroFinalColor{33C281}%
 \def\HeroFinalMetered{1}%
 \def\HeroFinalMark{}%
-\def\HeroFinalEnergy{0.721}%
+\def\HeroFinalEnergy{0.430}%
 \def\HeroLiveLmColor{32C283}%
 \def\HeroLiveLmMetered{1}%
 \def\HeroLiveLmMark{}%

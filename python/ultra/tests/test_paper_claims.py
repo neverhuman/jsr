@@ -21,10 +21,10 @@ BANNED_LEGACY_RE = re.compile(
 )
 
 
-# v4.2.0 headline values (R9 + raw/versus/v420); a change in the receipts must be read and re-worded, not absorbed.
+# Final headline values (v6.2.0 commit-only final in R14; text 730/730 = v4.2.0, so WER from raw/versus/v420); re-word on change, never absorb.
 RANK42 = 7
-SPEEDX42 = "1.08"
-ENERGYPCT42 = "123"
+SPEEDX42 = "2.02"
+ENERGYPCT42 = "72"
 SUMMARY42 = ("**Always-on live transcription on one CPU core: 27.3× real time · 0.378 J/audio-s · 160 ms · 60 MB INT8. "
              "Final: lowest clean WER among timed CPU recognizers at ≥14× (2.63% vs. Zipformer INT8 3.03% panel; 2.34% vs. 2.82% full DEV)**")
 
@@ -87,7 +87,7 @@ def test_no_legacy_models_or_reports_in_hero_readme_or_paper():
                if ln.split(",")[5:7] == ["zen2", "1"] and ln.split(",")[21] == "1"]
     variants = {c[1] for c in plotted}
     expected = {
-        "v62-live", "v42-final", "r0-int8-r6", "parakeet-tdt-v3-int8", "parakeet-v3-onnxasr-int8",
+        "v62-live", "v62-final", "r0-int8-r6", "parakeet-tdt-v3-int8", "parakeet-v3-onnxasr-int8",
         "nemotron-en-560", "nemotron-en-160", "nemotron-35", "moonshine-small", "moonshine-tiny",
         "vosk-small", "vosk-large", "whispercpp-stream-tiny", "whispercpp-stream-base",
     }
@@ -167,7 +167,7 @@ def test_no_legacy_models_or_reports_in_hero_readme_or_paper():
     assert rec["ColdComparatorCount"]["raw"] == 12 and "ColdComparatorCount" in sections["related.tex"]
     # Zero non-plotted legacy rows in cold_dev.csv
     all_csv = [ln.split(",")[1] for ln in (DATA / "cold_dev.csv").read_text().splitlines()[1:]]
-    v31_unplotted = {"rc2-live-lm", "rc2-final", "rc2-live-greedy", "rc2-live-lm320", "rc1-ema-live", "rc1-ema-final", "r0-int8", "v41-final", "v41-live-lm"}  # earlier releases, unplotted (v41-live-lm = v6.2 --no-live-rerank)
+    v31_unplotted = {"rc2-live-lm", "rc2-final", "rc2-live-greedy", "rc2-live-lm320", "rc1-ema-live", "rc1-ema-final", "r0-int8", "v41-final", "v41-live-lm", "v42-final"}  # earlier releases, unplotted (v41-live-lm = v6.2 --no-live-rerank; v42-final = two-pass R9)
     assert set(all_csv) == variants | v31_unplotted, f"cold_dev.csv holds unexpected rows: {set(all_csv) - variants - v31_unplotted}"
     # Release provenance must never borrow older checkpoint receipts
     rel_ev = (DATA / "evidence" / "xbabe0-v3-release.jsonl").read_text(encoding="utf-8")
@@ -347,7 +347,7 @@ def test_measured_table_has_one_line_per_measured_system_and_only_generated_cell
     plain = [ln.split(",") for ln in (DATA / "cold_dev.csv").read_text().splitlines()[1:]]
     drawn = [c for c in plain if c[21] == "1"]
     from tools.paper_data.heat import SHOW_FINAL
-    shown = [c for c in drawn if SHOW_FINAL or c[1] != "v42-final"]
+    shown = [c for c in drawn if SHOW_FINAL or c[1] not in ("v42-final", "v62-final")]
     assert len(re.findall(r"\\Cold[A-Za-z]+Speed[A-Za-z]*\} &", table)) == len(shown), "one row per plotted system: Isosyll live and 12 comparators"
     assert "Isosyll live" in table and "v3." not in table and "\\hmcell{" in table
 
@@ -380,14 +380,13 @@ def test_release_is_stated_as_owner_decision_not_a_gate_pass():
 
 
 def test_ratios_to_zipformer_are_medians_of_within_block_ratios():
-    """Paired ratios come from the same-block Zipformer anchor of the R14 (v6.2.0 live) and R9 (v4.2.0 final) blocks: medians of within-block ratios."""
+    """Paired ratios come from the same-block Zipformer anchor of the R14 blocks (v6.2.0 live and final): medians of within-block ratios."""
     import statistics
     rec = _records()
-    t14, t9 = DATA / "raw/release_v62/r14", DATA / "raw/release_v42/timing_interleaved"
+    t14 = DATA / "raw/release_v62/r14"
     r14 = lambda b, arm: json.loads((t14 / f"b{b}-r14-{arm}.json").read_text())
-    r9 = lambda b, arm: json.loads((t9 / b / f"{arm}.json").read_text())
     for key, load, blocks, arm in (("VsSpeedXOne", r14, range(1, 9), "rc-live-730"),
-                                   ("VsSpeedXTwo", r9, ("block1", "block2", "block3"), "v42-final-730")):
+                                   ("VsSpeedXTwo", r14, range(1, 9), "rc-final-730")):
         clean = lambda b, a: load(b, a)["clean_repetitions"]["core"] == 1
         both = [b for b in blocks if clean(b, arm) and clean(b, "anchor730-zip")]  # core-clean blocks of both arms
         assert len(both) >= 2, (arm, both)
@@ -447,7 +446,7 @@ def test_headline_precision_gate_scope_and_install_sample_are_exact():
     readme = (pd.REPO / "README.md").read_text()
     block = (DATA / "money_readme.md").read_text()
     for must in ("27.3×", "0.378 J/audio-s", "4.79%", "4.24%", "4.32%", "2.34%", "2.63%", "3.03%", "2.82%",
-                 "≥14×", "paired R9 full-panel",
+                 "≥14×", "paired R14 blocks", "26.9×", "0.430 J/audio-s", "730/730",
                  "−0.46 [−0.67, −0.28] pp", "−0.75 pp",
                  "| J/audio-s |", "Dev-clean WER", "idle-subtracted", "paired R14 full-panel", "160 ms chunks",
                  "lowest clean WER among timed CPU recognizers at ≥14×"):
@@ -488,7 +487,7 @@ def test_final_has_lowest_clean_wer_at_14x():
     with (DATA / "cold_dev.csv").open(encoding="utf-8") as f:
         rows = [r for r in csv.DictReader(f) if r["plot"] == "1"]
     fast = [r for r in rows if float(r["speed"]) >= 14.0]
-    assert {r["variant"] for r in fast} == {"v42-final", "v62-live", "r0-int8-r6"}
+    assert {r["variant"] for r in fast} == {"v62-final", "v62-live", "r0-int8-r6"}
     best = min(fast, key=lambda r: float(r["wer_clean"]))
-    assert best["variant"] == "v42-final"
-    assert all(r["variant"] == "v42-final" or float(r["wer_clean"]) > float(best["wer_clean"]) for r in fast)
+    assert best["variant"] == "v62-final"
+    assert all(r["variant"] == "v62-final" or float(r["wer_clean"]) > float(best["wer_clean"]) for r in fast)

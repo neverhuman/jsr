@@ -17,6 +17,7 @@ _OURS_NAME = {"v41-live-lm": "Isosyll live (160\\,ms, +LM)", "v41-final": "Isosy
              "v42-final": "Isosyll final (commit pass)",
              "v60-live": "Isosyll v6.0.0 live (160\\,ms, +LM)",
              "v62-live": "Isosyll live (160\\,ms, +LM, rerank)",
+             "v62-final": "Isosyll final (commit-only)",
              "v60-final": "Isosyll v6.0.0 final (commit-only)"}
 GROUPS = (
     ("Our method: Isosyll (single 60 MB INT8 artifact, sorted by 1-core speed)",
@@ -77,7 +78,7 @@ def measured_table(rows: list[dict], extras: dict | None = None) -> str:
            "% peak RSS (MB), artifact files (MB), R7 idle-subtracted core J per audio-second."]
     plain = [r for r in rows if not r.get("anchor") and r["plot"]]
     zen_one = [r for r in plain if r["machine"] == "zen2" and r["threads"] == 1]
-    shown = [r for r in plain if r["role"] != "ours" or r["variant"] in (("v41-live-lm", "v42-final", "v60-live", "v60-final", "v62-live") if SHOW_FINAL else ("v41-live-lm", "v60-live", "v62-live"))]
+    shown = [r for r in plain if r["role"] != "ours" or r["variant"] in (("v41-live-lm", "v42-final", "v60-live", "v60-final", "v62-live", "v62-final") if SHOW_FINAL else ("v41-live-lm", "v60-live", "v62-live"))]
     heat = _heat_colours([r for r in shown if r["machine"] == "zen2" and r["threads"] == 1] or shown)
     for machine in MACHINES:
         one = [r for r in shown if r["machine"] == machine and r["threads"] == 1]
