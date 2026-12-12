@@ -195,7 +195,8 @@ impl LiveDecoder {
         })
     }
 
-    /// Opt-in H313 research arm (`--live-rerank`): rerank each file's final n-best.
+    /// H313 live reranking (default when the model ships `lm/live-content-fit.json`): rerank each
+    /// file's final n-best.
     pub fn set_reranker(&mut self, rerank: Option<LiveReranker>) {
         self.rerank = rerank;
     }

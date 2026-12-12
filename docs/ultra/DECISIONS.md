@@ -90,3 +90,10 @@ Tracked as research waves H36 (multi-node efficiency), H37 (trunks) and H41 (rep
   - R13 (v6.1.0 x86 +0.3% to +0.8%, identical transcripts) is inside the budget, so v6.1.0 stays Latest.
   - Shelved candidates that lost only on energy may be re-registered. The first is H313: live end-of-utterance H261 reranking.
 - **Revisit:** if the owner changes the budget.
+
+## 2026-12-12 — v6.2.0 ships H313 live reranking despite the K4 screen miss
+- **Owner, verbatim** (asked whether to override the failed K4 gate): "Please do what you think is best, and work closely with the other agent to make this great."
+- **Decision (agent, under that delegation):** ship. K4 was a pinned single-core CPU *screen* (`≤ 1.10×`) set in H313's own PREREG, stricter than the owner's energy rule. It read `1.106×`. The owner's rule is measured energy `≤ 1.20×`: Mac `1.0773×` (8 blocks), x86 `@@X86_LIVE@@` (R14, 8 blocks). Every WER gate passed and no set regressed.
+- **Kept honest:** K4 stays recorded as FAILED in FINDINGS and the release record; nothing was re-run to pass it.
+- **Guard:** had x86 energy exceeded `1.20×`, v6.1.0 would have stayed Latest.
+
