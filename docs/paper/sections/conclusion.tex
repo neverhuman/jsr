@@ -5,8 +5,7 @@ presented \ultra{}, a compact streaming Conformer transducer and pure-Rust integ
 evaluated directly against all \ColdComparatorCount{} timed public open-weights CPU
 comparators on the same 730-utterance LibriSpeech DEV panel. On one pinned quiet Zen~2 core, \ultra{} live
 streams at \ColdLiveSpeed$\times$ real time and \ColdLiveWatts\,J/audio-s (\ColdLiveWer\% panel / \LookLiveFullWer\% full DEV,
-\ColdLiveRss\,MB RAM); commit-only v6.0--v6.1 final (\ColdHeadModel\,MB INT8, \VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text) cuts \mbox{M3 Ultra} energy to \VsixMacFinEnergyX$\times$ (\VsixZenFinCpuX$\times$ Zen~2 CPU; v6.1 \VsixOneMacLiveEnergyX$\times$ live / \VsixOneMacFinEnergyX$\times$ final, \texttt{--vocab} \VsixOneVocabDelta\pp) while keeping \ColdHeadWer\% panel WER (\FinFullClean\% full-DEV clean) at \ColdHeadSpeed$\times$ and
-\ColdHeadWatts\,J/audio-s. Transcripts match across \CandIsaRuns{} x86/ARM witness decodes plus \VsixGtenRuns{} cross-ISA G10 INT8/W4 runs.
+\ColdLiveRss\,MB RAM); commit-only v6.0--v6.2 final (\ColdHeadModel\,MB INT8, \VsixGtenUtts/\VsixGtenUtts{} parity) cuts \mbox{M3 Ultra} energy to \VsixMacFinEnergyX$\times$ (\VsixTwoZenFinJ\,J / \VsixTwoZenFinSpeed$\times$ R14) at \ColdHeadWer\% panel WER (\FinFullClean\% clean), and v6.2 live reranking reaches \VsixTwoPanelLiveWer\% panel (\VsixTwoFullLiveWer\% DEV, \VsixTwoAmiLiveDelta\pp{} AMI, \VsixTwoVoxLiveDelta\pp{} Vox) at \VsixTwoZenLiveEnergyX$\times$ Zen~2 / \VsixTwoMacLiveEnergyX$\times$ M3 energy. Transcripts match across \CandIsaRuns{} witness + \VsixGtenRuns{} G10 INT8/W4 runs.
 On unselected DEV, \ultra{} final is lower than Zipformer INT8 (\FinCZipDelta\pp) and live is not significantly
 different (\LookLiveCZipDelta\pp). The final pass has the lowest measured dev-clean WER among timed CPU recognisers at $\geq 14\times$ real time.
 All results are exploratory and use development data only.

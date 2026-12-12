@@ -41,6 +41,7 @@ RESEARCH_RESAMP_48L = RESEARCH_V60 / "x86_zen2" / "cmp-48000-live.md"
 RESEARCH_G10 = Path("research/H303_v6_program/g10/g10_parity.json")
 RESEARCH_V61_MAC = Path("research/H306_w3_conversational/results/r13mac_v61/r13mac_8block_analysis.json")
 RESEARCH_V61_VOCAB = Path("research/H307_w4_context_bias/results/voxpopuli_live_vocab125.score.json")
+RESEARCH_V62_DIR = Path("research/H313_live_endpoint_rerank/results")
 RELEASE_V50_DOC = Path("docs/ultra/releases/v5.0.0.md")
 VS_V60 = RAW / "versus" / "v600"
 VS_V42 = RAW / "versus" / "v420"
@@ -1067,6 +1068,143 @@ def add_cost60(root: Path, rec) -> None:
                 configuration=desc,
                 workload="realworld_dev/voxpopuli (1,753 utt, 71 speakers)",
                 workload_digest="2ecbdb449b2832510539c540477e8344c2e3dd62b81f32f8a82aeefdf48376ed",
+                source=src,
+            )
+
+    # 9. v6.2.0 live end-of-file H261 reranking (H313) and 8-block dual-platform R14 energy
+    p_v62_mac = root / RESEARCH_V62_DIR / "r14mac" / "analysis.json"
+    if p_v62_mac.is_file():
+        m62 = json.loads(p_v62_mac.read_text(encoding="utf-8"))
+        src = (RESEARCH_V62_DIR / "r14mac" / "analysis.json").as_posix()
+        l62, f62 = m62["live"], m62["final"]
+        for key, val, raw, unit, desc in (
+            ("VsixTwoMacLiveEnergyX", fmt(l62["energy_ratio_median"], 3), l62["energy_ratio_median"], "ratio",
+             "v6.2.0 live vs v6.1.0 Apple M3 Ultra OS process energy ratio (8 paired blocks)"),
+            ("VsixTwoMacLiveCpuX", fmt(l62["cpu_ratio_median"], 3), l62["cpu_ratio_median"], "ratio",
+             "v6.2.0 live vs v6.1.0 Apple M3 Ultra CPU ratio (8 paired blocks)"),
+            ("VsixTwoMacFinEnergyX", fmt(f62["energy_ratio_median"], 3), f62["energy_ratio_median"], "ratio",
+             "v6.2.0 final vs v6.1.0 Apple M3 Ultra OS process energy ratio (8 paired blocks)"),
+            ("VsixTwoMacLiveRssMb", fmt(l62["cand_rss_MB_median"], 0), l62["cand_rss_MB_median"], "MB",
+             "v6.2.0 live Apple M3 Ultra peak physical footprint (MB)"),
+            ("VsixTwoMacLiveBaseRssMb", fmt(l62["base_rss_MB_median"], 0), l62["base_rss_MB_median"], "MB",
+             "v6.1.0 live Apple M3 Ultra peak physical footprint (MB)"),
+            ("VsixTwoMacBlocks", str(l62["n_blocks"]), l62["n_blocks"], "blocks",
+             "v6.2.0 Apple M3 Ultra R14 paired energy blocks"),
+        ):
+            rec.add(
+                key,
+                val,
+                raw=raw,
+                unit=unit,
+                label="exploratory",
+                configuration=desc,
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+
+    p_v62_x86 = root / RESEARCH_V62_DIR / "r14x86"
+    if (p_v62_x86 / "b1-r14-rc-live-730.json").is_file():
+        src = (RESEARCH_V62_DIR / "r14x86" / "b1-r14-rc-live-730.json").as_posix()
+        l_er, f_er, l_j, f_j, l_c, f_c = [], [], [], [], [], []
+        for b in range(1, 9):
+            bl = json.loads((p_v62_x86 / f"b{b}-r14-v610-live-730.json").read_text(encoding="utf-8"))
+            rl = json.loads((p_v62_x86 / f"b{b}-r14-rc-live-730.json").read_text(encoding="utf-8"))
+            bf = json.loads((p_v62_x86 / f"b{b}-r14-v610-final-730.json").read_text(encoding="utf-8"))
+            rf = json.loads((p_v62_x86 / f"b{b}-r14-rc-final-730.json").read_text(encoding="utf-8"))
+            l_er.append(rl["joules_per_audio_s"] / bl["joules_per_audio_s"])
+            f_er.append(rf["joules_per_audio_s"] / bf["joules_per_audio_s"])
+            l_j.append(rl["joules_per_audio_s"])
+            f_j.append(rf["joules_per_audio_s"])
+            l_c.append(rl["cpu_s_per_audio_s"])
+            f_c.append(rf["cpu_s_per_audio_s"])
+        for key, val, raw, unit, desc in (
+            ("VsixTwoZenLiveEnergyX", fmt(_med(l_er), 3), _med(l_er), "ratio",
+             "v6.2.0 live vs v6.1.0 Zen 2 core MSR energy ratio (8 rotated R14 blocks)"),
+            ("VsixTwoZenFinEnergyX", fmt(_med(f_er), 3), _med(f_er), "ratio",
+             "v6.2.0 final vs v6.1.0 Zen 2 core MSR energy ratio (8 rotated R14 blocks)"),
+            ("VsixTwoZenLiveJ", fmt(_med(l_j), 3), _med(l_j), "J/audio-s",
+             "v6.2.0 live Zen 2 idle-subtracted core energy (R14 8-block median)"),
+            ("VsixTwoZenFinJ", fmt(_med(f_j), 3), _med(f_j), "J/audio-s",
+             "v6.2.0 final Zen 2 idle-subtracted core energy (R14 8-block median)"),
+            ("VsixTwoZenLiveSpeed", fmt(1.0 / _med(l_c), 1), 1.0 / _med(l_c), "xRT",
+             "v6.2.0 live Zen 2 single-core speed (R14 8-block median)"),
+            ("VsixTwoZenFinSpeed", fmt(1.0 / _med(f_c), 1), 1.0 / _med(f_c), "xRT",
+             "v6.2.0 final Zen 2 single-core speed (R14 8-block median)"),
+            ("VsixTwoZenBlocks", "8", 8, "blocks",
+             "v6.2.0 Zen 2 R14 rotated energy blocks"),
+        ):
+            rec.add(
+                key,
+                val,
+                raw=raw,
+                unit=unit,
+                label="exploratory",
+                configuration=desc,
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+
+    p_v62_panel = root / RESEARCH_V62_DIR / "r14mac" / "panel730.v620_vs_v610.live.score.json"
+    if p_v62_panel.is_file():
+        p62 = json.loads(p_v62_panel.read_text(encoding="utf-8"))
+        src = (RESEARCH_V62_DIR / "r14mac" / "panel730.v620_vs_v610.live.score.json").as_posix()
+        sb = p62["system_b"]
+        pd_ = p62["comparison"]["pooled_delta"]
+        for key, val, raw, unit, desc in (
+            ("VsixTwoPanelLiveWer", fmt(100.0 * sb["pooled_wer"], 2), 100.0 * sb["pooled_wer"], "% WER",
+             "v6.2.0 live pooled WER on 730-utt DEV panel"),
+            ("VsixTwoPanelLiveClean", fmt(100.0 * sb["datasets"]["dev-clean"]["wer"], 2),
+             100.0 * sb["datasets"]["dev-clean"]["wer"], "% WER", "v6.2.0 live dev-clean WER on 730-utt DEV panel"),
+            ("VsixTwoPanelLiveOther", fmt(100.0 * sb["datasets"]["dev-other"]["wer"], 2),
+             100.0 * sb["datasets"]["dev-other"]["wer"], "% WER", "v6.2.0 live dev-other WER on 730-utt DEV panel"),
+            ("VsixTwoPanelLiveDelta", tex(_sg(100.0 * pd_["delta"], 2)), 100.0 * pd_["delta"], "pp",
+             "v6.2.0 vs v6.1.0 live pooled WER delta on 730-utt DEV panel"),
+        ):
+            rec.add(
+                key,
+                val,
+                raw=raw,
+                unit=unit,
+                label="exploratory",
+                configuration=desc,
+                workload="DEV selection panel, 730 utt (400 dev-clean + 330 dev-other)",
+                workload_digest=DIGEST,
+                source=src,
+            )
+
+    for fname, prefix, wload, wdig in (
+        ("full.live.R_vs_B.score.json", "VsixTwoFull", "LibriSpeech full DEV (5,567 utt)", "librispeech-full-dev"),
+        ("c_half.live.R_vs_B.score.json", "VsixTwoC", "LibriSpeech DEV C-half (2,785 utt, unselected)", "librispeech-dev-c-half"),
+        ("ami.live.R_vs_B.score.json", "VsixTwoAmi", "realworld_dev/ami (12,207 utt)", "realworld-dev-ami"),
+        ("voxpopuli.live.R_vs_B.score.json", "VsixTwoVox", "realworld_dev/voxpopuli (1,753 utt)", "2ecbdb449b2832510539c540477e8344c2e3dd62b81f32f8a82aeefdf48376ed"),
+    ):
+        pf = root / RESEARCH_V62_DIR / fname
+        if not pf.is_file():
+            continue
+        sc = json.loads(pf.read_text(encoding="utf-8"))
+        src = (RESEARCH_V62_DIR / fname).as_posix()
+        md = sc["comparison"]["macro_delta"]
+        d_pp, lo_pp, hi_pp = 100.0 * md["delta"], 100.0 * md["lower"], 100.0 * md["upper"]
+        wer_a = 100.0 * sc["system_a"]["pooled_wer"]
+        wer_b = 100.0 * sc["system_b"]["pooled_wer"]
+        for key, val, raw, unit, desc in (
+            (f"{prefix}LiveBaseWer", fmt(wer_a, 2), wer_a, "% WER", f"v6.1.0 live pooled WER on {wload}"),
+            (f"{prefix}LiveWer", fmt(wer_b, 2), wer_b, "% WER", f"v6.2.0 live pooled WER on {wload}"),
+            (f"{prefix}LiveDelta", tex(_sg(d_pp, 2)), d_pp, "pp", f"v6.2.0 vs v6.1.0 live macro WER delta on {wload}"),
+            (f"{prefix}LiveLo", tex(_sg(lo_pp, 2)), lo_pp, "pp", f"v6.2.0 live 95% lower bound on {wload}"),
+            (f"{prefix}LiveHi", tex(_sg(hi_pp, 2)), hi_pp, "pp", f"v6.2.0 live 95% upper bound on {wload}"),
+        ):
+            rec.add(
+                key,
+                val,
+                raw=raw,
+                unit=unit,
+                label="exploratory",
+                configuration=desc,
+                workload=wload,
+                workload_digest=wdig,
                 source=src,
             )
 
