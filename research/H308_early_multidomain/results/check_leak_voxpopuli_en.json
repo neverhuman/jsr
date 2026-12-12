@@ -1,0 +1,21 @@
+{
+  "directory": "/mnt/xbabe3-external/jsr/h308/parquet_v2/voxpopuli_en",
+  "subset": "voxpopuli",
+  "files": 30,
+  "rows": 82777,
+  "speakers": 595,
+  "sessions": 3072,
+  "held_out_speakers": 72,
+  "held_out_sessions": 763,
+  "leaked_speakers": [],
+  "leaked_sessions": [],
+  "silent_clips": 0,
+  "held_out_sha256": {
+    "/mnt/xbabe3-external/jsr/realworld_dev/ami/refs.jsonl": "8d74cefb951a211c03adf16a9b5320181c4953c82de2c6a37acb8622f949b4e2",
+    "/mnt/xbabe3-external/jsr/realworld_dev/voxpopuli/refs.jsonl": "2ecbdb449b2832510539c540477e8344c2e3dd62b81f32f8a82aeefdf48376ed",
+    "/mnt/xbabe3-external/jsr/realworld/ami/dev/refs.jsonl": "c90cbb5d39e68ce3b3f4d5b15b541f8409b5e3976a5edadedca4e1c23bd39c55",
+    "/mnt/xbabe3-external/jsr/realworld/ami/test/refs.notext.jsonl": "5a7a6e33503eafd1f21a82c851929e54a277f3af6222c1a012658f99ea179961",
+    "/mnt/xbabe3-external/jsr/realworld/voxpopuli/dev/refs.jsonl": "e926b8031dab222610edc76f015abf6a9599dfad327da448cbe8ac8a64f366de",
+    "/mnt/xbabe3-external/jsr/realworld/voxpopuli/test/refs.notext.jsonl": "2403ee25075b2c4ea79a590dbf847776d28ce49d1def1c90692c03095a760e83"
+  }
+}

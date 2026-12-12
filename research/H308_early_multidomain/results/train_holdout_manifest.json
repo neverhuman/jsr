@@ -1,0 +1,34 @@
+{
+  "domains": {
+    "ami_train": {
+      "cv_fold0_speakers": 64,
+      "cv_fold1_speakers": 79,
+      "holdout_ids_sha256": "6d1b3dbaa096299f6ed7f555ecf9e1871643607a7c273692e0ef70e683d3b0f1",
+      "holdout_speakers": 10,
+      "remaining_train_speakers": 143,
+      "total_audio_s": 937.41,
+      "utterances": 300
+    },
+    "ls_train_other": {
+      "cv_fold0_speakers": 573,
+      "cv_fold1_speakers": 578,
+      "holdout_ids_sha256": "1b8872fe8b020dae3ec868788c37007f7b5c87fccfae5ee912767ef455da5af9",
+      "holdout_speakers": 15,
+      "remaining_train_speakers": 1151,
+      "total_audio_s": 3728.53,
+      "utterances": 300
+    },
+    "voxpopuli_train": {
+      "cv_fold0_speakers": 298,
+      "cv_fold1_speakers": 278,
+      "holdout_ids_sha256": "66f7099e767a0e20c7d5574015d8fed90a3c6b69d63512d3996ed43c2049cac0",
+      "holdout_speakers": 19,
+      "remaining_train_speakers": 576,
+      "total_audio_s": 2484.93,
+      "utterances": 310
+    }
+  },
+  "holdout_excluded_speakers_sha256": "6b65b02961b2ac1c1135c5662fb1ab7cddecb482181e3f9888d0f9c3532f5b64",
+  "reranker_cv_speaker_folds_sha256": "4d97a230b08756a9a3eedcd60865ab5cadf8532f3997ea22610e588c28e923fa",
+  "schema": "h308.train-holdout-manifest.v1"
+}
