@@ -348,3 +348,27 @@ fn transcribe_context_bias_flags_default_off_and_validate() {
     assert!(p("transcribe --vocab-bonus -0.1 a.wav").is_err());
     assert!(p("transcribe --session-bias-bonus nan a.wav").is_err());
 }
+
+#[test]
+fn transcribe_blank_penalty_is_opt_in_and_validated() {
+    let Ok(Command::Transcribe(def)) = p("transcribe --mode live a.wav") else {
+        panic!("default")
+    };
+    assert_eq!(
+        def.blank_penalty, None,
+        "absent flag keeps the shipped per-mode constant"
+    );
+
+    for mode in ["live", "final"] {
+        let Ok(Command::Transcribe(on)) = p(&format!(
+            "transcribe --mode {mode} --blank-penalty 0.5 a.wav"
+        )) else {
+            panic!("blank penalty on ({mode})")
+        };
+        assert_eq!(on.blank_penalty, Some(0.5));
+    }
+    assert!(p("transcribe --blank-penalty -0.1 a.wav").is_err());
+    assert!(p("transcribe --blank-penalty nan a.wav").is_err());
+    assert!(p("transcribe --blank-penalty inf a.wav").is_err());
+    assert!(p("transcribe --blank-penalty a.wav").is_err());
+}

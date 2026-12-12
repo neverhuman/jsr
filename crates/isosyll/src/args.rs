@@ -39,6 +39,8 @@ pub struct TranscribeArgs {
     pub vocab_bonus: f32,
     pub session_bias: bool,
     pub session_bias_bonus: f32,
+    /// Opt-in override of the per-frame blank penalty (live default 0.24, final 0.0).
+    pub blank_penalty: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -375,6 +377,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
         vocab_bonus: 1.25,
         session_bias: false,
         session_bias_bonus: 0.75,
+        blank_penalty: None,
     };
     let mut only_files = false;
     while let Some(raw) = c.next() {
@@ -435,6 +438,16 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
                 if !a.session_bias_bonus.is_finite() || a.session_bias_bonus < 0.0 {
                     return Err("--session-bias-bonus must be a finite number >= 0".into());
                 }
+            }
+            "--blank-penalty" => {
+                let v = val(c)?;
+                let p = v
+                    .parse::<f32>()
+                    .map_err(|_| format!("--blank-penalty: invalid value '{v}'"))?;
+                if !p.is_finite() || p < 0.0 {
+                    return Err("--blank-penalty must be a finite number >= 0".into());
+                }
+                a.blank_penalty = Some(p);
             }
             "--threads" => {
                 let v = val(c)?;

@@ -60,6 +60,7 @@ OPTIONS:
     --vocab-bonus F     default log-prob bonus for --vocab entries (default 1.25)
     --session-bias      opt-in session lexical memory across utterances in one invocation
     --session-bias-bonus F  log-prob bonus for recurring session words (default 0.75)
+    --blank-penalty F   opt-in per-frame blank penalty (default: live 0.24, final 0.0)
     -h, --help          show this help
 
 Output is one line of text per file, prefixed with `<path>TAB` when several files are given.
@@ -220,9 +221,15 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
         Live(Box<LiveDecoder>),
     }
     let mut dec = match a.mode {
-        Mode::Final => Dec::Final(Box::new(FinalDecoder::new(&dir, a.threads, a.rms_norm)?)),
+        Mode::Final => Dec::Final(Box::new(match a.blank_penalty {
+            Some(p) => FinalDecoder::with_blank_penalty(&dir, a.threads, a.rms_norm, p)?,
+            None => FinalDecoder::new(&dir, a.threads, a.rms_norm)?,
+        })),
         Mode::Live => {
-            let mut d = LiveDecoder::new(&dir, a.threads)?;
+            let mut d = match a.blank_penalty {
+                Some(p) => LiveDecoder::with_blank_penalty(&dir, a.threads, p)?,
+                None => LiveDecoder::new(&dir, a.threads)?,
+            };
             d.set_phonemes_enabled(a.phonemes == args::AutoOff::Auto);
             Dec::Live(Box::new(d))
         }
