@@ -10,7 +10,7 @@ details are in the [release records](docs/ultra/releases/).
   default, `--no-live-rerank` to opt out). Live WER, paired vs v6.1.0: LibriSpeech full DEV `5.33% → 4.79%`
   (`−0.544 [−0.614, −0.475] pp`; unselected C-half `−0.555 pp`), AMI meetings `−1.166 pp`, VoxPopuli `−0.902 pp`.
   No set regresses; final mode byte-identical (`730/730`). Energy, live: `1.0773×` Apple M3 Ultra (8 paired blocks),
-  `@@X86_LIVE@@` x86 Zen 2, within the owner's `≤ 1.20×` budget for a real WER gain; final `~1.00×`. The registered pinned
+  `1.0762×` x86 Zen 2, within the owner's `≤ 1.20×` budget for a real WER gain; final `~1.00×`. The registered pinned
   CPU screen read `1.106×` against its `1.10×` bar (recorded as a fail). Live peak memory `321 → 645 MB` (Linux),
   `371 → 832 MB` (macOS). Unchanged v4.2.0 INT8 weights; the model archive adds `lm/live-content-fit.json`.
   Cross-ISA `730/730` identical. CI runs only on the organisation's LAN runners. Rollback target: `v6.1.0`.

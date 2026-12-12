@@ -57,7 +57,7 @@ High-level progression across major signed releases (all metrics from committed 
 | **v5.2.0** | Optional acoustic phoneme sidecar (`2.1×` SIMD, off by default) | 5.08% / 5.32% | 4.24% / 4.32% | Lowest-power TUI default; live ARPAbet toggleable |
 | **[v6.0.0](docs/ultra/releases/v6.0.0.md)** | Commit-only final, native W4/mixed kernels, lower RAM, Kaiser resampler | **5.08% / 5.32%** | **4.24% / 4.32%** | **0.559×** final OS energy & **−200 MB** (M3 Ultra); **0.558×** Zen 2 final CPU; **0.999×** live parity; **−19%** 48 kHz live CPU; `730/730` G10 parity |
 | **[v6.1.0](docs/ultra/releases/v6.1.0.md)** | Opt-in `--vocab` domain biasing, lower Apple Silicon energy, refreshed hero/paper | **5.08% / 5.32%** | **4.24% / 4.32%** | **0.985×** live & **0.987×** final vs. v6.0.0 (M3 Ultra, 8 paired blocks, `0/11,680` diffs); `--vocab` **−0.107 pp** on VoxPopuli (`0/1,753` off parity) |
-| **[v6.2.0](docs/ultra/releases/v6.2.0.md)** | Live end-of-file n-best reranking (H261 content reranker), on by default | **— / 4.79%** | **4.24% / 4.32%** | Live **−0.54 pp** LibriSpeech, **−1.17 pp** AMI, **−0.90 pp** VoxPopuli at **1.077×** (M3 Ultra) / **@@X86_LIVE@@** (x86) live energy; final unchanged |
+| **[v6.2.0](docs/ultra/releases/v6.2.0.md)** | Live end-of-file n-best reranking (H261 content reranker), on by default | **— / 4.79%** | **4.24% / 4.32%** | Live **−0.54 pp** LibriSpeech, **−1.17 pp** AMI, **−0.90 pp** VoxPopuli at **1.077×** (M3 Ultra) / **1.0762×** (x86) live energy; final unchanged |
 
 ## Toward a personal model
 

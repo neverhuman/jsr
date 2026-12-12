@@ -13,11 +13,11 @@ Pre-registration: [`PREREG.md`](PREREG.md) (`fa375468`, registered before any sc
 | **K3** VoxPopuli dev | upper bound ≤ +0.10 | −0.902 pp [−1.021, **−0.779**] | ✅ |
 | **K4** pinned CPU screen | median ≤ 1.10× | **1.1059×** | ❌ by 0.006 (see below) |
 | **K5** energy, Mac | 8-block median ≤ 1.20× | live **1.0773×** [1.0747, 1.0786], final 0.9968× | ✅ |
-| **K5** energy, x86 | 8-block median ≤ 1.20× | see [x86 energy](#k5-x86-energy-r14) | |
+| **K5** energy, x86 | 8-block median ≤ 1.20× | live **1.0762×** [1.0641, 1.0883], final 1.0056× | ✅ |
 
 - **K4 fails as registered.** It is a screen with a 1.10× bar set in this PREREG, stricter than the owner's 1.20×
   energy budget. Registered gates bind, so the default flip needs the **owner's explicit override** of K4 before any
-  tag. The measured energy (K5) is the owner's criterion and is reported in full.
+  tag. The measured energy (K5) is the owner's criterion and is reported in full. See [Release decision](#release-decision).
 
 ## WER (live, R vs B paired, 10,000 speaker-clustered replicates, seed 20260101)
 
@@ -85,6 +85,25 @@ Candidate transcripts on the 730 panel, x86-64 glibc (R14 block 1) vs aarch64 ma
 
 xbabe0 R-protocol: reserved CCX, memlat gate, 8 rotated blocks, anchors. Arms: v6.1.0 glibc vs the `f70694bb` glibc build.
 
-Block 1: live **1.087×**, final 0.999×.
+Campaign ended 2026-12-12T14:50:53Z. Receipts: [`results/r14x86/`](results/r14x86/); table from [`tools/r14_table.py`](tools/r14_table.py).
 
-_The full 8-block result is added when the campaign finishes._
+| Block | Live J, v6.1.0 → v6.2.0 | Live ratio | Live CPU-s/s | Final J, v6.1.0 → v6.2.0 | Final ratio | Final CPU-s/s |
+|---:|---|---:|---|---|---:|---|
+| 1 | 0.3525 → 0.3831 | 1.0869 | 0.0337 → 0.0378 | 0.4357 → 0.4354 | 0.9993 | 0.0373 → 0.0373 |
+| 2 | 0.3577 → 0.3849 | 1.0761 | 0.0337 → 0.0370 | 0.4247 → 0.4330 | 1.0195 | 0.0376 → 0.0372 |
+| 3 | 0.3488 → 0.3764 | 1.0792 | 0.0337 → 0.0366 | 0.4306 → 0.4325 | 1.0044 | 0.0372 → 0.0372 |
+| 4 | 0.3560 → 0.3788 | 1.0641 | 0.0351 → 0.0366 | 0.4269 → 0.4296 | 1.0064 | 0.0378 → 0.0371 |
+| 5 | 0.3494 → 0.3751 | 1.0735 | 0.0337 → 0.0366 | 0.4284 → 0.4305 | 1.0048 | 0.0376 → 0.0372 |
+| 6 | 0.3465 → 0.3771 | 1.0883 | 0.0337 → 0.0365 | 0.4283 → 0.4265 | 0.9957 | 0.0372 → 0.0371 |
+| 7 | 0.3555 → 0.3821 | 1.0748 | 0.0354 → 0.0383 | 0.4231 → 0.4269 | 1.0089 | 0.0381 → 0.0375 |
+| 8 | 0.3490 → 0.3756 | 1.0763 | 0.0339 → 0.0366 | 0.4161 → 0.4201 | 1.0095 | 0.0388 → 0.0381 |
+
+- **Live:** median **1.0762×** (0/8 blocks > 1.20; CPU-s/s median 1.0842×).
+- **Final:** median 1.0056× (CPU 0.9893×). The final path and its text are unchanged; this is block-to-block noise.
+- **Anchors valid:** live 0.3406 J/s vs R6 0.328 (+3.8%), Zipformer 0.5980 vs 0.573 (+4.4%), both inside ±5%.
+
+## Release decision
+
+K4 fails as registered; K1–K3 and K5 (both platforms) pass. The owner was asked to override K4 and delegated the call
+("Please do what you think is best"). v6.2.0 ships H313 under the owner's 1.20× energy rule, with K4's miss stated in
+the release record. See `docs/ultra/DECISIONS.md` (2026-12-12, v6.2.0).
