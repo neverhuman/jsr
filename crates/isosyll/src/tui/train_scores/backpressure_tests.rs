@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use ultra_personal::ProfileLedger;
 
 fn until(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Generous: shared CI runners can be ~100x slower than a workstation; success returns at once.
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !condition() {
         assert!(
             Instant::now() < deadline,
