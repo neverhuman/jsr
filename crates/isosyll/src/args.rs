@@ -41,6 +41,8 @@ pub struct TranscribeArgs {
     pub session_bias_bonus: f32,
     /// Opt-in override of the per-frame blank penalty (live default 0.24, final 0.0).
     pub blank_penalty: Option<f32>,
+    /// Research H313: live-mode n-best reranker fit (`--live-rerank FILE`).
+    pub live_rerank: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -378,6 +380,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
         session_bias: false,
         session_bias_bonus: 0.75,
         blank_penalty: None,
+        live_rerank: None,
     };
     let mut only_files = false;
     while let Some(raw) = c.next() {
@@ -449,6 +452,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
                 }
                 a.blank_penalty = Some(p);
             }
+            "--live-rerank" => a.live_rerank = Some(PathBuf::from(val(c)?)),
             "--threads" => {
                 let v = val(c)?;
                 a.threads = v
@@ -467,6 +471,12 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
     }
     if a.rms_norm && a.mode == Mode::Live {
         return Err("--rms-norm applies to --mode final only".into());
+    }
+    if a.live_rerank.is_some() && a.mode != Mode::Live {
+        return Err("--live-rerank applies to --mode live only".into());
+    }
+    if a.live_rerank.is_some() && a.session_bias {
+        return Err("--live-rerank cannot be combined with --session-bias".into());
     }
     Ok(Command::Transcribe(a))
 }

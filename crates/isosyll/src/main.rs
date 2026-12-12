@@ -3,6 +3,7 @@
 mod args;
 mod audio;
 mod decode;
+mod live_rerank;
 mod model;
 mod monitor;
 mod personal;
@@ -61,6 +62,8 @@ OPTIONS:
     --session-bias      opt-in session lexical memory across utterances in one invocation
     --session-bias-bonus F  log-prob bonus for recurring session words (default 0.75)
     --blank-penalty F   opt-in per-frame blank penalty (default: live 0.24, final 0.0)
+    --live-rerank FILE  research: live mode only; rerank each file's final n-best with this
+                        content-reranker fit (research H313)
     -h, --help          show this help
 
 Output is one line of text per file, prefixed with `<path>TAB` when several files are given.
@@ -231,6 +234,9 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
                 None => LiveDecoder::new(&dir, a.threads)?,
             };
             d.set_phonemes_enabled(a.phonemes == args::AutoOff::Auto);
+            if let Some(fit) = &a.live_rerank {
+                d.set_reranker(Some(live_rerank::LiveReranker::load(&dir, fit)?));
+            }
             Dec::Live(Box::new(d))
         }
     };

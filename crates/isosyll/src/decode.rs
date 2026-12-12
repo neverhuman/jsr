@@ -26,6 +26,7 @@ use ultra_engine::{
     ContextBiasTrie, Engine, EngineError, Isa, LmConfig, Model, NgramLm, Precision, Workspace,
 };
 
+use crate::live_rerank::LiveReranker;
 use crate::model::ModelDir;
 use crate::segment::plan_cuts;
 
@@ -172,6 +173,7 @@ pub(crate) fn live_engine(
 pub struct LiveDecoder {
     engine: Engine,
     ws: Workspace,
+    rerank: Option<LiveReranker>,
 }
 
 impl LiveDecoder {
@@ -189,7 +191,13 @@ impl LiveDecoder {
         Ok(Self {
             engine: live_engine(&model, &dir.live_lm(), threads, true, blank_penalty)?,
             ws: Workspace::default(),
+            rerank: None,
         })
+    }
+
+    /// Opt-in H313 research arm (`--live-rerank`): rerank each file's final n-best.
+    pub fn set_reranker(&mut self, rerank: Option<LiveReranker>) {
+        self.rerank = rerank;
     }
 
     pub fn set_phonemes_enabled(&mut self, on: bool) {
@@ -228,7 +236,12 @@ impl LiveDecoder {
                 .decode(&mut [&mut raw], &mut self.ws)
                 .map_err(e2s)?;
         }
-        Ok((self.engine.text(&raw), self.engine.phones(&raw)))
+        let reranked = match &mut self.rerank {
+            Some(r) => r.select(&self.engine, &raw)?,
+            None => None,
+        };
+        let text = reranked.unwrap_or_else(|| self.engine.text(&raw));
+        Ok((text, self.engine.phones(&raw)))
     }
 }
 
