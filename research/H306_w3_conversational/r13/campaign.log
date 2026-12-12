@@ -1,0 +1,235 @@
+2026-12-11T17:23:00Z waiting for the shared meter lease
+2026-12-11T17:23:00Z meter lease held
+2026-12-11T17:23:00Z [b1] BLOCK START order: anchor730-live anchor730-zip v600-final-730 main-final-730 v600-live-730 main-live-730
+2026-12-11T17:23:06Z [b1] memlat=159.8 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-11T17:23:41Z [b1] memlat=158.8 ns <= 160 (waited 30s) -> anchor730-live
+2026-12-11T17:23:51Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T17:29:07Z [b1] DONE anchor730-live attempt=1 core_clean/J/cpu/flags: 1 0.301236 0.0346423 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T17:29:13Z [b1] memlat=181.7 ns > 160, waiting for memory-quiet host before anchor730-zip
+2026-12-11T17:40:36Z [b1] memlat=158.1 ns <= 160 (waited 570s) -> anchor730-zip
+2026-12-11T17:40:46Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T17:51:32Z [b1] DONE anchor730-zip attempt=1 core_clean/J/cpu/flags: 1 0.570686 0.0974746 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T17:51:37Z [b1] memlat=151.9 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-11T18:03:34Z [b1] memlat=173.4 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-11T18:15:55Z [b1] memlat=200.1 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-11T18:28:05Z [b1] memlat=206.8 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-11T18:34:02Z [b1] memlat=156.3 ns <= 160 (waited 2100s) -> v600-final-730
+2026-12-11T18:34:12Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T18:39:54Z [b1] DONE v600-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.369409 0.0396603 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T18:40:00Z [b1] memlat=153.4 ns > 160, waiting for memory-quiet host before main-final-730
+2026-12-11T18:42:57Z [b1] memlat=157.7 ns <= 160 (waited 150s) -> main-final-730
+2026-12-11T18:43:07Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T18:48:51Z [b1] DONE main-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.368668 0.0398798 foreign_load_changed,no_clean_package_rep
+2026-12-11T18:48:57Z [b1] memlat=157.6 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T18:49:33Z [b1] memlat=156.5 ns <= 160 (waited 30s) -> v600-live-730
+2026-12-11T18:49:43Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T18:55:46Z [b1] DONE v600-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.310325 0.0433906 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T18:55:51Z [b1] memlat=164.0 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-11T18:57:02Z [b1] memlat=159.7 ns <= 160 (waited 60s) -> main-live-730
+2026-12-11T18:57:12Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T19:02:50Z [b1] DONE main-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.345527 0.0386477 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T19:02:50Z [b1] BLOCK DONE
+2026-12-11T19:02:50Z [b2] BLOCK START order: anchor730-live main-live-730 v600-live-730 main-final-730 v600-final-730 anchor730-zip
+2026-12-11T19:02:55Z [b2] memlat=162.4 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-11T19:04:06Z [b2] memlat=160.0 ns <= 160 (waited 60s) -> anchor730-live
+2026-12-11T19:04:16Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T19:29:11Z [b2] DONE anchor730-live attempt=1 core_clean/J/cpu/flags: 1 0.782995 0.258783 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T19:29:22Z [b2] memlat=274.3 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-11T19:42:55Z [b2] memlat=270.7 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-11T19:55:39Z [b2] memlat=157.5 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-11T19:56:15Z [b2] memlat=155.5 ns <= 160 (waited 1230s) -> main-live-730
+2026-12-11T19:56:25Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T20:01:49Z [b2] DONE main-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.319076 0.0361202 foreign_load_changed,no_clean_package_rep
+2026-12-11T20:01:54Z [b2] memlat=156.9 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T20:15:16Z [b2] memlat=243.9 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T20:28:57Z [b2] memlat=299.4 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T20:42:57Z [b2] memlat=315.8 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T20:56:52Z [b2] memlat=237.4 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T21:09:25Z [b2] memlat=216.1 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T21:21:53Z [b2] memlat=175.4 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T21:34:38Z [b2] memlat=211.7 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T21:46:53Z [b2] memlat=210.4 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T21:59:18Z [b2] memlat=217.1 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T22:11:48Z [b2] memlat=229.8 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T22:17:12Z [b2] memlat=155.6 ns <= 160 (waited 6270s) -> v600-live-730
+2026-12-11T22:17:22Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T22:23:12Z [b2] DONE v600-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.240106 0.041128 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T22:23:18Z [b2] memlat=159.9 ns > 160, waiting for memory-quiet host before main-final-730
+2026-12-11T22:23:53Z [b2] memlat=151.8 ns <= 160 (waited 30s) -> main-final-730
+2026-12-11T22:24:03Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T22:29:35Z [b2] DONE main-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.430342 0.0376462 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T22:29:40Z [b2] memlat=148.9 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-11T22:30:15Z [b2] memlat=147.9 ns <= 160 (waited 30s) -> v600-final-730
+2026-12-11T22:30:25Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T22:35:56Z [b2] DONE v600-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.438648 0.0373053 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T22:36:01Z [b2] memlat=148.3 ns > 160, waiting for memory-quiet host before anchor730-zip
+2026-12-11T22:36:36Z [b2] memlat=148.8 ns <= 160 (waited 30s) -> anchor730-zip
+2026-12-11T22:36:46Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T22:45:53Z [b2] DONE anchor730-zip attempt=1 core_clean/J/cpu/flags: 1 0.541537 0.0785811 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T22:45:53Z [b2] BLOCK DONE
+2026-12-11T22:45:53Z [b3] BLOCK START order: v600-final-730 main-final-730 v600-live-730 main-live-730 anchor730-live anchor730-zip
+2026-12-11T22:45:58Z [b3] memlat=153.6 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-11T22:46:33Z [b3] memlat=152.9 ns <= 160 (waited 30s) -> v600-final-730
+2026-12-11T22:46:43Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T22:52:23Z [b3] DONE v600-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.362147 0.0389877 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T22:52:28Z [b3] memlat=154.6 ns > 160, waiting for memory-quiet host before main-final-730
+2026-12-11T22:53:03Z [b3] memlat=158.4 ns <= 160 (waited 30s) -> main-final-730
+2026-12-11T22:53:13Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T22:58:54Z [b3] DONE main-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.362807 0.0391696 foreign_load_changed,no_clean_package_rep
+2026-12-11T22:58:59Z [b3] memlat=155.3 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-11T22:59:34Z [b3] memlat=156.4 ns <= 160 (waited 30s) -> v600-live-730
+2026-12-11T22:59:44Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T23:05:07Z [b3] DONE v600-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.304154 0.0358223 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T23:05:12Z [b3] memlat=153.4 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-11T23:05:47Z [b3] memlat=155.7 ns <= 160 (waited 30s) -> main-live-730
+2026-12-11T23:05:57Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T23:11:21Z [b3] DONE main-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.305664 0.0360587 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T23:11:26Z [b3] memlat=156.7 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-11T23:12:02Z [b3] memlat=154.4 ns <= 160 (waited 30s) -> anchor730-live
+2026-12-11T23:12:12Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T23:17:30Z [b3] DONE anchor730-live attempt=1 core_clean/J/cpu/flags: 1 0.296416 0.0350735 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T23:17:35Z [b3] memlat=156.0 ns > 160, waiting for memory-quiet host before anchor730-zip
+2026-12-11T23:18:10Z [b3] memlat=157.3 ns <= 160 (waited 30s) -> anchor730-zip
+2026-12-11T23:18:20Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T23:27:42Z [b3] DONE anchor730-zip attempt=1 core_clean/J/cpu/flags: 1 0.537935 0.0812504 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T23:27:42Z [b3] BLOCK DONE
+2026-12-11T23:27:42Z [b4] BLOCK START order: v600-final-730 anchor730-zip anchor730-live main-live-730 v600-live-730 main-final-730
+2026-12-11T23:27:47Z [b4] memlat=156.4 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-11T23:28:22Z [b4] memlat=157.7 ns <= 160 (waited 30s) -> v600-final-730
+2026-12-11T23:28:32Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T23:34:22Z [b4] DONE v600-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.330621 0.0410913 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-11T23:34:29Z [b4] memlat=176.9 ns > 160, waiting for memory-quiet host before anchor730-zip
+2026-12-11T23:41:45Z [b4] memlat=159.6 ns <= 160 (waited 360s) -> anchor730-zip
+2026-12-11T23:41:55Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-11T23:53:35Z [b4] DONE anchor730-zip attempt=1 core_clean/J/cpu/flags: 1 0.547271 0.10764 foreign_load_changed,no_clean_package_rep
+2026-12-11T23:53:42Z [b4] memlat=195.4 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T00:06:37Z [b4] memlat=324.5 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T00:20:11Z [b4] memlat=337.8 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T00:34:04Z [b4] memlat=288.6 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T00:48:05Z [b4] memlat=243.4 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T01:01:22Z [b4] memlat=200.2 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T01:13:35Z [b4] memlat=165.6 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T01:22:07Z [b4] memlat=150.1 ns <= 160 (waited 4020s) -> anchor730-live
+2026-12-12T01:22:17Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T01:27:18Z [b4] DONE anchor730-live attempt=1 core_clean/J/cpu/flags: 1 0.347198 0.0317419 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T01:27:23Z [b4] memlat=150.2 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-12T01:27:58Z [b4] memlat=148.1 ns <= 160 (waited 30s) -> main-live-730
+2026-12-12T01:28:08Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T01:33:21Z [b4] DONE main-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.35098 0.0339867 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T01:33:26Z [b4] memlat=147.8 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-12T01:34:01Z [b4] memlat=150.6 ns <= 160 (waited 30s) -> v600-live-730
+2026-12-12T01:34:11Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T01:39:27Z [b4] DONE v600-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.325285 0.034628 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T01:39:33Z [b4] memlat=151.4 ns > 160, waiting for memory-quiet host before main-final-730
+2026-12-12T01:40:08Z [b4] memlat=147.9 ns <= 160 (waited 30s) -> main-final-730
+2026-12-12T01:40:18Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T01:45:50Z [b4] DONE main-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.430974 0.0375895 foreign_load_changed,no_clean_package_rep
+2026-12-12T01:45:50Z [b4] BLOCK DONE
+2026-12-12T01:45:50Z [b5] BLOCK START order: v600-live-730 main-live-730 anchor730-live anchor730-zip v600-final-730 main-final-730
+2026-12-12T01:45:55Z [b5] memlat=148.0 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-12T01:46:30Z [b5] memlat=149.9 ns <= 160 (waited 30s) -> v600-live-730
+2026-12-12T01:46:40Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T02:14:19Z [b5] quiet wrapper rc=1 for v600-live-730, retry in 60 s
+2026-12-12T02:32:52Z [b5] DONE v600-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.469363 0.174735 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T02:33:03Z [b5] memlat=274.7 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-12T02:43:53Z [b5] memlat=153.8 ns <= 160 (waited 510s) -> main-live-730
+2026-12-12T02:44:03Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T02:50:26Z [b5] DONE main-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.263506 0.0473241 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T02:50:39Z [b5] memlat=288.1 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T03:04:56Z [b5] memlat=305.1 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T03:17:54Z [b5] memlat=173.1 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T03:22:04Z [b5] memlat=159.2 ns <= 160 (waited 1410s) -> anchor730-live
+2026-12-12T03:22:14Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T03:27:34Z [b5] DONE anchor730-live attempt=1 core_clean/J/cpu/flags: 1 0.310093 0.0354925 foreign_load_changed,no_clean_package_rep
+2026-12-12T03:27:39Z [b5] memlat=157.7 ns > 160, waiting for memory-quiet host before anchor730-zip
+2026-12-12T03:28:15Z [b5] memlat=156.2 ns <= 160 (waited 30s) -> anchor730-zip
+2026-12-12T03:28:25Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T03:37:47Z [b5] DONE anchor730-zip attempt=1 core_clean/J/cpu/flags: 1 0.567141 0.0814486 foreign_load_changed,no_clean_package_rep
+2026-12-12T03:37:52Z [b5] memlat=151.8 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-12T03:38:27Z [b5] memlat=149.3 ns <= 160 (waited 30s) -> v600-final-730
+2026-12-12T03:38:37Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T03:44:09Z [b5] DONE v600-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.428744 0.0375086 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T03:44:14Z [b5] memlat=150.2 ns > 160, waiting for memory-quiet host before main-final-730
+2026-12-12T03:44:49Z [b5] memlat=148.3 ns <= 160 (waited 30s) -> main-final-730
+2026-12-12T03:44:59Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T03:50:31Z [b5] DONE main-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.432447 0.0375223 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T03:50:31Z [b5] BLOCK DONE
+2026-12-12T03:50:31Z [b6] BLOCK START order: v600-live-730 main-final-730 v600-final-730 anchor730-zip anchor730-live main-live-730
+2026-12-12T03:50:36Z [b6] memlat=148.5 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-12T03:51:11Z [b6] memlat=150.3 ns <= 160 (waited 30s) -> v600-live-730
+2026-12-12T03:51:21Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T03:56:35Z [b6] DONE v600-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.3521 0.034287 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T03:56:40Z [b6] memlat=149.5 ns > 160, waiting for memory-quiet host before main-final-730
+2026-12-12T03:57:15Z [b6] memlat=148.4 ns <= 160 (waited 30s) -> main-final-730
+2026-12-12T03:57:26Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:02:57Z [b6] DONE main-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.427764 0.0374998 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T04:03:02Z [b6] memlat=149.6 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-12T04:03:37Z [b6] memlat=148.1 ns <= 160 (waited 30s) -> v600-final-730
+2026-12-12T04:03:47Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:09:18Z [b6] DONE v600-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.436487 0.0373124 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T04:09:23Z [b6] memlat=148.9 ns > 160, waiting for memory-quiet host before anchor730-zip
+2026-12-12T04:09:58Z [b6] memlat=149.6 ns <= 160 (waited 30s) -> anchor730-zip
+2026-12-12T04:10:08Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:18:56Z [b6] DONE anchor730-zip attempt=1 core_clean/J/cpu/flags: 1 0.596401 0.0750517 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T04:19:02Z [b6] memlat=150.3 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T04:19:37Z [b6] memlat=148.9 ns <= 160 (waited 30s) -> anchor730-live
+2026-12-12T04:19:47Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:24:51Z [b6] DONE anchor730-live attempt=1 core_clean/J/cpu/flags: 1 0.342514 0.0323458 foreign_load_changed,no_clean_package_rep
+2026-12-12T04:24:56Z [b6] memlat=149.2 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-12T04:25:31Z [b6] memlat=149.2 ns <= 160 (waited 30s) -> main-live-730
+2026-12-12T04:25:41Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:30:56Z [b6] DONE main-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.355657 0.0344676 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T04:30:56Z [b6] BLOCK DONE
+2026-12-12T04:30:56Z [b7] BLOCK START order: anchor730-live anchor730-zip v600-final-730 main-final-730 v600-live-730 main-live-730
+2026-12-12T04:31:01Z [b7] memlat=149.5 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T04:31:37Z [b7] memlat=148.4 ns <= 160 (waited 30s) -> anchor730-live
+2026-12-12T04:31:47Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:36:51Z [b7] DONE anchor730-live attempt=1 core_clean/J/cpu/flags: 1 0.3376 0.0323862 foreign_load_changed,no_clean_package_rep
+2026-12-12T04:36:56Z [b7] memlat=148.3 ns > 160, waiting for memory-quiet host before anchor730-zip
+2026-12-12T04:37:31Z [b7] memlat=149.7 ns <= 160 (waited 30s) -> anchor730-zip
+2026-12-12T04:37:41Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:46:29Z [b7] DONE anchor730-zip attempt=1 core_clean/J/cpu/flags: 1 0.600136 0.0750437 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T04:46:35Z [b7] memlat=149.1 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-12T04:47:10Z [b7] memlat=148.3 ns <= 160 (waited 30s) -> v600-final-730
+2026-12-12T04:47:20Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:52:51Z [b7] DONE v600-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.430027 0.0374932 foreign_load_changed,no_clean_package_rep
+2026-12-12T04:52:56Z [b7] memlat=148.6 ns > 160, waiting for memory-quiet host before main-final-730
+2026-12-12T04:53:31Z [b7] memlat=148.8 ns <= 160 (waited 30s) -> main-final-730
+2026-12-12T04:53:41Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T04:59:13Z [b7] DONE main-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.431614 0.0375393 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T04:59:18Z [b7] memlat=148.5 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-12T04:59:53Z [b7] memlat=149.0 ns <= 160 (waited 30s) -> v600-live-730
+2026-12-12T05:00:03Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T05:05:17Z [b7] DONE v600-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.354091 0.0342438 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T05:05:23Z [b7] memlat=149.1 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-12T05:05:58Z [b7] memlat=148.4 ns <= 160 (waited 30s) -> main-live-730
+2026-12-12T05:06:08Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T05:11:23Z [b7] DONE main-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.353237 0.0344885 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T05:11:23Z [b7] BLOCK DONE
+2026-12-12T05:11:23Z [b8] BLOCK START order: anchor730-live main-live-730 v600-live-730 main-final-730 v600-final-730 anchor730-zip
+2026-12-12T05:11:28Z [b8] memlat=148.4 ns > 160, waiting for memory-quiet host before anchor730-live
+2026-12-12T05:12:03Z [b8] memlat=148.4 ns <= 160 (waited 30s) -> anchor730-live
+2026-12-12T05:12:14Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T05:17:18Z [b8] DONE anchor730-live attempt=1 core_clean/J/cpu/flags: 1 0.337684 0.0323928 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T05:17:23Z [b8] memlat=148.5 ns > 160, waiting for memory-quiet host before main-live-730
+2026-12-12T05:17:58Z [b8] memlat=149.9 ns <= 160 (waited 30s) -> main-live-730
+2026-12-12T05:18:08Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T05:23:25Z [b8] DONE main-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.352189 0.0348123 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T05:23:30Z [b8] memlat=150.3 ns > 160, waiting for memory-quiet host before v600-live-730
+2026-12-12T05:24:05Z [b8] memlat=148.6 ns <= 160 (waited 30s) -> v600-live-730
+2026-12-12T05:24:16Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 11s: hook not running?
+2026-12-12T05:29:30Z [b8] DONE v600-live-730 attempt=1 core_clean/J/cpu/flags: 1 0.350611 0.03427 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T05:29:35Z [b8] memlat=148.5 ns > 160, waiting for memory-quiet host before main-final-730
+2026-12-12T05:30:10Z [b8] memlat=151.3 ns <= 160 (waited 30s) -> main-final-730
+2026-12-12T05:30:20Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T05:35:51Z [b8] DONE main-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.432269 0.0373475 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T05:35:56Z [b8] memlat=149.1 ns > 160, waiting for memory-quiet host before v600-final-730
+2026-12-12T05:36:31Z [b8] memlat=148.9 ns <= 160 (waited 30s) -> v600-final-730
+2026-12-12T05:36:41Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T05:42:12Z [b8] DONE v600-final-730 attempt=1 core_clean/J/cpu/flags: 1 0.429368 0.03747 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T05:42:17Z [b8] memlat=148.9 ns > 160, waiting for memory-quiet host before anchor730-zip
+2026-12-12T05:42:53Z [b8] memlat=148.6 ns <= 160 (waited 30s) -> anchor730-zip
+2026-12-12T05:43:03Z TIMING.lock taken (no CI VM running): no TIMING.quiet after 10s: hook not running?
+2026-12-12T05:51:52Z [b8] DONE anchor730-zip attempt=1 core_clean/J/cpu/flags: 1 0.593834 0.0751555 foreign_load_changed,idle_drift_package,no_clean_package_rep
+2026-12-12T05:51:52Z [b8] BLOCK DONE
+2026-12-12T05:51:52Z CAMPAIGN DONE

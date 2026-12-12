@@ -78,3 +78,15 @@ Tracked as research waves H39 (energy) and H40 (external benchmark and paper v2)
 
 Tracked as research waves H36 (multi-node efficiency), H37 (trunks) and H41 (replay gates).
 
+## 2026-12-12 — owner: energy may rise up to 1.20× for a real WER gain
+- **Owner, verbatim:** "We can give up 20% of our power for better WER."
+- **Supersedes:** the 2026-12-10 v6 rule ("do NOT accept the new version if it does worse on WER or speed"), but only for energy and CPU.
+- **Rule:**
+  - WER never regresses.
+  - A release may cost at most **1.20×** the latest release's energy, on both the x86 R-protocol and the Mac campaign. Any increase must buy a WER gain that is significant on the registered selection set (one-sided 95% upper bound < 0), with no real-world regression.
+  - At ≤ 1.00× energy the old rule still applies.
+  - The release notes must state every energy-for-WER trade as a ratio.
+- **Consequences:**
+  - R13 (v6.1.0 x86 +0.3% to +0.8%, identical transcripts) is inside the budget, so v6.1.0 stays Latest.
+  - Shelved candidates that lost only on energy may be re-registered. The first is H313: live end-of-utterance H261 reranking.
+- **Revisit:** if the owner changes the budget.
