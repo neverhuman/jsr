@@ -173,7 +173,46 @@ def test_end_to_end_regression_with_stand_ins(tmp_path):
     # The baseline decode is cached: a second run reuses it.
     assert len(list((tmp_path / "cache").glob("*.json"))) == 2
     assert sorted(p.name for p in out.iterdir()) == ["qualify.json", "qualify.md"]
+    assert res["cpu_proxy"]["baseline_cached"] is False
     assert q.main(argv) == 0
+    # A cached baseline's CPU was measured under other load: the ratio is labelled not comparable.
+    again = json.loads((out / "qualify.json").read_text())
+    assert again["cpu_proxy"]["baseline_cached"] is True
+    assert "NOT comparable" in (out / "qualify.md").read_text()
+
+
+def test_pinned_screen_is_abba_and_takes_the_median():
+    calls = []
+    cost = {"a": 10.0, "b": 10.5}
+
+    def run(who):
+        calls.append(who)
+        return cost[who]
+
+    scr = q.pinned_screen(run, 4)
+    assert "".join(calls) == "ABBAABBA".lower()
+    assert [x["order"] for x in scr["pairs"]] == ["AB", "BA", "AB", "BA"]
+    assert scr["median_ratio"] == pytest.approx(1.05)
+
+
+def test_pinned_screen_runs_one_process_per_run(tmp_path):
+    base = _bundle(tmp_path)
+    export = tmp_path / "export"
+    export.mkdir()
+    (export / "arch.json").write_text("{}")
+    out = tmp_path / "out"
+    argv = ["--mode", "final", "--export", str(export), "--baseline", str(base),
+            "--isosyll", str(_exe(tmp_path / "isosyll", FAKE_ISOSYLL)),
+            "--ultra-score", str(_exe(tmp_path / "ultra-score", FAKE_SCORE)),
+            "--prepare", str(_exe(tmp_path / "prepare", FAKE_PREPARE)),
+            "--set", f"s={_set(tmp_path, 's', 6)}", "--set", f"c={_set(tmp_path, 'c', 5)}",
+            "--out", str(out), "--jobs", "2", "--cache", str(tmp_path / "cache"),
+            "--pin-core", "0", "--pin-utts", "3", "--pin-rounds", "2"]
+    assert q.main(argv) == 0
+    pc = json.loads((out / "qualify.json").read_text())["pinned_cpu"]
+    assert pc["core"] == 0 and pc["utterances"] == 3 and len(pc["pairs"]) == 2
+    assert all(x["a"] > 0 and x["b"] > 0 for x in pc["pairs"])
+    assert "Pinned single-core CPU screen" in (out / "qualify.md").read_text()
 
 
 def test_refuses_without_both_halves(tmp_path):

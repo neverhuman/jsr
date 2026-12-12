@@ -11,6 +11,7 @@
 #   QUALIFY_S_HALF    DEV selection half (refs.jsonl + wav/)
 #   QUALIFY_C_HALF    DEV description half              QUALIFY_CACHE     bundles, decodes, baseline cache
 #   QUALIFY_JOBS      parallel decode processes (default 32)
+#   QUALIFY_PIN_CORE  if set, also run the pinned single-core ABBA CPU screen on this core
 set -Eeuo pipefail
 [[ $# -ge 3 ]] || { sed -n '2,13p' "$0"; exit 2; }
 mode=$1 src=$2 out=$3
@@ -30,4 +31,5 @@ exec python3 -m tools.qualify --mode "$mode" "$kind" "$(realpath "$src")" --out 
 	--ultra-score "${QUALIFY_SCORE:-${CARGO_TARGET_DIR:-$root/target}/release/ultra-score}" \
 	--prepare "${QUALIFY_PREPARE:-${CARGO_TARGET_DIR:-$root/target}/release/ultra-engine-prepare}" \
 	--set "s=${QUALIFY_S_HALF:-$data/wer-push/shared/s_half}" --set "c=${QUALIFY_C_HALF:-$data/rel41/c_half}" \
-	--cache "${QUALIFY_CACHE:-$data/qualify-cache}" --jobs "${QUALIFY_JOBS:-32}"
+	--cache "${QUALIFY_CACHE:-$data/qualify-cache}" --jobs "${QUALIFY_JOBS:-32}" \
+	${QUALIFY_PIN_CORE:+--pin-core "$QUALIFY_PIN_CORE"}

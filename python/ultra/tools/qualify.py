@@ -19,7 +19,13 @@ that the shipped reranker then erased. This tool decides on the shipped `isosyll
    - ``regression``: S-half lower > 0 or full-DEV lower > 0;
    - ``no-win`` otherwise.
    CPU seconds per audio second (sum of the decode processes' user+sys) is reported as a proxy only;
-   energy claims need the R-protocol and the Mac campaign.
+   energy claims need the R-protocol and the Mac campaign. When the baseline decode comes from the
+   cache its CPU was measured at another time and load, so that ratio is marked not comparable
+   (a cached 32-job baseline against a fresh 64-job candidate once read 1.757x for a 1.03x model).
+5. optional ``--pin-core N``: a cost screen on one pinned core. The first ``--pin-utts`` S-half
+   utterances (by uid) are decoded by baseline and candidate in ABBA order, ``--pin-rounds`` times
+   each, one process per run, CPU from that process's rusage; the median per-pair ratio is reported.
+   It is a screen before an energy campaign, not an energy claim.
 
 Writes only ``qualify.json`` and ``qualify.md`` to ``--out`` (bundles and decodes stay under ``--cache``). The panel is not an input: it is a smoke test,
 never selection evidence.
@@ -186,19 +192,44 @@ def summarise(report: dict) -> dict:
     }
 
 
-def baseline_decode(args, rows, set_name: str, refs_sha: str) -> tuple[list[dict], float]:
+def run_pinned(isosyll: Path, bundle: Path, mode: str, wavs: list[str], core: int) -> float:
+    """One decode process on one core; returns its user+sys CPU seconds (from wait4's rusage)."""
+    p = subprocess.Popen(["taskset", "-c", str(core), str(isosyll), "transcribe", "--json", "--mode", mode,
+                          "--model", str(bundle), *wavs], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    _, status, ru = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    err = p.stderr.read().decode(errors="replace") if p.stderr else ""
+    if p.returncode:
+        raise QualifyError(f"pinned isosyll exited {p.returncode}: {err.strip()[-400:]}")
+    return ru.ru_utime + ru.ru_stime
+
+
+def pinned_screen(run, rounds: int) -> dict:
+    """ABBA pairs: ``run('a')``/``run('b')`` return CPU seconds; the median of per-pair b/a ratios."""
+    pairs = []
+    for k in range(rounds):
+        order = ("a", "b") if k % 2 == 0 else ("b", "a")
+        got = {who: run(who) for who in order}
+        pairs.append({"order": "".join(order).upper(), "a": got["a"], "b": got["b"], "ratio": got["b"] / got["a"]})
+    ratios = sorted(x["ratio"] for x in pairs)
+    mid = len(ratios) // 2
+    median = ratios[mid] if len(ratios) % 2 else (ratios[mid - 1] + ratios[mid]) / 2
+    return {"pairs": pairs, "median_ratio": median}
+
+
+def baseline_decode(args, rows, set_name: str, refs_sha: str) -> tuple[list[dict], float, bool]:
     key = hashlib.sha256("|".join([sha256_file(args.isosyll), sha256_file(args.baseline / "MANIFEST"),
                                     args.mode, set_name, refs_sha]).encode()).hexdigest()[:24]
     cache = args.cache / f"{key}.json"
     if cache.is_file():
         d = json.loads(cache.read_text())
-        return d["rows"], d["cpu_s"]
+        return d["rows"], d["cpu_s"], True
     scored, cpu = decode(args.isosyll, args.baseline, args.mode, rows, args.jobs)
     args.cache.mkdir(parents=True, exist_ok=True)
     tmp = cache.with_suffix(".tmp")
     tmp.write_text(json.dumps({"rows": scored, "cpu_s": cpu}))
     tmp.replace(cache)
-    return scored, cpu
+    return scored, cpu, False
 
 
 def pct(x: float) -> str:
@@ -219,8 +250,16 @@ def render_md(res: dict) -> str:
         lines.append(f"| {name} | {s['utterances']} | {pct(s['a_pooled'])} | {pct(s['b_pooled'])} | "
                      f"{pp(s['delta'])} | [{pp(s['lower'])}, {pp(s['upper'])}] |")
     c = res["cpu_proxy"]
-    lines += ["", f"CPU proxy (sum of decode-process CPU s / audio s, parallel, unpinned; not an energy claim): "
-              f"baseline {c['baseline']:.4f}, candidate {c['candidate']:.4f}, ratio {c['ratio']:.3f}.", "",
+    note = ("baseline from cache, measured at another time and load: ratio NOT comparable"
+            if c.get("baseline_cached") else "both decoded in this run")
+    lines += ["", f"CPU proxy (sum of decode-process CPU s / audio s, parallel, unpinned; not an energy claim; {note}): "
+              f"baseline {c['baseline']:.4f}, candidate {c['candidate']:.4f}, ratio {c['ratio']:.3f}.", ""]
+    if "pinned_cpu" in res:
+        pc = res["pinned_cpu"]
+        lines += [f"Pinned single-core CPU screen (core {pc['core']}, {pc['utterances']} S-half utts, "
+                  f"{pc['audio_s']:.0f} audio-s, ABBA x{len(pc['pairs'])}): median candidate/baseline "
+                  f"**{pc['median_ratio']:.4f}** (pairs: {', '.join(format(x['ratio'], '.4f') for x in pc['pairs'])}).", ""]
+    lines += [
               f"Binary `{res['isosyll_sha256'][:12]}`, baseline MANIFEST `{res['baseline_manifest_sha256'][:12]}`, "
               f"candidate MANIFEST `{res['candidate_manifest_sha256'][:12]}`.", ""]
     return "\n".join(lines)
@@ -241,6 +280,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--jobs", type=int, default=16)
     ap.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "ultra-qualify")
+    ap.add_argument("--pin-core", type=int, help="run the pinned single-core ABBA CPU screen on this core")
+    ap.add_argument("--pin-utts", type=int, default=96, help="S-half utterances (first by uid) in the screen")
+    ap.add_argument("--pin-rounds", type=int, default=4, help="ABBA pairs in the screen")
     args = ap.parse_args(argv)
 
     sets = dict(s.split("=", 1) for s in args.set)
@@ -266,10 +308,12 @@ def main(argv: list[str] | None = None) -> int:
     all_a: list[dict] = []
     all_b: list[dict] = []
     cpu_a = cpu_b = audio = 0.0
+    cached = False
     for set_name in ("s", "c"):
         rows = load_set(Path(sets[set_name]))
         refs_sha = sha256_file(Path(sets[set_name]) / "refs.jsonl")
-        a_rows, ca = baseline_decode(args, rows, set_name, refs_sha)
+        a_rows, ca, hit = baseline_decode(args, rows, set_name, refs_sha)
+        cached = cached or hit
         b_rows, cb = decode(args.isosyll, bundle, args.mode, rows, args.jobs)
         cpu_a, cpu_b = cpu_a + ca, cpu_b + cb
         audio += sum(r["duration_s"] for r in a_rows)
@@ -285,7 +329,15 @@ def main(argv: list[str] | None = None) -> int:
     res["sets"]["full"] = summarise(score(args.ultra_score, pa, pb))
     res["verdict"] = verdict(res["sets"]["s"], res["sets"]["full"])
     res["cpu_proxy"] = {"baseline": cpu_a / audio, "candidate": cpu_b / audio,
-                        "ratio": (cpu_b / cpu_a) if cpu_a else float("nan")}
+                        "ratio": (cpu_b / cpu_a) if cpu_a else float("nan"), "baseline_cached": cached}
+    if args.pin_core is not None:
+        sub = sorted(load_set(Path(sets["s"])), key=lambda r: r["uid"])[:args.pin_utts]
+        wavs = [r["wav"] for r in sub]
+        bundles = {"a": args.baseline, "b": bundle}
+        scr = pinned_screen(lambda who: run_pinned(args.isosyll, bundles[who], args.mode, wavs, args.pin_core),
+                            args.pin_rounds)
+        res["pinned_cpu"] = {"core": args.pin_core, "utterances": len(sub),
+                             "audio_s": sum(r["samples"] for r in sub) / 16000, **scr}
     (args.out / "qualify.json").write_text(json.dumps(res, indent=1) + "\n")
     (args.out / "qualify.md").write_text(render_md(res))
     print(render_md(res))
