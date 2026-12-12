@@ -1,0 +1,12 @@
+live  S   ami_train        B 48.918 -> 48.538   D 653->625  I 68->73  S 567->580
+live  S   ls_train_other   B 0.617 -> 0.596   D 8->7  I 5->5  S 47->46
+live  S   voxpopuli_train  B 22.560 -> 22.420   D 325->319  I 226->230  S 905->898
+live  SNS ami_train        B 48.918 -> 48.538   D 653->625  I 68->73  S 567->580
+live  SNS ls_train_other   B 0.617 -> 0.596   D 8->7  I 5->5  S 47->46
+live  SNS voxpopuli_train  B 22.560 -> 22.420   D 325->319  I 226->230  S 905->898
+final S   ami_train        B 44.360 -> 43.942   D 537->526  I 79->90  S 552->541
+final S   ls_train_other   B 0.545 -> 0.493   D 8->7  I 8->8  S 37->33
+final S   voxpopuli_train  B 19.337 -> 19.383   D 292->293  I 225->228  S 731->730
+final SNS ami_train        B 44.360 -> 43.942   D 537->526  I 79->90  S 552->541
+final SNS ls_train_other   B 0.545 -> 0.493   D 8->7  I 8->8  S 37->33
+final SNS voxpopuli_train  B 19.337 -> 19.383   D 292->293  I 225->228  S 731->730
