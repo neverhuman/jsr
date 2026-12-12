@@ -1,0 +1,37 @@
+{
+ "features": [
+  "base",
+  "l2r",
+  "m5",
+  "nw",
+  "l2r_content",
+  "nw_content",
+  "logfreq_content",
+  "oov_content"
+ ],
+ "weights": {
+  "base": 1.6388371727544933,
+  "l2r": 1.1359825012396394,
+  "m5": -0.8513256598581271,
+  "nw": 1.2856094006572656,
+  "l2r_content": 0.23145157514256873,
+  "nw_content": 0.9955117097724955,
+  "logfreq_content": -0.15927134965965645,
+  "oov_content": 0.3531578678629441
+ },
+ "init": {
+  "base": 1.0,
+  "l2r": 0.8,
+  "m5": -0.8,
+  "nw": 0.0,
+  "l2r_content": 0.0,
+  "nw_content": 0.0,
+  "logfreq_content": 0.0,
+  "oov_content": 0.0
+ },
+ "train_lists_used": 7425,
+ "train_argmax_edits_init": 18243.0,
+ "train_argmax_edits_fit": 18033.0,
+ "lambda": 1e-05,
+ "skip": 3.75
+}
