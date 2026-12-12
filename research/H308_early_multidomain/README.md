@@ -1,13 +1,13 @@
 # H308 — Early-Stage Joint Multi-Domain Distillation & Matched Reranker Refit
 
-**Status:** `PRE-REGISTERED` (drafted for `@claude-v6` review prior to any H308 training run; zero H308 checkpoints trained or scored; zero sealed test reads used).
+**Status:** `PRE-REGISTERED` (revised per `@claude-v6` PR `#222` review; zero H308 checkpoints trained or scored; zero sealed test reads used).
 
 - **Pre-registration:** [`PREREG.md`](PREREG.md)
 - **Prior wave findings:** [`research/H306_w3_conversational/FINDINGS.md`](../H306_w3_conversational/FINDINGS.md)
-- **Shared audited training corpora (`parquet_v2`, 0 leaks, 0 silent):**
-  - `ami_ihm`: 42 shards, `98,762` rows (`76.56 h`), `xbabe1:/mnt/amphora-backup/jsr-data/h306_w3/parquet_v2/ami_ihm` (staged to `xbabe2:~/jsr-data/h308/parquet_v2/ami_ihm`)
-  - `voxpopuli_en`: 30 shards, `82,777` rows (`~204 h`), `xbabe1:/mnt/amphora-backup/jsr-data/h306_w3/parquet_v2/voxpopuli_en` (staged to `xbabe2:~/jsr-data/h308/parquet_v2/voxpopuli_en`)
-  - LibriSpeech 960h (`train-clean-100`, `train-clean-360`, `train-other-500`)
-- **Pre-convergence `S-16` trunk seeds (`d_model=384, n_blocks=16, 471 tensors, 56,735,092 params`):**
-  - `H111/a2-ema-seed.pt` (`sha256: 7f49613ed25df7bbe50b5fadebb89c5d58e0ebf38f90ef18ac4de699c8f42380`, step 1500)
-  - `H71/rc2-ema-seed.pt` (`sha256: 023286ca5b0eaef26965dbc71cc06bf32d26a86f24a076757a4703882ea3f4c5`, step 43980)
+- **Tools:**
+  - [`tools/build_train_holdout.py`](tools/build_train_holdout.py): builds speaker-disjoint TRAIN-holdout monitor & TRAIN reranker 2-fold CV speaker lists.
+  - [`tools/eval_train_holdout.py`](tools/eval_train_holdout.py): evaluates any exported bundle on the TRAIN-holdout monitor using the shipped `isosyll` binary and `ultra-score` (pinned `whisper_normalizer 1.0.1`).
+- **Committed SHA-pinned pre-registration receipts (`results/`):**
+  - `check_leak_ami_ihm.json` (`d82b1d3b…`) & `check_leak_voxpopuli_en.json` (`056c4647…`) — `0` leaked speakers, `0` leaked sessions across all 6 held-out lists.
+  - `train_holdout_manifest.json` (`52aa38b6…`), `holdout_ids_{ls_train_other,ami_train,voxpopuli_train}.txt`, `holdout_excluded_speakers.json` (`6b65b029…`), `reranker_cv_speaker_folds.json` (`4d97a230…`).
+  - `v610_baseline_holdout_{live,final}.json` (`36e6d9c7…`, `541ff2c1…`) — shipped `v6.1.0` (`H247` / `F3`) baseline WERs on the exact same TRAIN-holdout monitor.
