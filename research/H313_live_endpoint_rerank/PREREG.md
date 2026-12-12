@@ -103,3 +103,32 @@ Branch `research/h313-live-rerank`, binary `isosyll.h313` sha256 `3f77bca963a548
 Hyps go to `/mnt/xbabe3-external/jsr/realworld_dev/hyps/h313/`. Only score reports and receipts are committed.
 
 No sealed O15 or LibriSpeech test set is read.
+
+## Amendment 1 (2026-12-12, registered before any decode of these arms): reranking on the H308 `a2_ls80` live model
+
+**Why:** H308 `h308_live_a2_ls80` step 2,000 (`weights.int8.safetensors` sha256 `d8a9107e…`) passed its own G1/G2 on
+realworld dev. Gemini's records: AMI −6.133 pp, VoxPopuli −1.340 pp. Its G3/G4 qualify run is in progress. If it qualifies,
+the best v6.2.0 is that model **plus** this reranker. `fitLive_s375.json` was fit on H247 n-best lists, so it must be shown to transfer.
+This amendment fixes the test before any such decode.
+
+**Precondition:** H308 `a2_ls80` step 2,000 passes its registered qualify gates (G3 S-half, G4-pre CPU). If it does not, this
+amendment is void and nothing below is decoded.
+
+**Arms (live mode, same binary `isosyll.h313`, same runner and sets as §3):**
+
+| Arm | Bundle | Flags |
+|---|---|---|
+| **A** | the qualify candidate bundle (`h308/bundles/a2_ls80_s2000`: shipped model with the five live files replaced) | defaults |
+| **AR** | the same | `--live-rerank fitLive_s375.json` (unchanged fit, no refit, no sweeps) |
+
+**Gates (AR vs A, paired), as §5:**
+- **K1′:** S-half upper bound **< 0**.
+- **K2′ / K3′:** AMI and VoxPopuli upper bound **≤ +0.10 pp**.
+- **Reported:** AR vs the shipped v6.1.0 live (H313 arm B) on every set, which is the release headline. C-half described.
+- **K4/K5 (CPU and energy):** carried by the H313 measurements. The reranker's cost does not depend on the acoustic
+  weights (same shapes and same n-best size), and H308 measures the model's own cost. The release energy campaign then
+  measures the shipped combination as one arm.
+
+**Outcomes:**
+- **K1′–K3′ pass:** v6.2.0 ships `a2_ls80` + reranker.
+- **Any fail:** v6.2.0 ships the variant that passed all of its own gates, with the result published.
