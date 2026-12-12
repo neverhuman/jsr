@@ -1,7 +1,7 @@
 """H313 (copied from H309 with an `--extra` flag pass-through): decode a DEV set session by session.
 
     python3 run_sessions.py --isosyll BIN --model DIR --mode live|final --set ami|voxpopuli|librispeech \
-        --refs DIR/refs.jsonl --wav-dir DIR/wav --out OUT.jsonl [--session-bias] [--jobs N] [--extra FLAG ...]
+        --refs DIR/refs.jsonl --wav-dir DIR/wav --out OUT.jsonl [--session-bias] [--jobs N] [--extra="FLAGS"]
 
 Sessions and order follow H309 PREREG.md section 3. Default decoding is per-file independent (H309: 0 diffs). Writes one JSON line per utterance in ultra-score's input form
 (id, speaker, dataset, ref, hyp, duration_s). For realworld sets the reference is `ref_whisper`, and the hypothesis
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -67,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wav-dir", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--session-bias", action="store_true")
-    ap.add_argument("--extra", nargs="*", default=[], help="extra isosyll transcribe flags, e.g. --live-rerank FIT")
+    ap.add_argument("--extra", default="", help="extra isosyll transcribe flags as one string, e.g. --extra='--live-rerank FIT'")
     ap.add_argument("--jobs", type=int, default=32)
     a = ap.parse_args(argv)
 
@@ -79,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     hyp: dict[str, str] = {}
     with ThreadPoolExecutor(a.jobs) as ex:
         futs = [ex.submit(decode_session, a.isosyll, a.model, a.mode, [wav[r["uid"]] for r in sessions[s]],
-                          a.session_bias, a.extra) for s in order]
+                          a.session_bias, shlex.split(a.extra)) for s in order]
         for f in futs:
             hyp.update(f.result())
 
