@@ -61,6 +61,7 @@ OPTIONS:
     --session-bias      opt-in session lexical memory across utterances in one invocation
     --session-bias-bonus F  log-prob bonus for recurring session words (default 0.75)
     --blank-penalty F   opt-in per-frame blank penalty (default: live 0.24, final 0.0)
+    --bias-no-prefix    --vocab/--session-bias phrases earn their bonus only when completed
     -h, --help          show this help
 
 Output is one line of text per file, prefixed with `<path>TAB` when several files are given.
@@ -247,6 +248,11 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
         };
         let trie = ultra_engine::ContextBiasTrie::from_phrases(model, &static_phrases)
             .map_err(|e| e.to_string())?;
+        let trie = if a.bias_no_prefix {
+            trie.without_prefix_credit()
+        } else {
+            trie
+        };
         if !trie.is_empty() {
             let arc = std::sync::Arc::new(trie);
             match &mut dec {
@@ -291,6 +297,11 @@ fn transcribe(a: &TranscribeArgs) -> Result<(), Failure> {
                 };
                 let trie = ultra_engine::ContextBiasTrie::from_phrases(model, &merged)
                     .map_err(|e| e.to_string())?;
+                let trie = if a.bias_no_prefix {
+                    trie.without_prefix_credit()
+                } else {
+                    trie
+                };
                 let opt = (!trie.is_empty()).then(|| std::sync::Arc::new(trie));
                 match &mut dec {
                     Dec::Final(d) => d.set_context_bias(opt),

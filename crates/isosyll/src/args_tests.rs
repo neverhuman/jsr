@@ -372,3 +372,15 @@ fn transcribe_blank_penalty_is_opt_in_and_validated() {
     assert!(p("transcribe --blank-penalty inf a.wav").is_err());
     assert!(p("transcribe --blank-penalty a.wav").is_err());
 }
+
+#[test]
+fn transcribe_bias_no_prefix_is_opt_in() {
+    let Ok(Command::Transcribe(def)) = p("transcribe --session-bias a.wav") else {
+        panic!("default")
+    };
+    assert!(!def.bias_no_prefix);
+    let Ok(Command::Transcribe(on)) = p("transcribe --session-bias --bias-no-prefix a.wav") else {
+        panic!("no-prefix on")
+    };
+    assert!(on.bias_no_prefix && on.session_bias);
+}

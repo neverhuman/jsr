@@ -41,6 +41,8 @@ pub struct TranscribeArgs {
     pub session_bias_bonus: f32,
     /// Opt-in override of the per-frame blank penalty (live default 0.24, final 0.0).
     pub blank_penalty: Option<f32>,
+    /// Opt-in: context-bias phrases earn their bonus only on completion (no prefix credit).
+    pub bias_no_prefix: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -378,6 +380,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
         session_bias: false,
         session_bias_bonus: 0.75,
         blank_penalty: None,
+        bias_no_prefix: false,
     };
     let mut only_files = false;
     while let Some(raw) = c.next() {
@@ -430,6 +433,7 @@ fn parse_transcribe(c: &mut Cursor) -> Result<Command, String> {
                 }
             }
             "--session-bias" => a.session_bias = true,
+            "--bias-no-prefix" => a.bias_no_prefix = true,
             "--session-bias-bonus" => {
                 let v = val(c)?;
                 a.session_bias_bonus = v

@@ -216,28 +216,8 @@ impl ContextBiasTrie {
             }
         }
 
-        // 5. Compute exact per-node `max_delta` upper bound over ALL tokens `0..vocab`.
-        //    Every `step(u, k)` either matches a child of some node `a` on the failure chain
-        //    `u -> fail(u) -> ... -> 0`, or falls back to root `0` (`delta = -nodes[u].potential`).
-        for u in 0..n {
-            let u_pot = nodes[u].potential;
-            let mut md = -u_pot;
-            let mut a = u;
-            loop {
-                for &(_, child) in &nodes[a].children {
-                    let c = &nodes[child as usize];
-                    let d = c.emit_total + c.potential - u_pot;
-                    if d > md {
-                        md = d;
-                    }
-                }
-                if a == 0 {
-                    break;
-                }
-                a = nodes[a].fail as usize;
-            }
-            nodes[u].max_delta = md;
-        }
+        // 5. Exact per-node `max_delta` upper bound over ALL tokens `0..vocab`.
+        compute_max_delta(&mut nodes);
 
         Ok(Self {
             vocab,
@@ -352,6 +332,19 @@ impl ContextBiasTrie {
         Self::from_phrases(model, &phrases)
     }
 
+    /// Drop all partial prefix credit (H311): a phrase earns its bonus only on completion.
+    ///
+    /// Every node's `potential` becomes `0.0` and `max_delta` is recomputed, so `step` returns
+    /// exactly the completed-phrase `emit_total`. Completed-phrase credit is unchanged.
+    #[must_use]
+    pub fn without_prefix_credit(mut self) -> Self {
+        for node in &mut self.nodes {
+            node.potential = 0.0;
+        }
+        compute_max_delta(&mut self.nodes);
+        self
+    }
+
     /// Compile active recurring words from [`SessionLexicalMemory`] into a trie (`None` if empty).
     pub fn from_session_memory(
         model: &Model,
@@ -422,6 +415,31 @@ impl ContextBiasTrie {
         let dst = &self.nodes[next as usize];
         let delta = dst.emit_total + dst.potential - u_pot;
         (next, delta)
+    }
+}
+
+/// Exact per-node `max_delta` upper bound over ALL tokens `0..vocab`.
+/// Every `step(u, k)` either matches a child of some node `a` on the failure chain
+/// `u -> fail(u) -> ... -> 0`, or falls back to root `0` (`delta = -nodes[u].potential`).
+fn compute_max_delta(nodes: &mut [TrieNode]) {
+    for u in 0..nodes.len() {
+        let u_pot = nodes[u].potential;
+        let mut md = -u_pot;
+        let mut a = u;
+        loop {
+            for &(_, child) in &nodes[a].children {
+                let c = &nodes[child as usize];
+                let d = c.emit_total + c.potential - u_pot;
+                if d > md {
+                    md = d;
+                }
+            }
+            if a == 0 {
+                break;
+            }
+            a = nodes[a].fail as usize;
+        }
+        nodes[u].max_delta = md;
     }
 }
 
