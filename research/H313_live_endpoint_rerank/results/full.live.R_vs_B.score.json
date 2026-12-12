@@ -1,0 +1,204 @@
+{
+  "schema": "ultra.score-report/v1",
+  "normaliser_id": "ultra-en-wer-norm/v1",
+  "normaliser_sha256": "988c59acad873bf0a0c50bdcf434dde0b5125cf51c2cef887bfc63f4f89113e8",
+  "weights": {
+    "dev-clean": 0.5,
+    "dev-other": 0.5
+  },
+  "weights_sha256": "01dbcb5f901deeb0179fc9eea2ecad5e322c37f198603634ae53211c353f10be",
+  "system_a": {
+    "utterances": 5567,
+    "datasets": {
+      "dev-clean": {
+        "counts": {
+          "ref_words": 54691,
+          "hyp_words": 54652,
+          "matches": 53271,
+          "substitutions": 1250,
+          "deletions": 170,
+          "insertions": 131
+        },
+        "wer": 0.028359327860159808,
+        "utterances": 2703,
+        "speakers": 40,
+        "silence": {
+          "utterances": 0,
+          "inserted_words": 0,
+          "false_transcript_utterances": 0,
+          "seconds": null,
+          "insertions_per_hour": null,
+          "false_transcripts_per_hour": null
+        }
+      },
+      "dev-other": {
+        "counts": {
+          "ref_words": 51363,
+          "hyp_words": 51279,
+          "matches": 47649,
+          "substitutions": 3248,
+          "deletions": 466,
+          "insertions": 382
+        },
+        "wer": 0.07974612074839865,
+        "utterances": 2864,
+        "speakers": 33,
+        "silence": {
+          "utterances": 0,
+          "inserted_words": 0,
+          "false_transcript_utterances": 0,
+          "seconds": null,
+          "insertions_per_hour": null,
+          "false_transcripts_per_hour": null
+        }
+      }
+    },
+    "pooled_wer": 0.05324645935089671,
+    "macro_wer": 0.05405272430427923
+  },
+  "system_b": {
+    "utterances": 5567,
+    "datasets": {
+      "dev-clean": {
+        "counts": {
+          "ref_words": 54691,
+          "hyp_words": 54693,
+          "matches": 53443,
+          "substitutions": 1117,
+          "deletions": 131,
+          "insertions": 133
+        },
+        "wer": 0.025250955367427913,
+        "utterances": 2703,
+        "speakers": 40,
+        "silence": {
+          "utterances": 0,
+          "inserted_words": 0,
+          "false_transcript_utterances": 0,
+          "seconds": null,
+          "insertions_per_hour": null,
+          "false_transcripts_per_hour": null
+        }
+      },
+      "dev-other": {
+        "counts": {
+          "ref_words": 51363,
+          "hyp_words": 51359,
+          "matches": 48051,
+          "substitutions": 2923,
+          "deletions": 389,
+          "insertions": 385
+        },
+        "wer": 0.07197788291182369,
+        "utterances": 2864,
+        "speakers": 33,
+        "silence": {
+          "utterances": 0,
+          "inserted_words": 0,
+          "false_transcript_utterances": 0,
+          "seconds": null,
+          "insertions_per_hour": null,
+          "false_transcripts_per_hour": null
+        }
+      }
+    },
+    "pooled_wer": 0.047881268033266075,
+    "macro_wer": 0.0486144191396258
+  },
+  "comparison": {
+    "macro_delta": {
+      "observed_a": 0.05405272430427923,
+      "observed_b": 0.0486144191396258,
+      "delta": -0.005438305164653427,
+      "relative_delta": -0.10061112061696563,
+      "lower": -0.006144104898643851,
+      "upper": -0.004753539678345346,
+      "replicates": 10000,
+      "seed": 20260101,
+      "alpha": 0.05,
+      "strata": [
+        {
+          "dataset": "dev-clean",
+          "clusters": 40,
+          "den": 54691,
+          "sparse": false
+        },
+        {
+          "dataset": "dev-other",
+          "clusters": 33,
+          "den": 51363,
+          "sparse": false
+        }
+      ],
+      "limited": false
+    },
+    "pooled_delta": {
+      "observed_a": 0.05324645935089671,
+      "observed_b": 0.047881268033266075,
+      "delta": -0.005365191317630635,
+      "relative_delta": -0.10076146626527349,
+      "lower": -0.006085435463082309,
+      "upper": -0.004668481137068116,
+      "replicates": 10000,
+      "seed": 20260101,
+      "alpha": 0.05,
+      "strata": [
+        {
+          "dataset": "dev-clean",
+          "clusters": 40,
+          "den": 54691,
+          "sparse": false
+        },
+        {
+          "dataset": "dev-other",
+          "clusters": 33,
+          "den": 51363,
+          "sparse": false
+        }
+      ],
+      "limited": false
+    },
+    "per_dataset": {
+      "dev-clean": {
+        "observed_a": 0.028359327860159808,
+        "observed_b": 0.025250955367427913,
+        "delta": -0.003108372492731895,
+        "relative_delta": -0.10960670535138625,
+        "lower": -0.003891764878657708,
+        "upper": -0.0023221953961554756,
+        "replicates": 10000,
+        "seed": 20260101,
+        "alpha": 0.05,
+        "strata": [
+          {
+            "dataset": "dev-clean",
+            "clusters": 40,
+            "den": 54691,
+            "sparse": false
+          }
+        ],
+        "limited": false
+      },
+      "dev-other": {
+        "observed_a": 0.07974612074839865,
+        "observed_b": 0.07197788291182369,
+        "delta": -0.007768237836574959,
+        "relative_delta": -0.09741210937499992,
+        "lower": -0.008919989234495745,
+        "upper": -0.006649247328601511,
+        "replicates": 10000,
+        "seed": 20260101,
+        "alpha": 0.05,
+        "strata": [
+          {
+            "dataset": "dev-other",
+            "clusters": 33,
+            "den": 51363,
+            "sparse": false
+          }
+        ],
+        "limited": false
+      }
+    }
+  }
+}
