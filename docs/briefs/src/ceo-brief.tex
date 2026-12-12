@@ -59,7 +59,7 @@
   \vspace{0pt}
   \colheading{What Isosyll v6.2.0 Changes: Sharper Live, Half-Cost Final}
   {\fontsize{8.25}{10.2}\selectfont
-  \textbf{Isosyll} writes words as a person talks at \textbf{\ColdLiveSpeed\x{} real time} (streaming baseline, \ColdHeadCorePct\% of one core, \ColdLiveRss\,MB RAM). In \textbf{\releasever{}}, end-of-file H261 reranking cuts live WER to \textbf{\VsixTwoPanelLiveWer\% panel} (\VsixTwoPanelLiveClean\% clean, \VsixTwoFullLiveWer\% full DEV), \textbf{\VsixTwoAmiLiveDelta\,pp} on AMI meetings, and \textbf{\VsixTwoVoxLiveDelta\,pp} on VoxPopuli at \textbf{\VsixTwoZenLiveEnergyX\x{} Zen~2 / \VsixTwoMacLiveEnergyX\x{} M3 Ultra energy} (\texttt{--no-live-rerank} restores v6.1).
+  \textbf{Isosyll} writes words as a person talks at \textbf{\ColdLiveSpeed\x{} real time} (\ColdHeadCorePct\% of one core, \ColdLiveRss\,MB RAM). In \textbf{\releasever{}}, end-of-file H261 reranking cuts live WER to \textbf{\VsixTwoPanelLiveWer\% panel} (\VsixTwoPanelLiveClean\% clean, \VsixTwoFullLiveWer\% full DEV), \textbf{\VsixTwoAmiLiveDelta\,pp} on AMI meetings, and \textbf{\VsixTwoVoxLiveDelta\,pp} on VoxPopuli at \textbf{\VsixTwoZenLiveEnergyX\x{} Zen~2 / \VsixTwoMacLiveEnergyX\x{} M3 Ultra energy} (\texttt{--no-live-rerank} restores v6.1).
 
   \vspace{2pt}
   Commit-only final keeps the signed INT8 weights unchanged (\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text), running at \textbf{\VsixTwoZenFinJ\,J / \VsixTwoZenFinSpeed\x} in R14 Zen~2 and \textbf{\VsixMacFinEnergyX\x{} process energy} (\VsixMacFinRssSavedMb\,MB less RAM) on Apple \mbox{M3 Ultra} while reaching \textbf{\ColdHeadWer\%} panel WER (\FinFullClean\% full-DEV clean).
@@ -75,7 +75,7 @@
   \briefherographic{0.90\linewidth}{4.00in}\par
   \vspace{2.5pt}
   \raggedright
-  \noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}\textbf{\color{ink}Executive takeaway:} Every recognizer decoded the same 730 LibriSpeech DEV recordings (\ColdAudioMinutes\,min) on one pinned AMD Zen~2 core. Isosyll live leads the streaming field on throughput and core energy; final achieves the lowest dev-clean WER at $\geq 14\times$ (\FinCZipDelta\,pp vs.\ Zipformer on unselected DEV; live \LookLiveCZipDelta\,pp, not significant).}
+  \noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}\textbf{\color{ink}Executive takeaway:} Every recognizer decoded the same 730 LibriSpeech DEV recordings (\ColdAudioMinutes\,min) on one pinned AMD Zen~2 core. Isosyll live leads the streaming field on throughput and core energy; final achieves the lowest dev-clean WER at $\geq 14\times$ (\FinCZipDelta\,pp vs.\ Zipformer on unselected DEV; v6.2 live \VsixTwoCZipDelta\,pp).}
 \end{tcolorbox}
 
 % ==================== PAGE 2 =================================================
@@ -165,7 +165,7 @@ isosyll transcribe meeting.wav
     \begin{itemize}[leftmargin=1.10em,itemsep=1.3pt,topsep=1.8pt]
       \item \textbf{Unchanged model weights:} \releasever{} is an engine major on the signed v4.2.0 INT8 weights; no unshipped WER lift is claimed. Final meets its edit gates; live shipped by owner decision.
       \item \textbf{One benchmark, read English:} Accuracy is LibriSpeech DEV (audiobooks). No test-set results are claimed; conversational, accented or noisy speech may rank differently.
-      \item \textbf{Live vs.\ final accuracy:} On unselected DEV, live is \LookLiveCZipDelta\,pp vs.\ Zipformer (not significant); final beats Zipformer by \FinCZipDelta\,pp (\ColdHeadWer\% panel WER).
+      \item \textbf{Live vs.\ final accuracy:} On unselected DEV, v6.2 live is \VsixTwoCZipDelta\,pp vs.\ Zipformer (lower); final beats Zipformer by \FinCZipDelta\,pp (\ColdHeadWer\% panel WER).
       \item \textbf{Separate energy meters:} Zen~2 core-MSR J/s and Apple \mbox{M3 Ultra} OS process-energy estimates are never mixed; neither is wall power.
       \item \textbf{Bigger models are more accurate:} 0.6B-parameter models (Nemotron, Parakeet) make fewer errors at far higher compute.
       \item \textbf{No latency claim here:} Benchmark receipts measure throughput, accuracy, memory, and energy scope only.

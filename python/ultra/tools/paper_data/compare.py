@@ -243,8 +243,11 @@ def add_comparison(rows: list[dict], headline: dict, rec: Records, extras: dict 
             f"{fmt(100.0 * (live_pair.get('rss') or lv['rss_mb'] / light['_d']['rss_mb']), 0)}\\% of matched streaming "
             f"{_name(light)} ({fmt(light['_d']['rss_mb'], 0)}\\,MB) and "
             f"{fmt(heavy['_d']['rss_mb'] / lv['rss_mb'], 1)}$\\times$ less than {_name(heavy)} "
-            f"({fmt(heavy['_d']['rss_mb'], 0)}\\,MB, timed separately); loading the larger 5-gram LM for the commit pass raises peak RSS to "
-            f"{fmt(h['rss_mb'], 0)}\\,MB.", "memory")
+            f"({fmt(heavy['_d']['rss_mb'], 0)}\\,MB, timed separately); "
+            + (f"loading the larger 5-gram LM for the commit pass raises peak RSS to {fmt(h['rss_mb'], 0)}\\,MB."
+               if h["rss_mb"] > lv["rss_mb"] else
+               f"the final pass peaks at {fmt(h['rss_mb'], 0)}\\,MB."),
+            "memory")
         say("ColdIntroLiveItem", f"160\\,ms {decode} with no endpoint detector required, using "
             f"{fmt(100.0 * lv['cpu'], 1)}\\% of one quiet Zen~2 core ({speed_text(lv['speed'])}$\\times$ real time, "
             f"{fmt(lv['rss_mb'], 0)}\\,MB peak RAM{w_lv})---"

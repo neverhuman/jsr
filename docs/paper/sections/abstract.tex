@@ -1,8 +1,8 @@
 An always-on speech recogniser must keep CPU cost low while audio arrives.
 \ultra{} runs a pure-Rust streaming transducer with \ColdHeadModel\,MB INT8 artifacts. On one pinned quiet Zen~2 core,
-\ultra{} live (160\,ms, +LM) reaches \ColdLiveSpeed$\times$ real time, \ColdLiveWer\% WER, and
+\ultra{} v6.2 live (160\,ms, +LM) reaches \ColdLiveSpeed$\times$ real time, \ColdLiveWer\% WER, and
 \ColdLiveWatts\,J/audio-s: \VsSpeedXOne$\times$ Zipformer INT8's throughput at \VsEnergyPctOne\% of its idle-subtracted core energy.
 In v6.0--v6.2, commit-only final (\VsixGtenUtts/\VsixGtenUtts{} identical 16\,kHz text) cuts \mbox{M3 Ultra} energy to \VsixMacFinEnergyX$\times$ (\VsixTwoZenFinJ\,J / \VsixTwoZenFinSpeed$\times$ R14); v6.2 live reranking reaches \VsixTwoPanelLiveWer\% panel (\VsixTwoFullLiveWer\% DEV, \VsixTwoAmiLiveDelta\pp{} AMI) at \VsixTwoZenLiveEnergyX$\times$ Zen~2 / \VsixTwoMacLiveEnergyX$\times$ M3 energy.
 \ultra{} final reaches \ColdHeadWer\% WER (\FinPanelClean\% dev-clean) at \ColdHeadSpeed$\times$,
-lowest dev-clean WER at $\geq 14\times$ (\FinCZipDelta\pp vs.\ Zipformer on unselected DEV; live \LookLiveCZipDelta\pp, n.s.).
+lowest dev-clean WER at $\geq 14\times$ (\FinCZipDelta\pp vs.\ Zipformer on unselected DEV; v6.2 live \VsixTwoCZipDelta\pp).
 Final meets its edit gates; live (\LookLivePanelEdits{} vs.\ \CandGateLivePanel) shipped by owner decision. LibriSpeech DEV only.

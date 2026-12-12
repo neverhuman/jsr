@@ -1,0 +1,338 @@
+{
+ "schema": "jsr.energy-bench/v1",
+ "arm": "b7-r14-anchor730-live",
+ "note": null,
+ "machine": "xbabe0",
+ "energy_method": "amd-msr-core-energy-0xC001029A+package-0xC001029B, idle-subtracted, exact phase boundaries",
+ "joules_per_audio_s": 0.331085,
+ "watts_per_stream": 0.331085,
+ "joules_per_audio_s_package": 0.813376,
+ "watts_per_stream_package": 0.813376,
+ "joules_per_audio_s_package_robust": 0.778679,
+ "watts_per_busy_core": 10.5252,
+ "watts_per_busy_core_package": 25.8573,
+ "watts_per_busy_core_package_robust": 24.7543,
+ "idle_watts": 62.6079,
+ "cpu_s_per_audio_s": 0.0314564,
+ "repetitions": 1,
+ "clean_repetitions": {
+  "core": 1,
+  "package": 0
+ },
+ "repetitions_disagree": false,
+ "flags": [
+  "foreign_load_changed",
+  "no_clean_package_rep"
+ ],
+ "summary": {
+  "joules_per_audio_s": {
+   "median": 0.331085,
+   "min": 0.331085,
+   "max": 0.331085,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "joules_per_audio_s_package": {
+   "median": 0.813376,
+   "min": 0.813376,
+   "max": 0.813376,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "gross_joules_per_audio_s": {
+   "median": 0.331377,
+   "min": 0.331377,
+   "max": 0.331377,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "watts_per_busy_core": {
+   "median": 10.5252,
+   "min": 10.5252,
+   "max": 10.5252,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "watts_per_busy_core_package": {
+   "median": 25.8573,
+   "min": 25.8573,
+   "max": 25.8573,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "net_watts": {
+   "median": 10.5209,
+   "min": 10.5209,
+   "max": 10.5209,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "net_watts_package": {
+   "median": 25.8466,
+   "min": 25.8466,
+   "max": 25.8466,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "run_watts": {
+   "median": 10.5302,
+   "min": 10.5302,
+   "max": 10.5302,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "run_watts_package": {
+   "median": 88.4545,
+   "min": 88.4545,
+   "max": 88.4545,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "idle_watts_cores": {
+   "median": 0.00929848,
+   "min": 0.00929848,
+   "max": 0.00929848,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "idle_watts": {
+   "median": 62.6079,
+   "min": 62.6079,
+   "max": 62.6079,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "joules_per_audio_s_package_robust": {
+   "median": 0.778679,
+   "min": 0.778679,
+   "max": 0.778679,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "watts_per_busy_core_package_robust": {
+   "median": 24.7543,
+   "min": 24.7543,
+   "max": 24.7543,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "net_watts_package_robust": {
+   "median": 24.744,
+   "min": 24.744,
+   "max": 24.744,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "cpu_s_per_audio_s": {
+   "median": 0.0314564,
+   "min": 0.0314564,
+   "max": 0.0314564,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "wall_seconds": {
+   "median": 165.513,
+   "min": 165.513,
+   "max": 165.513,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  },
+  "mean_mhz": {
+   "median": 4271.42,
+   "min": 4271.42,
+   "max": 4271.42,
+   "spread": 0.0,
+   "spread_pct": 0.0,
+   "stdev": null,
+   "n": 1
+  }
+ },
+ "reps": [
+  {
+   "rep": 1,
+   "started_utc": "2026-12-12T13:30:03Z",
+   "wall_seconds": 165.513,
+   "cpu_seconds": 165.447,
+   "exit_codes": [
+    0
+   ],
+   "peak_rss_bytes": 109477888,
+   "loadavg_before": "0.82 1.65 2.25 1/3965 3702744",
+   "loadavg_after": "1.44 1.62 2.14 1/3960 3706646",
+   "core": {
+    "run_watts": 10.5302,
+    "idle_watts": 0.00929848,
+    "net_watts": 10.5209,
+    "net_joules": 1741.36,
+    "joules_per_audio_s": 0.331085,
+    "gross_joules_per_audio_s": 0.331377,
+    "joules_per_cpu_s": 10.5252,
+    "idle_before_watts": 0.00937365,
+    "idle_after_watts": 0.00922331,
+    "run_window_seconds": 165.515,
+    "per_second_watts_stdev": 0.160839,
+    "run_watts_median": 10.5084,
+    "idle_watts_median": 0.00624106,
+    "net_watts_median": 10.5022,
+    "joules_per_audio_s_median": 0.330498,
+    "joules_per_cpu_s_median": 10.5066
+   },
+   "net_watts_by_core": {
+    "54": 10.5209
+   },
+   "package": {
+    "run_watts": 88.4545,
+    "idle_watts": 62.6079,
+    "net_watts": 25.8466,
+    "net_joules": 4278.0,
+    "joules_per_audio_s": 0.813376,
+    "gross_joules_per_audio_s": 2.78361,
+    "joules_per_cpu_s": 25.8573,
+    "idle_before_watts": 61.8857,
+    "idle_after_watts": 63.3302,
+    "run_window_seconds": 165.515,
+    "per_second_watts_stdev": 4.0041,
+    "run_watts_median": 87.118,
+    "idle_watts_median": 62.374,
+    "net_watts_median": 24.744,
+    "joules_per_audio_s_median": 0.778679,
+    "joules_per_cpu_s_median": 24.7543
+   },
+   "package_sysfs_over_msr": 0.999948,
+   "other_cores": {
+    "run_watts": 5.79251,
+    "idle_watts": 4.30235,
+    "idle_before_watts": 4.38711,
+    "idle_after_watts": 4.21759
+   },
+   "mean_mhz": 4271.42,
+   "busy": {
+    "sibling_busy_fraction_run": 0.0,
+    "pinned_busy_fraction_run": 0.99994,
+    "pinned_busy_fraction_idle": 0.0,
+    "elsewhere_busy_cpus_run": 0.542923,
+    "elsewhere_busy_cpus_idle": 0.60196
+   },
+   "audio_seconds": 5259.56,
+   "cpu_s_per_audio_s": 0.0314564,
+   "flags": [
+    "foreign_load_changed"
+   ]
+  }
+ ],
+ "command": [
+  "/home/ubuntu/jsr-data/opponents/energy/v31_3bd85e9e/bin/ultra-cold-wav",
+  "--chunk",
+  "4",
+  "--beam",
+  "4",
+  "--beam-max-symbols",
+  "1",
+  "--beam-margin",
+  "0.0",
+  "--lm",
+  "/home/ubuntu/jsr-data/opponents/energy/v31_3bd85e9e/lms/c4_p0_0_10_40.v2.ulm",
+  "--lm-weight",
+  "0.70",
+  "--lodr-weight",
+  "0.50",
+  "--blank-penalty",
+  "0.0",
+  "r1-engine-int8",
+  "/home/ubuntu/jsr-data/opponents/energy/v31_3bd85e9e/model_rc2",
+  "audio/panel730",
+  "runs/out/r14/b7-r14-anchor730-live/rep{rep}-w{worker}.jsonl"
+ ],
+ "env": {
+  "OMP_NUM_THREADS": "1",
+  "OMP_THREAD_LIMIT": "1",
+  "MKL_NUM_THREADS": "1"
+ },
+ "cpus": [
+  54
+ ],
+ "measured_cores": [
+  54
+ ],
+ "smt_siblings_kept_idle": [
+  118
+ ],
+ "observer_cpu": 52,
+ "workers": 1,
+ "audio_seconds_per_worker": 5259.56,
+ "audio_files_per_worker": 730,
+ "audio_rate_per_worker": null,
+ "audio_manifest_sha256": "010aa985e8c677d4daf43561dd9600d1ad27429494e88b74c177825a8cbc3963",
+ "trim_seconds": 0.0,
+ "idle_seconds": 60.0,
+ "settle_seconds": 5.0,
+ "interval_seconds": 1.0,
+ "samples": 302,
+ "energy_unit_j": 1.52588e-05,
+ "thresholds": {
+  "sibling_busy": 0.01,
+  "foreign_watts": 1.0,
+  "idle_drift_core": 0.2,
+  "idle_drift_package": 2.0,
+  "on_cpu": 0.98,
+  "rep_spread_pct": 5.0
+ },
+ "busy_workers": 1,
+ "host": {
+  "hostname": "xbabe0",
+  "kernel": "6.8.0-149-generic",
+  "cpu_model": "AMD Ryzen Threadripper PRO 3995WX 64-Cores",
+  "cpu_vendor": "AuthenticAMD",
+  "microcode": "0x830107d",
+  "governor": {
+   "54": "schedutil"
+  },
+  "cpufreq_driver": "acpi-cpufreq",
+  "boost": "1",
+  "smt_active": "1",
+  "idle_states": [
+   "POLL",
+   "C1",
+   "C2"
+  ],
+  "online_cpus": "0-127"
+ },
+ "sha256": {
+  "/home/ubuntu/jsr-data/opponents/energy/v31_3bd85e9e/bin/ultra-cold-wav": "2f3f01af6dda7f1b4b7fe66b999a076d62c26117c87b61a965d8dd4301609848",
+  "/home/ubuntu/jsr-data/opponents/energy/v31_3bd85e9e/model_rc2": "30a4a18acd2d21eaef4795fb5b5b0d520e200b1279e2493192ddb5383bf694c1",
+  "/home/ubuntu/jsr-data/opponents/energy/v31_3bd85e9e/lms/c4_p0_0_10_40.v2.ulm": "113c45627a2e646211a57cbb43086db8adcd64e6c83a4f78793448555e392a2e"
+ },
+ "tool_sha256": "9faf97a462a59cf267b695da72c6fa11628cfab11b830ee3ec7aed7e5dc1ed5d"
+}

@@ -4,10 +4,10 @@ An always-on speech recogniser should barely register on the CPU and energy budg
 presented \ultra{}, a compact streaming Conformer transducer and pure-Rust integer-exact CPU engine
 evaluated directly against all \ColdComparatorCount{} timed public open-weights CPU
 comparators on the same 730-utterance LibriSpeech DEV panel. On one pinned quiet Zen~2 core, \ultra{} live
-streams at \ColdLiveSpeed$\times$ real time and \ColdLiveWatts\,J/audio-s (\ColdLiveWer\% panel / \LookLiveFullWer\% full DEV,
+streams at \ColdLiveSpeed$\times$ real time and \ColdLiveWatts\,J/audio-s (\ColdLiveWer\% panel / \VsixTwoFullLiveWer\% full DEV,
 \ColdLiveRss\,MB RAM); commit-only v6.0--v6.2 final (\ColdHeadModel\,MB INT8, \VsixGtenUtts/\VsixGtenUtts{} parity) cuts \mbox{M3 Ultra} energy to \VsixMacFinEnergyX$\times$ (\VsixTwoZenFinJ\,J / \VsixTwoZenFinSpeed$\times$ R14) at \ColdHeadWer\% panel WER (\FinFullClean\% clean), and v6.2 live reranking reaches \VsixTwoPanelLiveWer\% panel (\VsixTwoFullLiveWer\% DEV, \VsixTwoAmiLiveDelta\pp{} AMI, \VsixTwoVoxLiveDelta\pp{} Vox) at \VsixTwoZenLiveEnergyX$\times$ Zen~2 / \VsixTwoMacLiveEnergyX$\times$ M3 energy. Transcripts match across \CandIsaRuns{} witness + \VsixGtenRuns{} G10 INT8/W4 runs.
-On unselected DEV, \ultra{} final is lower than Zipformer INT8 (\FinCZipDelta\pp) and live is not significantly
-different (\LookLiveCZipDelta\pp). The final pass has the lowest measured dev-clean WER among timed CPU recognisers at $\geq 14\times$ real time.
+On unselected DEV, \ultra{} final is lower than Zipformer INT8 (\FinCZipDelta\pp) and v6.2 live is lower too
+(\VsixTwoCZipDelta\pp). The final pass has the lowest measured dev-clean WER among timed CPU recognisers at $\geq 14\times$ real time.
 All results are exploratory and use development data only.
 
 \para{Toward a personal model.} A small, cheap-to-run always-on recogniser is the right base for later

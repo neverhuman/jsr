@@ -333,9 +333,13 @@ def test_money_speed_comparison_uses_true_positions():
     assert ticks
     assert [int(tick) for tick in ticks[1].split(",")] == list(range(0, 36, 5))
     _, _, marks = _boxes()
-    arrow = re.search(r"\\def\\MoneySpeedGap\{.*?xshift=([\d.]+)pt.*?xshift=([\d.]+)pt.*?2\.2\$\\times\$ as fast as Zipformer INT8", layout)
+    arrow = re.search(r"\\def\\MoneySpeedGap\{.*?xshift=([\d.]+)pt.*?xshift=([\d.]+)pt.*?([\d.]+)\$\\times\$ as fast as Zipformer INT8", layout)
     assert arrow
-    for x, row in zip(arrow.groups(), ("r0-int8-r6-zen2-t1", "v41-live-lm-zen2-t1")):
+    rows = {r["id"]: r for r in pd.evidence.read_rows(pd.REPO)}
+    live, zipf = rows["v62-live-zen2-t1"], rows["r0-int8-r6-zen2-t1"]
+    # the arrow label is the ratio of the two plotted single-core speeds (v6.2.0 live R14, Zipformer INT8 R6)
+    assert arrow[3] == pd.fmt(zipf["cpu_s_per_audio_s"] / live["cpu_s_per_audio_s"], 1)
+    for x, row in zip(arrow.groups()[:2], ("r0-int8-r6-zen2-t1", "v62-live-zen2-t1")):
         left, _, right, _ = marks[row]
         assert float(x) == pytest.approx((left + right) / 2, abs=0.01)
 

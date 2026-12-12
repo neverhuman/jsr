@@ -14,7 +14,7 @@ detector. \ultra{} final needs utterance endpoints (capped at 40\,s) and raises 
 commit pass (median post-endpoint delay \RelCommitDelayPfifty\,ms, earlier checkpoint of identical cost).
 
 \para{Live accuracy and next lever.} Endpoint-free live streaming trades accuracy for speed and
-low power: on unselected DEV C its WER is \LookLiveCZipDelta\pp vs.\ Zipformer INT8 (n.s.) and peak RSS is \ColdLiveRss\,MB.
+low power: v6.2's rerank reaches \VsixTwoCZipDelta\pp vs.\ Zipformer INT8 on unselected DEV C but raises peak RSS to \ColdLiveRss\,MB.
 Most live repair positions (\VfDiagInteriorPct\%) are common interior words on hard audio; further gains at this compute budget
 need fresh acoustic diversity and stronger non-Zipformer supervision.
 

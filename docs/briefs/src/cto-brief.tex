@@ -26,7 +26,7 @@
 \noindent
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
-  \kpicard{emerald}{\ColdLiveSpeed\x{} \textbar{} \ColdLiveWer\%}{Streaming Live (160\,ms, +LM)}{\ColdHeadCorePct\% of one Zen~2 core; \ColdLiveRss\,MB RSS; \ColdLiveWatts\,J core/s; \VsixMacLiveEnergyX\x{} energy parity on Apple \mbox{M3 Ultra}.}
+  \kpicard{emerald}{\ColdLiveSpeed\x{} \textbar{} \ColdLiveWer\%}{Streaming Live (160\,ms, +LM)}{\ColdHeadCorePct\% of one Zen~2 core; \ColdLiveRss\,MB RSS; \ColdLiveWatts\,J core/s; rerank \VsixTwoMacLiveEnergyX\x{} vs.\ v6.1 on Apple \mbox{M3 Ultra}.}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.242\textwidth}
   \vspace{0pt}%
@@ -50,7 +50,7 @@
   \briefherographic{0.85\linewidth}{3.75in}\par
   \vspace{2.5pt}
   \raggedright
-  \noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}\textbf{\color{ink}Engineering scope:} 730-utterance LibriSpeech DEV panel (\ColdAudioMinutes\,min), one pinned AMD Zen~2 core, median of cold runs (model load included). Paired Zipformer INT8 ratios are medians of within-block ratios. Unselected DEV C-half (\LookCUtts{} utt.): live is \LookLiveCZipDelta\,pp [\LookLiveCZipLo, \LookLiveCZipHi] vs.\ Zipformer (not significant); final beats Zipformer by \FinCZipDelta\,pp [\FinCZipLo, \FinCZipHi].}
+  \noindent{\sffamily\fontsize{6.2}{7.7}\selectfont\color{sub}\textbf{\color{ink}Engineering scope:} 730-utterance LibriSpeech DEV panel (\ColdAudioMinutes\,min), one pinned AMD Zen~2 core, median of cold runs (model load included). Paired Zipformer INT8 ratios are medians of within-block ratios. Unselected DEV C-half (\LookCUtts{} utt.): v6.2 live is \VsixTwoCZipDelta\,pp [\VsixTwoCZipLo, \VsixTwoCZipHi] vs.\ Zipformer (lower WER); final beats Zipformer by \FinCZipDelta\,pp [\FinCZipLo, \FinCZipHi].}
 \end{tcolorbox}
 
 \vspace{4pt}
@@ -124,7 +124,7 @@ Whisper.cpp Base\S{} (streaming) & \hmcell{\HmSpeedWhisperBase}{\rone{\ColdWhisp
   \textbf{Paired, interleaved blocks.} Isosyll and Zipformer INT8 ran in the same counterbalanced blocks on the same core: live delivers \VsSpeedXOne\x{} throughput at \VsEnergyPctOne\% core energy (\VsDeltaOne\,pp panel WER, bounds \VsLoOne{} to \VsHiOne); final reaches \ColdHeadWer\% WER (\FinFullClean\% full-DEV clean, \VsDeltaTwo\,pp vs.\ Zipformer).
 
   \vspace{2pt}
-  \textbf{Selection honesty.} On the unselected C half (\LookCUtts{} utt.), live is \textbf{\LookLiveCZipDelta\,pp} [\LookLiveCZipLo, \LookLiveCZipHi] vs.\ Zipformer (not significant) and final is \textbf{\FinCZipDelta\,pp} [\FinCZipLo, \FinCZipHi] (lower WER). Final meets its registered edit gates; live shipped by owner decision.
+  \textbf{Selection honesty.} On the unselected C half (\LookCUtts{} utt.), v6.2 live is \textbf{\VsixTwoCZipDelta\,pp} [\VsixTwoCZipLo, \VsixTwoCZipHi] vs.\ Zipformer (lower) and final is \textbf{\FinCZipDelta\,pp} [\FinCZipLo, \FinCZipHi] (lower WER). Final meets its registered edit gates; live shipped by owner decision.
   }
 
   \vspace{3pt}

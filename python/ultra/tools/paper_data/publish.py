@@ -81,7 +81,9 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
     live = d["LiveLm"]
     pair = lambda k: hero[k]["paired_vs_anchor"]
     v = lambda k: str(rr[k]["value"]).replace("$-$", "\u2212").replace("{,}", ",")
-    gap_c = _look(rr, "LookLiveCZip")
+    live_v62 = hero["LiveLm"]["variant"] == "v62-live"
+    live_proto = hero["LiveLm"].get("energy_protocol", "R8")
+    gap_c = _look(rr, "VsixTwoCZip") if live_v62 else _look(rr, "LookLiveCZip")
     fin = d["Final"]
     fin_c, fin_prev_c = _look(rr, "FinCZip"), _look(rr, "FinCPrev")
     isa_runs = str(rr["CandIsaRuns"]["value"])
@@ -107,11 +109,22 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
         )
         bullets = [
             (
+                (f"- **Built for always-on, on-device live transcription.** On one quiet Zen 2 core, **Isosyll v6.2.0 live** "
+                 f"(160 ms chunks, +LM, end-of-file rerank, 60 MB INT8 weights) runs at "
+                 f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
+                 f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('VsixTwoFullLiveWer')}%** full DEV, "
+                 f"**{fmt(live['rss_mb'], 0)} MB** RAM): **{speed_x}×** the paired throughput of Zipformer INT8 at **{energy_pct}%** of its "
+                 f"energy per audio-second (paired {live_proto} full-panel blocks), with **{v('VsixTwoPanelZipDelta')} pp** panel WER vs. Zipformer INT8 "
+                 f"and, on the unselected DEV C-half, {_bounds(gap_c, True, True)} vs. Zipformer INT8. Reranking costs **{v('VsixTwoZenLiveEnergyX')}×** Zen 2 / "
+                 f"**{v('VsixTwoMacLiveEnergyX')}×** Apple M3 Ultra energy vs. v6.1.0 live for **{v('VsixTwoFullLiveDelta')} pp** full DEV, "
+                 f"**{v('VsixTwoAmiLiveDelta')} pp** AMI meetings and **{v('VsixTwoVoxLiveDelta')} pp** VoxPopuli; `--no-live-rerank` restores "
+                 f"v6.1.0 live ({v('VsixTwoNoRerankSpeed')}×, {v('VsixTwoNoRerankJ')} J/audio-s, {v('VsixTwoNoRerankWer')}% panel, {v('VsixTwoNoRerankRss')} MB, R8).")
+                if live_v62 else
                 f"- **Built for always-on, on-device live transcription.** On one quiet Zen 2 core, **Isosyll live** (160 ms chunks, +LM, 60 MB INT8) runs at "
-                f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
-                f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('LookLiveFullWer')}%** full DEV / "
-                f"**{v('LookLiveFullClean')}%** full-DEV dev-clean, **{fmt(live['rss_mb'], 0)} MB** RAM): **{speed_x}×** the paired "
-                f"throughput of Zipformer INT8 at **{energy_pct}%** of its energy per audio-second (paired R12 full-panel blocks; **{mac_live_e_x}×** energy parity vs. v5.2.0 on Apple M3 Ultra)."
+                    f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
+                    f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('LookLiveFullWer')}%** full DEV / "
+                    f"**{v('LookLiveFullClean')}%** full-DEV dev-clean, **{fmt(live['rss_mb'], 0)} MB** RAM): **{speed_x}×** the paired "
+                    f"throughput of Zipformer INT8 at **{energy_pct}%** of its energy per audio-second (paired R12 full-panel blocks; **{mac_live_e_x}×** energy parity vs. v5.2.0 on Apple M3 Ultra)."
             ),
             (
                 f"- **Commit-only final pass: lowest clean WER among timed CPU recognizers at ≥{floor_rt}× real time.** "
@@ -150,6 +163,17 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
         )
         bullets = [
             (
+                (f"- **Built for always-on, on-device live transcription.** On one quiet Zen 2 core, **Isosyll v6.2.0 live** "
+                 f"(160 ms chunks, +LM, end-of-file rerank, 60 MB INT8 weights) runs at "
+                 f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
+                 f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('VsixTwoFullLiveWer')}%** full DEV, "
+                 f"**{fmt(live['rss_mb'], 0)} MB** RAM): **{speed_x}×** the paired throughput of Zipformer INT8 at **{energy_pct}%** of its "
+                 f"energy per audio-second (paired {live_proto} full-panel blocks), with **{v('VsixTwoPanelZipDelta')} pp** panel WER vs. Zipformer INT8 "
+                 f"and, on the unselected DEV C-half, {_bounds(gap_c, True, True)} vs. Zipformer INT8. Reranking costs **{v('VsixTwoZenLiveEnergyX')}×** Zen 2 / "
+                 f"**{v('VsixTwoMacLiveEnergyX')}×** Apple M3 Ultra energy vs. v6.1.0 live for **{v('VsixTwoFullLiveDelta')} pp** full DEV, "
+                 f"**{v('VsixTwoAmiLiveDelta')} pp** AMI meetings and **{v('VsixTwoVoxLiveDelta')} pp** VoxPopuli; `--no-live-rerank` restores "
+                 f"v6.1.0 live ({v('VsixTwoNoRerankSpeed')}×, {v('VsixTwoNoRerankJ')} J/audio-s, {v('VsixTwoNoRerankWer')}% panel, {v('VsixTwoNoRerankRss')} MB, R8).")
+                if live_v62 else
                 f"- **Built for always-on, on-device live transcription.** On one quiet Zen 2 core, **Isosyll live** (160 ms chunks, +LM, 60 MB INT8) runs at "
                 f"**{fmt(live['speed'], 1)}×** real time and **{fmt(live['watts'], 3)} J/audio-s** "
                 f"(**{fmt(live['wer'], 2)}%** panel, **{fmt(live['wer_clean'], 2)}%** dev-clean, **{v('LookLiveFullWer')}%** full DEV / "
@@ -178,13 +202,15 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
         ]
         footer_note = (
             "Measured on one pinned Zen 2 core (730-utterance LibriSpeech DEV selection panel; § = 73-clip timing subset, ‡ = shared-host H0 interim). "
-            f"Unselected DEV C-half, v4.1 live vs. Zipformer INT8: {_bounds(gap_c, True, True)}. "
+            f"Unselected DEV C-half, {'v6.2 live' if live_v62 else 'v4.1 live'} vs. Zipformer INT8: {_bounds(gap_c, True, True)}. "
             f"J/audio-s: idle-subtracted core J per audio-second (CPU-domain registers only, not wall power): comparators from "
             f"the R7 matched campaign ({v('RsevenClips')}-clip subset, median of {v('RsevenCleanMin')}–{v('RsevenCleanMax')} core-clean blocks), "
-            f"Isosyll final from the R9 and live from the R8 full-panel blocks under the same protocol. "
-            f"The {fmt(live['watts'], 3)} J/audio-s and {energy_pct}% above are the paired R8 full-panel run. "
-            "Exploratory DEV-only results. The v4.2.0 final pass meets its registered edit gates; live (unchanged since v4.1.0) was "
-            "released by owner decision after missing registered edit gates; both were selected on the "
+            f"Isosyll final from the R9 and live from the {live_proto} full-panel blocks under the same protocol"
+            f"{' (R14 anchors: 8-block medians within 5% of R6, the registered R13/R14 rule; block-1 v3.1 live anchor +5.6%)' if live_v62 else ''}. "
+            f"The {fmt(live['watts'], 3)} J/audio-s and {energy_pct}% above are the paired {live_proto} full-panel run. "
+            "Exploratory DEV-only results. The v4.2.0 final pass meets its registered edit gates; live (the v4.1.0 decoder) was "
+            "released by owner decision after missing registered edit gates, and v6.2.0 adds the end-of-file rerank (H313 K1–K3, K5 pass; "
+            "K4 CPU screen 1.106× > 1.10, owner-delegated ship); both were selected on the "
             "DEV selection half and checked once on the unselected half "
             f"(protocol and limits in the [paper](docs/paper/paper.pdf) and [release record](docs/ultra/releases/{rel_tag}.md))."
         )
@@ -203,20 +229,14 @@ def _hero_block(hero: dict, facts: dict, subtitle: str, prior: dict, rr: dict, e
         "| System | Class | Speed (× RT) | J/audio-s | Panel WER (%) | Dev-clean WER (%) | Peak RSS (MB) |",
         "|---|---|---:|---:|---:|---:|---:|",
     ]
-    ours_rows = [("LiveLm", "**Isosyll live (160 ms, +LM)**", "Ours · streaming")]
+    ours_rows = [("LiveLm", "**Isosyll v6.2.0 live (160 ms, +LM)**" if live_v62 else "**Isosyll live (160 ms, +LM)**",
+                  "Ours · streaming + end-of-file rerank (R14)" if live_v62 else "Ours · streaming")]
     if HERO_SHOW_FINAL:
         fin_row_label = "**Isosyll v6.2.0 final**"
         fin_row_cls = "Ours · commit-only final" if is_v6 else "Ours · utterance-end pass (R9)"
         ours_rows.insert(0, ("Final", fin_row_label, fin_row_cls))
     for key, label, cls in ours_rows:
         o = d[key]
-        if key == "LiveLm" and "VsixTwoPanelLiveWer" in rr:
-            # v6.2.0 live (the default) reranks at end of file; the R8 row is its `--no-live-rerank` behaviour.
-            g = lambda k: str(rr[k]["value"])
-            lines.append(f"| **Isosyll v6.2.0 live (160 ms, +LM, default)** | Ours · streaming + end-of-file rerank (R14) "
-                         f"| **{g('VsixTwoZenLiveSpeed')}×** | **{g('VsixTwoZenLiveJ')}** | **{g('VsixTwoPanelLiveWer')}** "
-                         f"| **{g('VsixTwoPanelLiveClean')}** | {g('VsixTwoLiveRss')} |")
-            cls = "Ours · streaming, `--no-live-rerank` (R8)"
         lines.append(f"| {label} | {cls} | **{fmt(o['speed'], 1)}×** | **{r7(o)}** | **{fmt(o['wer'], 2)}** | **{fmt(o['wer_clean'], 2)}** | {fmt(o['rss_mb'], 0)} |")
     comp_rows = [
         ("Zip", "Zipformer INT8 (320 ms)", "Streaming"),

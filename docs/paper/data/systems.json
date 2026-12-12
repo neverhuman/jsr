@@ -255,6 +255,18 @@
       "checkpoint": "v4.1.0 (live +LM)",
       "runtime_short": "ours",
       "segmenter": "no",
+      "plot": false
+    },
+    "v62-live": {
+      "system": "Isosyll v6.2.0 (live +LM, end-of-file rerank)",
+      "short": "Isosyll v6.2.0 live",
+      "macro": "VSixTwoLiveLm",
+      "order": 7,
+      "text": "\\ultra{} v6.2.0 (live +LM, rerank)",
+      "detail": "v6.2.0 default live: unchanged v4.2.0 INT8 live weights, 160 ms stream, beam 12 with the compact M5 LM, end-of-file H261 content rerank",
+      "checkpoint": "v6.2.0 (live +LM, rerank)",
+      "runtime_short": "ours",
+      "segmenter": "no",
       "plot": true
     },
     "v41-final": {
@@ -284,7 +296,7 @@
   },
   "headline": {
     "ours": "v42-final",
-    "ours_live": "v41-live-lm"
+    "ours_live": "v62-live"
   },
   "release": "v4.2.0",
   "versus": {
@@ -292,8 +304,8 @@
     "pairs": [
       {
         "mode": "live",
-        "variant": "v41-live-lm",
-        "paired": "raw/versus/v410/zip-vs-v41-live.panel730.score.json"
+        "variant": "v62-live",
+        "paired": "raw/versus/v620/zip-vs-v62-live.panel730.score.json"
       },
       {
         "mode": "final",
